@@ -63,29 +63,15 @@ cargo test --locked  # in src-tauri/, for Rust changes
 | `src-tauri/` | Rust backend: PTY, filesystem, vault, watchers, the command surface |
 | `scripts/` | Build tooling **and** the guard tests that run in Node rather than jsdom |
 | `docs/` | Project documents (PRD, architecture, UX) and the installers `install.sh` / `install.ps1`. The website (ade.ardata.tech) lives in [better-ade/ade-website](https://github.com/better-ade/ade-website) |
-| `vendor/ade-setup/` | The 19 role definitions, **vendored — do not edit here** |
-| `claude-plugin/` | The ADE plugin for Claude Code |
-| `src-tauri/resources/bmad/` | Vendored BMAD tasks, templates and workflows |
-
-### Two directories that are copies
-
-`vendor/ade-setup/` and `src-tauri/resources/bmad/` are pinned copies of other
-projects. Editing them directly looks like it works and is silently undone the
-next time they are re-synced.
-
-- **Role definitions** belong in
-  [ade-setup](https://github.com/better-ade/ade-method). Change them there, then
-  re-vendor with `npm run sync:agents`.
-- **BMAD** tasks and templates come from BMAD upstream.
+| `claude-plugin/` | The ADE plugin for Claude Code (anti-slop) |
 
 ## Markdown-only changes
 
 The quickest useful contribution needs no build at all:
 
-- **Improve a role.** The 19 roles are markdown in
-  [ade-setup](https://github.com/better-ade/ade-method). Each states what it
-  owns, what it must not touch, and whose job the rest is. Sharpening those
-  boundaries improves every project that uses ADE.
+- **Improve a role or the method.** Those live in
+  [ade-method](https://github.com/better-ade/ade-method), not here: ade brings
+  the method, and this terminal is the place you run it.
 - **Fix the site or the user guide.** They live in
   [better-ade/ade-website](https://github.com/better-ade/ade-website), whose tests
   check them against this repo's code.

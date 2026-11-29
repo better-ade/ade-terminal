@@ -1,13 +1,13 @@
 {
   "name": "ade",
   "owner": { "name": "Alvin Reyes" },
-  "description": "Claude Code plugins from ADE, the terminal for building products with AI.",
+  "description": "Claude Code plugins from ADE, the terminal for building products with AI. ade brings the method; this plugin brings the anti-slop check.",
   "plugins": [
     {
       "name": "ade",
       "source": "./plugins/ade",
       "category": "development",
-      "tags": ["anti-slop", "code-quality", "web3", "architecture"]
+      "tags": ["anti-slop", "code-quality"]
     }
   ]
 }

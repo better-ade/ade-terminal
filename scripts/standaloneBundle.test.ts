@@ -55,3 +55,30 @@ describe("st_no_bmad_bundle (slice 2): the installer carries no method layer", (
     expect(JSON.stringify(pkg.scripts)).not.toMatch(/sync:agents|gen:plugin|syncAgents|pluginContent/);
   });
 });
+
+describe("st_words (slice 3): the words describe a standalone terminal", () => {
+  const read = (p: string) => readFileSync(resolve(ROOT, p), "utf8");
+  // The README and every place the app talks about itself: the tour, the new-tab
+  // dialog and sync settings, and the contributor guide.
+  const sources = [
+    "README.md",
+    "CONTRIBUTING.md",
+    "src/components/Tour.tsx",
+    "src/components/NewTabDialog.tsx",
+    "src/components/SyncSettings.tsx",
+  ];
+
+  it("no source claims methodology, BMAD, agent profiles or project setup", () => {
+    for (const p of sources) {
+      expect(read(p), p).not.toMatch(/methodology|bmad|agent profiles|project setup/i);
+    }
+  });
+
+  it("README says ade brings the method", () => {
+    expect(read("README.md")).toMatch(/ade brings the method/i);
+  });
+
+  it("the tour says it too", () => {
+    expect(read("src/components/Tour.tsx")).toMatch(/ade brings the method/i);
+  });
+});

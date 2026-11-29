@@ -114,7 +114,7 @@ export default function SyncSettings() {
         <div style={note}>
           Use a <b>private</b> git repository you own (for example a new empty <code>ade-sync</code> repo).
           ADE commits and pushes with your existing git credentials. Settings, notes, prompt history,
-          workspaces and orchestrator history are shared (newest change wins); each machine's terminal
+          and workspaces are shared (newest change wins); each machine's terminal
           session is kept under its own device name.
         </div>
         <div style={{ display: "grid", gap: "10px", marginTop: "12px" }}>

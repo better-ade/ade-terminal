@@ -7,8 +7,7 @@ export const CWD_POLL_MS = 3000;
 
 /**
  * The active tab's folder (App's activeCwd): its own view's active pane,
- * whatever view is in sight. Non-terminal tabs (fleet, editor, browser,
- * orchestrator) have no PTY, so the last resolved value is kept rather than
+ * whatever view is in sight. Non-terminal tabs (fleet, editor, browser) have no PTY, so the last resolved value is kept rather than
  * cleared — the fleet views read this while a fleet tab is focused.
  *
  * folderPtyId (tabFolderPtyId of the tab) is in the dependency list on
@@ -18,7 +17,7 @@ export const CWD_POLL_MS = 3000;
  * lands, which is the only recovery path in a single-pane layout.
  *
  * It is also re-read every few seconds: a `cd` inside the terminal changes the
- * folder without any React state changing, and the BMAD banner and the
+ * folder without any React state changing, and the
  * "This terminal" fleet view would otherwise keep using the old folder.
  * (The file browser polls on its own for the same reason.)
  */
