@@ -13,6 +13,7 @@ mod platform;
 mod hook_forward;
 mod pty;
 mod ptysink;
+mod source;
 mod state;
 mod subagent;
 mod sync;
@@ -541,6 +542,8 @@ pub fn run() {
             read_file_base64,
             resolve_file_paths,
             project_root,
+            source::source_list_dir,
+            source::source_search,
             contracts::contracts_detect,
             contracts::contracts_tools,
             contracts::contracts_exec,

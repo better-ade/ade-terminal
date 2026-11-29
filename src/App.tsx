@@ -34,6 +34,7 @@ const NewTabDialog = lazy(() => import("./components/NewTabDialog"));
 const ShortcutsOverlay = lazy(() => import("./components/ShortcutsOverlay"));
 const TabSwitcher = lazy(() => import("./components/TabSwitcher"));
 const ContractsWorkbench = lazy(() => import("./components/ContractsWorkbench"));
+const SourceTab = lazy(() => import("./components/source/SourceTab"));
 
 import { useTabStore, saveSession, loadSession, shownView } from "./stores/tabStore";
 import { tabFolderPtyId } from "./lib/tabDisplay";
@@ -52,6 +53,7 @@ import { watchAgentStatus } from "./stores/agentStatusStore";
 import { startTerminalOpen } from "./lib/terminalOpen";
 import { useAgentStatusToasts } from "./hooks/useAgentStatusToasts";
 import { usePreviewPanel } from "./lib/previewFocus";
+import { openSourceView, OPEN_SOURCE_VIEW_EVENT } from "./lib/sourceTab";
 
 /** Session auto-save: after a tab/pane change, and periodically. */
 const SESSION_SAVE_DEBOUNCE_MS = 2000;
@@ -242,9 +244,13 @@ export default function App() {
       })));
     };
     window.addEventListener("contracts-workbench", onWorkbench);
+    // The palette's and the new-tab dialog's "Open source view" (story SV1).
+    const onSourceView = () => { void openSourceView(activeCwdRef.current); };
+    window.addEventListener(OPEN_SOURCE_VIEW_EVENT, onSourceView);
     return () => {
       window.removeEventListener("contracts-run", onRun);
       window.removeEventListener("contracts-workbench", onWorkbench);
+      window.removeEventListener(OPEN_SOURCE_VIEW_EVENT, onSourceView);
     };
   }, []);
 
@@ -331,6 +337,10 @@ export default function App() {
                     : activeTab.type === "contracts" && activeTab.contractsRoot
                     ? <Suspense fallback={null}>
                         <ContractsWorkbench key={activeTab.contractsRoot} root={activeTab.contractsRoot} />
+                      </Suspense>
+                    : activeTab.type === "source" && activeTab.sourceRoot
+                    ? <Suspense fallback={null}>
+                        <SourceTab key={activeTab.sourceRoot} root={activeTab.sourceRoot} />
                       </Suspense>
                     : <div className="flex flex-col h-full">
                         {/* Shows only while the tab has a sub-terminal. */}

@@ -1,4 +1,5 @@
 import { requestNewTab } from "../lib/newTab";
+import { requestSourceView } from "../lib/sourceTab";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { claimKeyboard } from "../lib/keyboardOwner";
 import { modLabel, shortcutLabel as L } from "../lib/shortcuts";
@@ -97,6 +98,7 @@ export default function CommandPalette({ onClose, onToggleScratchpad, onOpenAgen
         else useTabStore.getState().addFleetTab();
         onClose();
       } },
+      { id: "source-view", label: "Open source view", category: "Panels", action: () => { onClose(); requestSourceView(); } },
       { id: "fleet-tab", label: "Fleet: Open tab", category: "Panels", action: () => { useTabStore.getState().addFleetTab(); onClose(); } },
       { id: "tab-switcher", label: "Tabs: Go to tab", shortcut: L("tabSwitcher"), category: "Tabs", action: () => { onClose(); window.dispatchEvent(new CustomEvent("toggle-tab-switcher")); } },
       { id: "tab-reopen", label: "Tabs: Reopen closed tab", shortcut: L("reopenTab"), category: "Tabs", action: () => { onClose(); useTabStore.getState().reopenClosedTab(); } },

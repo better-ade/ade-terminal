@@ -5,6 +5,7 @@ import { useSettingsStore } from "../stores/settingsStore";
 import { usePaneCwd, baseName } from "../stores/paneMetaStore";
 import { forgetProject, initProject, openProjectTab, recentProjects } from "../lib/newTab";
 import { useEscapeToClose } from "./useEscapeToClose";
+import { requestSourceView } from "../lib/sourceTab";
 
 const home = (p: string) => p.replace(/^\/(Users|home)\/[^/]+/, "~");
 
@@ -34,11 +35,13 @@ export default function NewTabDialog({ onClose }: { onClose: () => void }) {
     return [...recents, ...others].slice(0, 9);
   }, [recents, openProjects]);
 
-  // Rows: plain terminal, new project, open project, then recent projects.
-  const FIXED = 3;
+  // Rows: plain terminal, new project, open project, source view, then recent projects.
+  const FIXED = 4;
   const rows = FIXED + projects.length;
 
   const plain = () => { addTab(); onClose(); };
+  /** The active folder's project, read-only, in a source tab (story SV1). */
+  const source = () => { onClose(); requestSourceView(); };
 
   /**
    * Open a picked folder. A new project is `git init`ed first, while this
@@ -79,7 +82,7 @@ export default function NewTabDialog({ onClose }: { onClose: () => void }) {
     }
   };
   const choose = (i: number) => {
-    i === 0 ? plain() : i === 1 ? create() : i === 2 ? browse() : project(projects[i - FIXED]);
+    i === 0 ? plain() : i === 1 ? create() : i === 2 ? browse() : i === 3 ? source() : project(projects[i - FIXED]);
   };
 
   return (
@@ -97,6 +100,7 @@ export default function NewTabDialog({ onClose }: { onClose: () => void }) {
           else if (e.key.toLowerCase() === "t" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); plain(); }
           else if (e.key.toLowerCase() === "o" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); browse(); }
           else if (e.key.toLowerCase() === "n" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); create(); }
+          else if (e.key.toLowerCase() === "s" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); source(); }
           else if (/^[1-9]$/.test(e.key) && projects[+e.key - 1]) { e.preventDefault(); project(projects[+e.key - 1]); }
         }}
       >
@@ -120,6 +124,11 @@ export default function NewTabDialog({ onClose }: { onClose: () => void }) {
             <span className="new-tab-icon" aria-hidden="true">⌂</span>
             <span className="new-tab-main"><b>Open project…</b><small>An existing folder; ADE adds what's missing</small></span>
             <kbd>O</kbd>
+          </li>
+          <li role="option" aria-selected={cursor === 3} onMouseEnter={() => setCursor(3)} onClick={source}>
+            <span className="new-tab-icon" aria-hidden="true">{"{}"}</span>
+            <span className="new-tab-main"><b>Source view</b><small>This project's files, read-only, with search</small></span>
+            <kbd>S</kbd>
           </li>
           {projects.length > 0 && <li className="new-tab-heading" aria-hidden="true">Recent projects</li>}
           {projects.map((p, i) => (

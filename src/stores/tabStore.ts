@@ -54,9 +54,11 @@ export interface View {
 export interface Tab {
   id: string;
   name: string;
-  type?: "terminal" | "browser" | "editor" | "fleet" | "contracts";
+  type?: "terminal" | "browser" | "editor" | "fleet" | "contracts" | "source";
   /** Project root of a contracts workbench tab. */
   contractsRoot?: string;
+  /** Project root of a source view tab (story SV1). */
+  sourceRoot?: string;
   browserUrl?: string;
   editorFilePath?: string;
   /**
@@ -154,6 +156,8 @@ interface TabStore {
   addBrowserTab: (url?: string) => string;
   addFleetTab: () => string;
   addContractsTab: (root: string) => string;
+  /** A read-only source view of a project, one tab per root (story SV1). */
+  addSourceTab: (root: string) => string;
   addEditorTab: (filePath: string) => string;
   closeTab: (id: string) => void;
   setActiveTab: (id: string) => void;
@@ -396,6 +400,9 @@ export const useTabStore = create<TabStore>((set, get) => {
     addContractsTab: (root) =>
       focusExisting((t) => t.type === "contracts" && t.contractsRoot === root) ??
       openTab({ name: `\u2B21 ${root.split("/").pop() || "contracts"}`, type: "contracts", contractsRoot: root }),
+    addSourceTab: (root) =>
+      focusExisting((t) => t.type === "source" && t.sourceRoot === root) ??
+      openTab({ name: `Source: ${root.split("/").pop() || root}`, type: "source", sourceRoot: root }),
 
     addEditorTab: (filePath) =>
       focusExisting((t) => t.type === "editor" && t.editorFilePath === filePath) ??
@@ -645,6 +652,7 @@ interface SavedTab {
   browserUrl?: string;
   previewPath?: string | null;
   contractsRoot?: string;
+  sourceRoot?: string;
   color?: string;
   /** Only for a tab with sub-terminals, in viewOrder; absent otherwise. */
   subViews?: SavedView[];
@@ -730,6 +738,7 @@ async function saveSession(): Promise<void> {
         editorFilePath: tab.editorFilePath,
         browserUrl: tab.browserUrl,
         contractsRoot: tab.contractsRoot,
+        sourceRoot: tab.sourceRoot,
         color: tab.color,
       });
       continue;
@@ -856,7 +865,7 @@ function restoreViews(saved: SavedTab, root: PaneNode): Pick<Tab, "views" | "vie
 }
 
 /** The tab types this release opens; a saved tab of any other type is not restored. */
-const KNOWN_TAB_TYPES = new Set<string | undefined>([undefined, "terminal", "browser", "editor", "fleet", "contracts"]);
+const KNOWN_TAB_TYPES = new Set<string | undefined>([undefined, "terminal", "browser", "editor", "fleet", "contracts", "source"]);
 
 function loadSession(): boolean {
   try {
@@ -872,7 +881,8 @@ function loadSession(): boolean {
       (saved) =>
         KNOWN_TAB_TYPES.has(saved.type) &&
         (saved.type !== "editor" || saved.editorFilePath) &&
-        (saved.type !== "contracts" || saved.contractsRoot),
+        (saved.type !== "contracts" || saved.contractsRoot) &&
+        (saved.type !== "source" || saved.sourceRoot),
     );
     const restoredTabs: Tab[] = kept.map((saved) => {
       const root = deserializePaneNode(saved.root);
@@ -885,6 +895,7 @@ function loadSession(): boolean {
         browserUrl: saved.browserUrl,
         previewPath: saved.previewPath,
         contractsRoot: saved.contractsRoot,
+        sourceRoot: saved.sourceRoot,
         color: saved.color,
       };
     });
