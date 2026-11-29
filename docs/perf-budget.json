@@ -1,0 +1,34 @@
+{
+  "$comment": "Story LW1. measured = after the speed pass; budget = measured + 10% (rounded up). Only startupJsBytes is gated (npm run perf:check); the others vary by machine and are re-measured by hand with scripts/perf/ and recorded in the PR.",
+  "measuredOn": "2026-11-30, Apple silicon Mac (aarch64), macOS 26",
+  "startupJsBytes": {
+    "measured": 856891,
+    "budget": 942581,
+    "how": "npm run perf:check: minified JS of the entry, the boot chunks and their static imports"
+  },
+  "installerBytes": {
+    "measured": 8380772,
+    "budget": 9218850,
+    "how": "scripts/perf/installer-size.sh: the macOS aarch64 .dmg from npm run tauri build (the Linux .AppImage is not measured yet)"
+  },
+  "coldStartMs": {
+    "measured": 981,
+    "budget": 1080,
+    "how": "scripts/perf/cold-start.sh: launch to the first zsh prompt, median of 5"
+  },
+  "idleMemoryMB": {
+    "measured": 248,
+    "budget": 273,
+    "how": "scripts/perf/idle-memory.sh: app + shell + WebKit resident memory, one tab, after 30 s, median of 3"
+  },
+  "bootChunks": [
+    "App"
+  ],
+  "mustBeLazy": [
+    "monaco-editor",
+    "@monaco-editor",
+    "mermaid",
+    "pdfjs-dist",
+    "mammoth"
+  ]
+}

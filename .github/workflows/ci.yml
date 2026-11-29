@@ -46,6 +46,11 @@ jobs:
       - name: Build
         run: npx vite build
 
+      # Story LW1: the startup JS stays inside docs/perf-budget.json, and
+      # Monaco, mermaid, pdf.js and mammoth stay out of the startup graph.
+      - name: Startup JS budget
+        run: npm run perf:check
+
   backend:
     name: Backend (cargo test)
     runs-on: ubuntu-22.04

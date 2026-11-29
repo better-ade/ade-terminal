@@ -9,7 +9,6 @@ import { openFileFromTerminal } from "../lib/openFile";
 import { writePtyInput } from "../lib/terminalCommands";
 import { bannerLines, shouldShowBanner } from "../lib/banner";
 import { SearchAddon } from "@xterm/addon-search";
-import { ImageAddon } from "@xterm/addon-image";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
@@ -155,6 +154,7 @@ function detachInstance(paneId: string) {
   const inst = instances.get(paneId);
   if (!inst) return;
   releaseGpu(inst.term);
+  disposedTerms.add(inst.term);
   inst.term.dispose();
   inst.wrapper.remove();
   instances.delete(paneId);
@@ -350,6 +350,16 @@ export function attachSolely(container: HTMLElement, wrapper: HTMLElement): void
   if (wrapper.parentElement !== container) container.appendChild(wrapper);
 }
 
+/** Terminals already disposed, so a late-loading addon is not attached to one. */
+const disposedTerms = new WeakSet<Terminal>();
+
+/** The image addon, loaded once on first use; null when its chunk cannot load. */
+let imageAddon: Promise<typeof import("@xterm/addon-image").ImageAddon | null> | null = null;
+function loadImageAddon() {
+  imageAddon ??= import("@xterm/addon-image").then((m) => m.ImageAddon, () => null);
+  return imageAddon;
+}
+
 /** An xterm with its addons, rendered into a detached wrapper div that lives outside React. */
 function openTerminal(paneId: string) {
   const wrapper = document.createElement("div");
@@ -370,12 +380,17 @@ function openTerminal(paneId: string) {
   term.open(wrapper);
   registerFileLinks(term, () => getPtyCwd(paneId), openFileFromTerminal);
 
-  // WebGL comes later, when the terminal is seated (seatTerminal).
-  try {
-    term.loadAddon(new ImageAddon({ sixelSupport: true, iipSupport: true }));
-  } catch {
-    // Image rendering not available
-  }
+  // WebGL comes later, when the terminal is seated (seatTerminal). Images
+  // (sixel, iTerm) come once their chunk loads: the first prompt does not
+  // need them (story LW1).
+  void loadImageAddon().then((ImageAddon) => {
+    if (!ImageAddon || disposedTerms.has(term)) return;
+    try {
+      term.loadAddon(new ImageAddon({ sixelSupport: true, iipSupport: true }));
+    } catch {
+      // Image rendering not available
+    }
+  });
 
   return { term, fitAddon, searchAddon, serializeAddon, wrapper };
 }
