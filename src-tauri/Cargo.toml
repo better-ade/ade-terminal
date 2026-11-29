@@ -54,6 +54,10 @@ hmac = "0.12"
 sha2 = "0.10"
 getrandom = "0.2"
 fs4 = { version = "0.13", features = ["sync"] }
+# Story SV1: the source tab's tree (.gitignore respected) and its search
+# across files, in-process (no bundled ripgrep).
+ignore = "0.4"
+grep = "0.4"
 
 [target.'cfg(unix)'.dependencies]
 # O_NOFOLLOW for the settings lock file.
