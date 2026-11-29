@@ -251,7 +251,7 @@ mod tests {
         let r = search_in(&d, "needle", &|| false).unwrap();
         let got: Vec<String> = r.hits.iter().map(|h| format!("{}:{}: {}", h.rel, h.line, h.text)).collect();
         assert_eq!(got, vec!["src/a.rs:2:     let needle = 1;", "src/b.rs:1: // Needle in caps"]);
-        assert_eq!(r.hits[0].path, d.join("src/a.rs").to_string_lossy());
+        assert_eq!(r.hits[0].path, d.join("src").join("a.rs").to_string_lossy());
         assert!(!r.truncated && !r.cancelled);
 
         // Smart case: a capital makes it case-sensitive. A literal, not a regex.
@@ -361,11 +361,11 @@ mod tests {
             "create_dir", "set_permissions", "write_all", "fs::copy", "hard_link", "symlink(",
         ];
         let this = include_str!("source.rs");
-        let body = &this[..this.find("#[cfg(test)]\nmod tests").unwrap()];
+        let body = &this[..this.find("\nmod tests {").unwrap()];
         let watcher = include_str!("watcher.rs");
         let fn_body = |src: &'static str, name: &str| -> &'static str {
             let at = src.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("fn {name}"));
-            let end = at + src[at..].find("\n}\n").expect("its end");
+            let end = at + src[at..].find("\n}").expect("its end");
             &src[at..end]
         };
         let mut scanned: Vec<(&str, &str)> = vec![("source.rs", body)];
