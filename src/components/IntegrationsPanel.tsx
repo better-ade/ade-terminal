@@ -3,12 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { MCP_CATALOG, MCP_CATEGORIES, envRefs, matchCatalog, type McpCategory, type McpEntry } from "../data/mcpCatalog";
 import { useEscapeToClose } from "./useEscapeToClose";
 import AntiSlopTab from "./AntiSlopTab";
-import AgentsTab from "./AgentsTab";
-import { setupRootOf } from "../lib/projectSetup";
 
 interface Props {
   cwd: string | null;
-  initialTab?: "agents" | "mcp" | "secrets" | "antislop";
+  initialTab?: "mcp" | "secrets" | "antislop";
   onClose: () => void;
 }
 
@@ -48,10 +46,8 @@ function rulesNotice(name: string, root: string, files: string[]): string {
 }
 
 export default function IntegrationsPanel({ cwd, initialTab = "mcp", onClose }: Props) {
-  const [tab, setTab] = useState<"agents" | "mcp" | "secrets" | "antislop">(initialTab);
+  const [tab, setTab] = useState<"mcp" | "secrets" | "antislop">(initialTab);
   const [root, setRoot] = useState<string | null>(null);
-  // The Agents tab works on the project the pane is in.
-  const [agentsRoot, setAgentsRoot] = useState<string | null>(null);
   const [installed, setInstalled] = useState<Servers>({});
   const [secrets, setSecrets] = useState<SecretMeta[]>([]);
   const [tools, setTools] = useState<Record<string, boolean>>({});
@@ -65,7 +61,6 @@ export default function IntegrationsPanel({ cwd, initialTab = "mcp", onClose }: 
   useEffect(() => {
     if (!cwd) return;
     invoke<string>("project_root", { path: cwd }).then(setRoot).catch(() => setRoot(cwd));
-    setupRootOf(cwd).then(setAgentsRoot).catch(() => setAgentsRoot(cwd));
   }, [cwd]);
 
   const loadInstalled = useCallback(() => {
@@ -165,12 +160,11 @@ export default function IntegrationsPanel({ cwd, initialTab = "mcp", onClose }: 
         <div className="contracts-panel__header">
           <h2>Integrations</h2>
           <div className="tokens-seg" role="tablist" aria-label="Section">
-            <button role="tab" aria-selected={tab === "agents"} onClick={() => setTab("agents")}>Agents</button>
             <button role="tab" aria-selected={tab === "mcp"} onClick={() => setTab("mcp")}>MCP library</button>
             <button role="tab" aria-selected={tab === "secrets"} onClick={() => setTab("secrets")}>Secrets ({secrets.length})</button>
             <button role="tab" aria-selected={tab === "antislop"} onClick={() => setTab("antislop")}>Anti-slop</button>
           </div>
-          <span className="contracts-panel__root" title={(tab === "agents" ? agentsRoot : root) ?? ""}>{tab === "secrets" ? "System keychain" : tab === "agents" ? (agentsRoot ?? "Open a terminal in a project") : root ? (tab === "mcp" ? `${root}/.mcp.json` : root) : "Open a terminal in a project"}</span>
+          <span className="contracts-panel__root" title={root ?? ""}>{tab === "secrets" ? "System keychain" : root ? (tab === "mcp" ? `${root}/.mcp.json` : root) : "Open a terminal in a project"}</span>
           <button className="contracts-panel__close" onClick={onClose} aria-label="Close integrations" title="Close (Esc)">✕</button>
         </div>
 
@@ -313,14 +307,6 @@ export default function IntegrationsPanel({ cwd, initialTab = "mcp", onClose }: 
                 Values live in your system keychain and are never written to disk or synced. Each one is set as an environment variable in terminals opened after it's saved, which is how MCP servers and agents get them. Wallet private keys don't belong here: ADE never handles them.
               </p>
             </>
-          )}
-
-          {tab === "agents" && (
-            <AgentsTab
-              root={agentsRoot}
-              onNotice={(t) => { setError(null); setNotice(t); }}
-              onError={setError}
-            />
           )}
 
           {tab === "antislop" && (

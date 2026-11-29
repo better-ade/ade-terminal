@@ -170,7 +170,7 @@ describe("keyboard and the side panel", () => {
         toggleScratchpad: noop, closeScratchpad: noop, sendScratchpad: noop, copyScratchpad: noop,
         saveNoteScratchpad: noop, sendEnterToTerminal: noop, toggleCommandPalette: noop,
         toggleAgentPicker: noop, togglePreview: noop, toggleFleet: noop,
-        toggleFileBrowser: noop, openOrchestrator: noop, toggleContracts: noop, toggleTokens: noop,
+        toggleFileBrowser: noop, toggleContracts: noop, toggleTokens: noop,
         toggleIntegrations: noop, toggleShortcuts: noop, toggleTabSwitcher: noop,
         requestCloseTab: noop, requestClosePane: noop, requestCloseView: noop, isScratchpadOpen: false,
       });

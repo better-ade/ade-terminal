@@ -1,63 +1,30 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { claimKeyboard } from "../lib/keyboardOwner";
 import { invoke } from "@tauri-apps/api/core";
-import { routeTask, isTaskDescription } from "../data/taskRouter";
 import { useTabStore } from "../stores/tabStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useAgentTrackerStore } from "../stores/agentTrackerStore";
 import { runInNewTabPane, typeWhenReady } from "../lib/terminalCommands";
 import { paneBusy } from "../hooks/useTerminal";
 import { usePaneCwd } from "../stores/paneMetaStore";
-import { getRole } from "../data/roles";
-import { supportsRoleDelivery, type Provider } from "../lib/agentCommand";
-import { type AgentSpec } from "../lib/agentSpec";
-import { prepareAgentLaunch } from "../lib/agentLaunch";
-import { AGENT_CATEGORIES } from "../data/curatedAgents";
-import {
-  CURATED_ITEMS,
-  PICKER_ITEMS,
-  ROLE_ITEMS,
-  ROLES_FILTER,
-  type PickerItem,
-} from "../data/pickerItems";
-import { PROVIDERS, binaryFor } from "../data/providers";
-
-/**
- * Category pills and badges are neutral: role is the only color system in the
- * picker (ADR 0007), and an agent color is never drawn as text.
- */
-const categoryPillStyle = (active: boolean): React.CSSProperties => ({
-  padding: "3px 8px",
-  borderRadius: "12px",
-  fontSize: "10px",
-  fontWeight: 600,
-  border: `1px solid ${active ? "var(--text-secondary)" : "var(--border)"}`,
-  backgroundColor: active ? "var(--bg-tertiary)" : "transparent",
-  color: active ? "var(--text-primary)" : "var(--text-muted)",
-  cursor: "pointer",
-});
-
-const categoryBadgeStyle: React.CSSProperties = {
-  fontSize: "9px",
-  fontWeight: 700,
-  fontFamily: "monospace",
-  color: "var(--text-muted)",
-  backgroundColor: "var(--bg-tertiary)",
-  padding: "1px 5px",
-  borderRadius: "3px",
-};
+import { buildLaunchCommand, type Provider } from "../lib/agentCommand";
+import { loadLaunchRules, RULES_UNAVAILABLE } from "../lib/launchRules";
+import { PROVIDERS, binaryFor, type ProviderInfo } from "../data/providers";
 
 interface AgentPickerProps {
   onClose: () => void;
 }
 
+/** A provider's tile text: the first two letters of its name. */
+const tileText = (p: ProviderInfo) => p.name.slice(0, 2).toUpperCase();
+
+/** The agent picker: launches an AI CLI in this terminal or a new tab. */
 export default function AgentPicker({ onClose }: AgentPickerProps) {
   const [query, setQuery] = useState("");
   // Hold the keyboard while this panel is open, so a click on a
   // non-focusable part of it does not send typing to the terminal behind.
   useEffect(() => claimKeyboard("agent-picker"), []);
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const [continuousMode, setContinuousMode] = useState(false);
   const [showDisclaimer, setShowDisclaimer] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
@@ -68,7 +35,6 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
   const getActivePane = useTabStore((s) => s.getActivePane);
   const defaultProvider = useSettingsStore((s) => s.defaultProvider);
   const setDefaultProvider = useSettingsStore((s) => s.setDefaultProvider);
-  const [activeProvider, setActiveProvider] = useState<Provider>(defaultProvider);
 
   // Detect installed CLI providers on mount
   useEffect(() => {
@@ -83,49 +49,21 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
         }
       }
       setInstalledProviders(installed);
-      if (!installed.has(defaultProvider) && installed.size > 0) {
-        setActiveProvider([...installed][0]);
-      }
     };
     detect();
-  }, [defaultProvider]);
+  }, []);
 
-  // A query that reads like a task description gets a suggested agent.
-  const suggestedAgent = useMemo(
-    () => (isTaskDescription(query) ? routeTask(query)?.agent ?? null : null),
-    [query],
-  );
-
-  // Filter the list. Curated pairs and bare roles are searched together, so
-  // "architect" reaches both the Auth Architect pair and the Architect role.
+  // The default provider's row comes first; the rest keep their order.
   const filtered = useMemo(() => {
-    let items: PickerItem[];
-    if (activeCategory === ROLES_FILTER) items = ROLE_ITEMS;
-    else if (activeCategory) items = CURATED_ITEMS.filter((p) => p.badge === activeCategory);
-    else items = PICKER_ITEMS;
-
-    if (query) {
-      // A suggestion goes first, followed by every agent (in the active category) instead of a text match.
-      if (suggestedAgent) {
-        // Put the suggestion first, then the rest of the active category.
-        const suggestedItem = CURATED_ITEMS.find((p) => p.id === suggestedAgent.id);
-        const rest = items.filter((p) => p.id !== suggestedAgent.id);
-        return suggestedItem ? [suggestedItem, ...rest] : rest;
-      }
-      const q = query.toLowerCase();
-      items = items.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.description.toLowerCase().includes(q) ||
-          p.badge.toLowerCase().includes(q),
-      );
-    }
-    return items;
-  }, [query, activeCategory, suggestedAgent]);
+    const rows = [...PROVIDERS].sort((a, b) => Number(b.id === defaultProvider) - Number(a.id === defaultProvider));
+    const q = query.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((p) => p.name.toLowerCase().includes(q) || binaryFor(p.id).includes(q));
+  }, [query, defaultProvider]);
 
   useEffect(() => {
     setSelectedIndex(0);
-  }, [query, activeCategory]);
+  }, [query]);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -134,30 +72,29 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
-    const el = list.children[suggestedAgent && filtered[0]?.id === suggestedAgent.id ? 1 : selectedIndex] as HTMLElement;
+    const el = list.children[selectedIndex] as HTMLElement;
     if (el) el.scrollIntoView({ block: "nearest" });
-  }, [selectedIndex, suggestedAgent, filtered]);
+  }, [selectedIndex, filtered]);
 
-  /**
-   * Compose a spec's role markdown, write it, and build the provider command
-   * that reads it. Shared by the curated pairs and the bare roles — a bare
-   * role is just a spec with no domain. Returns null after reporting why.
-   */
-  const buildCommand = useCallback(async (spec: AgentSpec, cwd?: string) => {
-    // Clear first: an error from a previous attempt (a failed Codex launch,
-    // say) must not outlive the attempt that replaces it.
+  /** Build the command that launches a CLI. Returns null after reporting why. */
+  const buildCommand = useCallback(async (provider: Provider) => {
+    // Clear first: an error from a previous attempt must not outlive the
+    // attempt that replaces it.
     setLaunchError(null);
-
-    const r = await prepareAgentLaunch(spec, cwd, { continuous: continuousMode });
-    if (!r.ok) {
-      if (r.error) setLaunchError(r.error);
+    // No rules, no launch.
+    let rules;
+    try {
+      rules = await loadLaunchRules();
+    } catch (err) {
+      setLaunchError(`${RULES_UNAVAILABLE}: ${err}`);
       return null;
     }
-    return { command: r.command };
+    const ollamaModel = useSettingsStore.getState().ollamaModel;
+    return buildLaunchCommand(provider, { rules, continuous: continuousMode, ollamaModel }).command;
   }, [continuousMode]);
 
-  // Picking an agent asks where to run it: this terminal or a new tab.
-  const [choice, setChoice] = useState<PickerItem | null>(null);
+  // Picking a CLI asks where to run it: this terminal or a new tab.
+  const [choice, setChoice] = useState<ProviderInfo | null>(null);
   const [target, setTarget] = useState<"current" | "new">("current");
   const currentPtyId = getActivePtyId();
   // What the active pane is running (paneBusy), "checking" until it answers.
@@ -176,7 +113,7 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
     [currentPtyId, currentBusy],
   );
 
-  const launchItem = useCallback((item: PickerItem) => {
+  const launchItem = useCallback((item: ProviderInfo) => {
     // A terminal already running something can't take a new agent.
     const check = ++busyCheck.current;
     setCurrentBusy("checking");
@@ -190,18 +127,14 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
     });
   }, [getActivePane]);
 
-  const runAgent = useCallback(async (item: PickerItem, where: "current" | "new") => {
-    const spec: AgentSpec = { roleId: item.roleId, domainId: item.domainId, provider: activeProvider };
-
-    // Built before the tab is created: a role file that cannot be written, or
-    // a provider that cannot take one, should not leave an empty tab behind.
-    // Either way the agent starts in the active pane's folder: "This terminal"
-    // runs there, and a new tab inherits it.
+  const runAgent = useCallback(async (item: ProviderInfo, where: "current" | "new") => {
+    // Built before the tab is created: a launch that cannot be built should
+    // not leave an empty tab behind. Either way the agent starts in the active
+    // pane's folder: "This terminal" runs there, and a new tab inherits it.
     const from = getActivePane();
     const cwd = from ? usePaneCwd.getState().cwds[from.id] ?? from.initialCwd ?? undefined : undefined;
-    const built = await buildCommand(spec, cwd);
-    if (!built) return;
-    const cmd = built.command;
+    const cmd = await buildCommand(item.id);
+    if (cmd === null) return;
 
     const ptyId = getActivePtyId();
     let paneId: string | null = null;
@@ -247,22 +180,16 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
     }
 
     if (paneId) {
-      useAgentTrackerStore.getState().startSession(
-        paneId,
-        item.name,
-        item.icon,
-        spec.provider,
-        spec.roleId,
-      );
+      useAgentTrackerStore.getState().startSession(paneId, item.name, tileText(item), item.id);
     }
 
     // The last provider used becomes the default.
-    if (activeProvider !== defaultProvider) {
-      setDefaultProvider(activeProvider);
+    if (item.id !== defaultProvider) {
+      setDefaultProvider(item.id);
     }
 
     onClose();
-  }, [buildCommand, getActivePtyId, getActivePane, onClose, activeProvider, defaultProvider, setDefaultProvider]);
+  }, [buildCommand, getActivePtyId, getActivePane, onClose, defaultProvider, setDefaultProvider]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (choice) {
@@ -287,11 +214,6 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
     } else if (e.key === "Enter" && filtered[selectedIndex]) {
       e.preventDefault();
       launchItem(filtered[selectedIndex]);
-    } else if (e.key === "Tab") {
-      e.preventDefault();
-      const providerIds = PROVIDERS.map((p) => p.id);
-      const idx = providerIds.indexOf(activeProvider);
-      setActiveProvider(providerIds[(idx + 1) % providerIds.length]);
     }
   };
 
@@ -360,7 +282,7 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Search agents or describe a task..."
+            placeholder="Search CLIs..."
             style={{
               width: "100%",
               backgroundColor: "var(--bg-primary)",
@@ -380,78 +302,6 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
             }}
           />
 
-          {/* Provider selector + Category pills */}
-          <div style={{ display: "flex", gap: "8px", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
-            {/* Provider buttons */}
-            <div style={{ display: "flex", gap: "4px" }}>
-              {PROVIDERS.map((p) => {
-                const isActive = activeProvider === p.id;
-                const isInstalled = installedProviders.has(p.id);
-                // A provider with no verified role-delivery mechanism can never
-                // launch an agent, whether or not its CLI is installed. Say so
-                // in the row rather than letting the user find out at launch.
-                const canDeliverRole = supportsRoleDelivery(p.id);
-                const title = !canDeliverRole
-                  ? `${p.name} (unavailable \u2014 no verified way to pass a role definition)`
-                  : isInstalled ? p.name : `${p.name} (not installed)`;
-                return (
-                  <button
-                    key={p.id}
-                    onClick={() => setActiveProvider(p.id)}
-                    title={title}
-                    style={{
-                      padding: "3px 10px",
-                      borderRadius: "12px",
-                      fontSize: "11px",
-                      fontWeight: 600,
-                      border: `1px solid ${isActive ? p.color : "var(--border)"}`,
-                      backgroundColor: isActive ? p.color + "20" : "transparent",
-                      color: isActive ? p.color : "var(--text-muted)",
-                      cursor: "pointer",
-                      opacity: canDeliverRole && isInstalled ? 1 : 0.4,
-                      textDecoration: canDeliverRole ? "none" : "line-through",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "4px",
-                    }}
-                  >
-                    {isActive && <span style={{ fontSize: "8px" }}>{"\u25CF"}</span>}
-                    {p.name}
-                    {!canDeliverRole && (
-                      <span style={{ fontSize: "8px", fontWeight: 700, letterSpacing: "0.04em" }}>
-                        UNAVAILABLE
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Category pills: wrap, so every category stays reachable */}
-            <div style={{ display: "flex", gap: "4px", flexWrap: "wrap", justifyContent: "flex-end" }}>
-              <button
-                onClick={() => setActiveCategory(null)}
-                style={{
-                  ...categoryPillStyle(!activeCategory),
-                  ...(!activeCategory && { border: "1px solid var(--accent)", backgroundColor: "var(--accent-subtle)", color: "var(--accent)" }),
-                }}
-              >
-                All
-              </button>
-              {[...AGENT_CATEGORIES, ROLES_FILTER].map((cat) => {
-                const isActive = activeCategory === cat;
-                return (
-                  <button
-                    key={cat}
-                    onClick={() => setActiveCategory(isActive ? null : cat)}
-                    style={categoryPillStyle(isActive)}
-                  >
-                    {cat}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
         </div>
 
         {launchError && (
@@ -584,34 +434,7 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
           </div>
         )}
 
-        {/* Suggested agent banner */}
-        {suggestedAgent && (
-          <div
-            style={{
-              padding: "8px 16px",
-              backgroundColor: "var(--accent-subtle)",
-              borderBottom: "1px solid var(--border)",
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-            }}
-          >
-            <span style={{ fontSize: "11px", color: "var(--accent)", fontWeight: 600 }}>
-              {"\u26A1"} Suggested:
-            </span>
-            <span style={{ fontSize: "12px", color: "var(--text-primary)", fontWeight: 600 }}>
-              {suggestedAgent.name}
-            </span>
-            <span style={categoryBadgeStyle}>
-              {suggestedAgent.category}
-            </span>
-            <span style={{ fontSize: "10px", color: "var(--text-muted)", marginLeft: "auto" }}>
-              press {"\u21B5"} to launch
-            </span>
-          </div>
-        )}
-
-        {/* Agent list */}
+        {/* CLI list */}
         <div ref={listRef} style={{ flex: 1, overflowY: "auto", padding: "4px 0" }}>
           {filtered.length === 0 ? (
             <div
@@ -622,32 +445,29 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
                 fontSize: "13px",
               }}
             >
-              No matching agents
+              No matching CLIs
             </div>
           ) : (
-            filtered.map((profile, i) => {
-              const isSuggested = suggestedAgent?.id === profile.id;
-              const role = getRole(profile.roleId);
+            filtered.map((p, i) => {
               const isSelected = i === selectedIndex;
+              const isInstalled = installedProviders.has(p.id);
               return (
                 <div
-                  key={profile.id}
+                  key={p.id}
                   data-testid="agent-row"
+                  title={isInstalled ? p.name : `${p.name} (not installed)`}
                   style={{
                     display: "flex",
                     alignItems: "center",
                     gap: "12px",
                     padding: "10px 16px",
                     cursor: "pointer",
-                    backgroundColor:
-                      isSelected ? "var(--accent-subtle)" : "transparent",
-                    borderLeft:
-                      isSelected
-                        ? `2px solid ${profile.color}`
-                        : "2px solid transparent",
+                    backgroundColor: isSelected ? "var(--accent-subtle)" : "transparent",
+                    borderLeft: isSelected ? `2px solid ${p.color}` : "2px solid transparent",
+                    opacity: isInstalled ? 1 : 0.6,
                   }}
                   onMouseEnter={() => setSelectedIndex(i)}
-                  onClick={() => launchItem(profile)}
+                  onClick={() => launchItem(p)}
                 >
                   <div
                     data-testid="agent-tile"
@@ -655,8 +475,8 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
                       width: "32px",
                       height: "32px",
                       borderRadius: "8px",
-                      backgroundColor: profile.color + "20",
-                      border: `1px solid ${profile.color}`,
+                      backgroundColor: p.color + "20",
+                      border: `1px solid ${p.color}`,
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
@@ -667,105 +487,29 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
                       flexShrink: 0,
                     }}
                   >
-                    {profile.icon}
+                    {tileText(p)}
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div
+                    <span
+                      data-testid="agent-name"
                       style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "8px",
-                        marginBottom: "2px",
+                        fontSize: "13px",
+                        fontWeight: 600,
+                        color: isSelected ? "var(--text-primary)" : "var(--text-secondary)",
                       }}
                     >
-                      <span
-                        style={{
-                          fontSize: "13px",
-                          fontWeight: 600,
-                          color: isSelected
-                            ? "var(--text-primary)"
-                            : "var(--text-secondary)",
-                        }}
-                      >
-                        {profile.name}
-                      </span>
-                      <span style={categoryBadgeStyle}>
-                        {profile.badge}
-                      </span>
-                      {role && profile.group === "agent" && (
-                        <span
-                          style={{
-                            fontSize: "9px",
-                            fontWeight: 600,
-                            fontFamily: "monospace",
-                            color: "var(--text-muted)",
-                            border: "1px solid var(--border)",
-                            padding: "1px 5px",
-                            borderRadius: "3px",
-                          }}
-                        >
-                          {role.title}
-                        </span>
-                      )}
-                      {isSuggested && (
-                        <span
-                          style={{
-                            fontSize: "9px",
-                            fontWeight: 700,
-                            color: "var(--accent)",
-                            backgroundColor: "var(--accent-subtle)",
-                            padding: "1px 5px",
-                            borderRadius: "3px",
-                          }}
-                        >
-                          MATCH
-                        </span>
-                      )}
-                    </div>
+                      {p.name}
+                    </span>
                     <span
                       style={{
                         fontSize: "11px",
                         color: "var(--text-muted)",
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
                         display: "block",
+                        fontFamily: "monospace",
                       }}
                     >
-                      {profile.description}
+                      {binaryFor(p.id)}{isInstalled ? "" : " \u00B7 not installed"}
                     </span>
-                    {isSelected && role && (
-                      <div
-                        style={{
-                          fontSize: "10px",
-                          color: "var(--text-muted)",
-                          marginTop: "4px",
-                        }}
-                      >
-                        {role.owns.length > 0 ? (
-                          <>
-                            Declares ownership of{" "}
-                            {role.owns.map((glob, idx) => (
-                              <span key={glob}>
-                                {idx > 0 && ", "}
-                                <code
-                                  style={{
-                                    fontFamily: "monospace",
-                                    backgroundColor: "var(--bg-tertiary)",
-                                    padding: "1px 4px",
-                                    borderRadius: "3px",
-                                  }}
-                                >
-                                  {glob}
-                                </code>
-                              </span>
-                            ))}
-                          </>
-                        ) : (
-                          "No file ownership declared — advisory role."
-                        )}
-                      </div>
-                    )}
                   </div>
                 </div>
               );
@@ -823,11 +567,10 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
           <div style={{ display: "flex", gap: "16px" }}>
             <span>{"\u2191\u2193"} navigate</span>
             <span>{"\u21B5"} launch</span>
-            <span>tab provider</span>
             <span>esc close</span>
           </div>
           <span>
-            {filtered.length} agent{filtered.length !== 1 ? "s" : ""} {"\u00B7"} {PROVIDERS.find((p) => p.id === activeProvider)?.name}
+            {filtered.length} CLI{filtered.length !== 1 ? "s" : ""}
           </span>
         </div>
       </div>

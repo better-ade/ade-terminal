@@ -4,9 +4,7 @@ import AgentPicker from "../AgentPicker";
 import { useTabStore, allTabPanes } from "../../stores/tabStore";
 import { useAgentTrackerStore } from "../../stores/agentTrackerStore";
 import { useSettingsStore } from "../../stores/settingsStore";
-import { AGENT_CATEGORIES } from "../../data/curatedAgents";
-import { ROLES_FILTER } from "../../data/pickerItems";
-import { AGENT_COLOR_HEX } from "../../data/agentColors";
+import { PROVIDERS } from "../../data/providers";
 import { decideBusy, type Fg } from "../../lib/paneBusy";
 
 // AgentPicker's mount effect calls invoke("check_command_exists", ...) for
@@ -97,13 +95,6 @@ function attachPty(ptyId: number) {
   useTabStore.getState().setPtyId(pane.id, ptyId);
 }
 
-/** The filter pill with this exact label — "General" also appears as a row badge. */
-function pill(label: string): HTMLElement {
-  const button = screen.getAllByRole("button").find((b) => b.textContent === label);
-  if (!button) throw new Error(`no pill labelled "${label}"`);
-  return button;
-}
-
 /** Click a row by its visible name and let the async launch settle. */
 /**
  * Pick an agent and run it in the current terminal.
@@ -143,49 +134,38 @@ beforeEach(() => {
 });
 
 describe("AgentPicker", () => {
-  it("lists curated agents by their familiar names", async () => {
+  it("lists one row per CLI, the default first, and no profile or category", async () => {
     await renderPicker();
-    expect(screen.getByText("Auth Architect")).toBeTruthy();
-    expect(screen.getByText("Code Reviewer")).toBeTruthy();
+    const names = screen.getAllByTestId("agent-row").map((r) => r.querySelector("[data-testid='agent-name']")?.textContent);
+    expect(names).toEqual(PROVIDERS.map((p) => p.name));
+    expect(screen.getByPlaceholderText("Search CLIs...")).toBeTruthy();
+    expect(screen.getByText("4 CLIs")).toBeTruthy();
   });
 
-  it("shows the role behind a curated agent", async () => {
+  it("filters the CLIs by name or binary", async () => {
     await renderPicker();
-    // "Architect" alone is ambiguous here — three agent names (Auth Architect,
-    // Style Architect, System Architect) already contain that word. Assert a
-    // role title with no name overlap so this actually proves the role is
-    // rendered, not just coincidental agent naming: "Code Reviewer" is backed
-    // by the "adversarial-reviewer" role, titled "Adversarial Reviewer".
-    // Filter to General first, so the bare "Adversarial Reviewer" role row
-    // (added by the Roles group) isn't a second match for the same text.
-    fireEvent.click(pill("General"));
-    expect(screen.getByText("Adversarial Reviewer")).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText("Search CLIs..."), { target: { value: "olla" } });
+    expect(screen.getAllByTestId("agent-row").map((r) => r.querySelector("[data-testid='agent-name']")?.textContent)).toEqual(["Ollama"]);
+    fireEvent.change(screen.getByPlaceholderText("Search CLIs..."), { target: { value: "nothing-like-this" } });
+    expect(screen.getByText("No matching CLIs")).toBeTruthy();
   });
 
-  it("shows what the selected agent's role owns", async () => {
-    await renderPicker();
-    // Ownership is shown for the currently selected row only. "Auth Architect"
-    // (role: architect, owns docs/architecture.md) is the third row in the
-    // unfiltered list — arrow down from the default selection to reach it.
-    const input = screen.getByPlaceholderText("Search agents or describe a task...");
-    fireEvent.keyDown(input, { key: "ArrowDown" });
-    fireEvent.keyDown(input, { key: "ArrowDown" });
-    expect(screen.getAllByText(/docs\/architecture\.md/).length).toBeGreaterThan(0);
-  });
-
-  it("writes an absolute, launchable command into the PTY", async () => {
+  it("writes the plain claude launch into the PTY", async () => {
     await renderPicker();
     attachPty(11);
-    await clickRow("Auth Architect");
+    await clickRow("Claude");
+    await waitFor(() => expect(tauri.ptyWrites.length).toBe(1));
+    expect(tauri.ptyWrites[0]).toEqual({ id: 11, text: `claude ${SETTINGS}\r` });
+    expect(tauri.fileWrites).toEqual([]);
+  });
 
-    // The whole point of the regression: the path is absolute, so `claude`
-    // can actually open it. A '~' inside single quotes is not expanded by any
-    // POSIX shell, and the agent would launch with no role definition at all.
-    expect(tauri.ptyWrites.length).toBe(1);
-    expect(tauri.ptyWrites[0].text).toBe(
-      `claude ${SETTINGS} --append-system-prompt-file '/Users/testuser/.ade/roles/architect-security.v6.md'\r`
-    );
-    expect(tauri.ptyWrites[0].id).toBe(11);
+  it("launches codex as the plain CLI, and makes it the default", async () => {
+    await renderPicker();
+    attachPty(12);
+    await clickRow("Codex");
+    await waitFor(() => expect(tauri.ptyWrites.length).toBe(1));
+    expect(tauri.ptyWrites[0]).toEqual({ id: 12, text: "codex\r" });
+    expect(useSettingsStore.getState().defaultProvider).toBe("codex");
   });
 
   it("This terminal waits for the shell before typing", async () => {
@@ -196,13 +176,13 @@ describe("AgentPicker", () => {
     attachPty(7);
     tauri.ready = [false, true, true];
     await renderPicker();
-    await clickRow("Auth Architect");
+    await clickRow("Claude");
     for (let i = 0; i < 100 && tauri.ptyWrites.length === 0; i++) {
       await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     }
     expect(tauri.events).toEqual(["ready:7:false", "ready:7:true", "ready:7:true", "write:7"]);
     expect(tauri.ptyWrites).toHaveLength(1);
-    expect(tauri.ptyWrites[0]).toEqual({ id: 7, text: `claude ${SETTINGS} --append-system-prompt-file '/Users/testuser/.ade/roles/architect-security.v6.md'\r` });
+    expect(tauri.ptyWrites[0]).toEqual({ id: 7, text: `claude ${SETTINGS}\r` });
     expect(start).toHaveBeenCalledTimes(1);
     cleanup();
 
@@ -217,7 +197,7 @@ describe("AgentPicker", () => {
     act(() => { tabId = useTabStore.getState().addTab("Closing"); });
     attachPty(8);
     await renderPicker(onClose);
-    await clickRow("Auth Architect");
+    await clickRow("Claude");
     for (let i = 0; i < 100 && !tauri.events.includes("ready:8:false"); i++) {
       await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     }
@@ -233,141 +213,21 @@ describe("AgentPicker", () => {
       expect(screen.getByRole("alert").textContent).toBe("The terminal changed before the agent was typed; nothing was started."),
     );
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getAllByText("Auth Architect").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Claude").length).toBeGreaterThan(0);
   }, 20_000);
-
-  it("writes the role file to the same absolute path the command reads", async () => {
-    await renderPicker();
-    attachPty(12);
-    await clickRow("Auth Architect");
-
-    expect(tauri.fileWrites.length).toBe(1);
-    expect(tauri.fileWrites[0].path).toBe("/Users/testuser/.ade/roles/architect-security.v6.md");
-    expect(tauri.fileWrites[0].content.startsWith("# Architect — Security")).toBe(true);
-    expect(tauri.ptyWrites[0].text.includes(tauri.fileWrites[0].path)).toBe(true);
-  });
-
-  it("offers every role as a bare launch, including those no curated pair covers", async () => {
-    await renderPicker();
-    fireEvent.click(pill("Roles"));
-
-    // These are attached to no curated pair. Before the Roles group they
-    // could not be launched by any means once BmadPanel's buttons were removed.
-    expect(screen.getByText("Product Manager")).toBeTruthy();
-    expect(screen.getByText("Product Owner")).toBeTruthy();
-    expect(screen.getByText("Scrum Master")).toBeTruthy();
-    // The company roles added for end-to-end coverage are bare too.
-    expect(screen.getByText("Release Manager")).toBeTruthy();
-    expect(screen.getByText("Engineering Manager")).toBeTruthy();
-    expect(screen.getByText("Support Engineer")).toBeTruthy();
-    expect(screen.getByText("Solutions Engineer")).toBeTruthy();
-    // 19 roles, one row each.
-    expect(screen.getByText(/^19 agents/)).toBeTruthy();
-  });
-
-  it("launches a bare role with no domain", async () => {
-    await renderPicker();
-    attachPty(13);
-    fireEvent.click(pill("Roles"));
-    await clickRow("Product Manager");
-
-    expect(tauri.fileWrites[0].path).toBe("/Users/testuser/.ade/roles/product-manager.v6.md");
-    expect(tauri.ptyWrites[0].text).toBe(
-      `claude ${SETTINGS} --append-system-prompt-file '/Users/testuser/.ade/roles/product-manager.v6.md'\r`
-    );
-  });
-
-  it("refuses a codex launch without leaving a role file behind", async () => {
-    await renderPicker();
-    attachPty(14);
-    await act(async () => {
-      fireEvent.click(screen.getByText("Codex"));
-      await flush();
-    });
-    await clickRow("Auth Architect");
-
-    expect(screen.getByRole("alert").textContent?.includes("Codex")).toBe(true);
-    expect(tauri.fileWrites.length).toBe(0);
-    expect(tauri.ptyWrites.length).toBe(0);
-  });
 
   it("clears a stale launch error when the next attempt starts", async () => {
     await renderPicker();
     attachPty(15);
-    await act(async () => {
-      fireEvent.click(screen.getByText("Codex"));
-      await flush();
-    });
-    await clickRow("Auth Architect");
-    // waitFor, not a bare assertion: the launch awaits ensureRoleDir() and then
-    // write_text_file, and the helper's flush() drains a single macrotask tick.
-    // That is enough when the machine is idle and not when the suite runs in
-    // parallel, which made this the one test that reddened CI at random.
+    tauri.failWrite = true;
+    await clickRow("Claude");
+    // waitFor, not a bare assertion: the launch awaits the rules and the line
+    // editor before the write fails, which one flush does not always cover.
     await waitFor(() => expect(screen.queryByRole("alert")).toBeTruthy());
 
-    await act(async () => {
-      fireEvent.click(screen.getByText("Claude"));
-      await flush();
-    });
-    await clickRow("Auth Architect");
+    tauri.failWrite = false;
+    await clickRow("Claude");
     await waitFor(() => expect(screen.queryByRole("alert")).toBe(null));
-  });
-
-  it("categories are neutral and role color is never text", async () => {
-    // jsdom reports a hex set in a style as rgb(...), so any literal color
-    // shows up as one or the other; the neutral styles use only var(...).
-    const literal = /#[0-9a-f]{3,8}\b|rgba?\(/i;
-    const rgb = (hex: string) =>
-      `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
-    const green = rgb(AGENT_COLOR_HEX.green.dark);
-
-    await renderPicker();
-    for (const cat of [...AGENT_CATEGORIES, ROLES_FILTER]) {
-      const inactive = pill(cat);
-      expect(inactive.getAttribute("style") ?? "", `${cat} inactive`).not.toMatch(literal);
-      fireEvent.click(inactive);
-      const active = pill(cat);
-      expect(active.getAttribute("style") ?? "", `${cat} active`).not.toMatch(literal);
-      expect(active.style.color, `${cat} active text`).toBe("var(--text-primary)");
-      fireEvent.click(active);
-    }
-
-    // Row badges: the category label on each curated row and "Role" on the bare roles.
-    const badges = screen.getAllByText((_, el) =>
-      el?.tagName === "SPAN" && [...AGENT_CATEGORIES, "Role"].includes(el.textContent ?? "") && !el.closest("button"),
-    );
-    expect(badges.length).toBeGreaterThan(0);
-    for (const b of badges) expect(b.getAttribute("style") ?? "", b.textContent ?? "").not.toMatch(literal);
-
-    // The icon tile: bordered and tinted in the role's color, glyph in the theme's text color.
-    const row = screen.getByText("API Builder").closest("[data-testid='agent-row']") as HTMLElement;
-    const tile = row.querySelector("[data-testid='agent-tile']") as HTMLElement;
-    expect(tile.style.border).toBe(`1px solid ${green}`);
-    expect(tile.style.color).toBe("var(--text-primary)");
-    // API Builder is the first row, selected on open: its left border is the role color.
-    expect(row.style.borderLeft).toBe(`2px solid ${green}`);
-
-    // "Run X in": the name in the theme's text color, the role color only as a dot.
-    await act(async () => {
-      fireEvent.click(screen.getByText("API Builder"));
-      await flush();
-    });
-    const where = screen.getByRole("group", { name: "Where to run API Builder" });
-    const name = where.querySelector(".agent-where__title b") as HTMLElement;
-    expect(name.textContent).toBe("API Builder");
-    expect(name.style.color).toBe("var(--text-primary)");
-    const dot = where.querySelector("[data-testid='agent-where-dot']") as HTMLElement;
-    expect(dot.style.backgroundColor).toBe(green);
-    expect(dot.style.width).toBe("8px");
-
-    // The suggested-agent bar appears only for a task description; its badge is neutral too.
-    fireEvent.change(screen.getByPlaceholderText("Search agents or describe a task..."), {
-      target: { value: "set up docker containers for deploy" },
-    });
-    const suggested = screen.getByText(/Suggested:/).parentElement as HTMLElement;
-    const spans = [...suggested.querySelectorAll<HTMLElement>("span")];
-    expect(spans.some((sp) => AGENT_CATEGORIES.includes(sp.textContent as never)), "a category badge is shown").toBe(true);
-    for (const sp of spans) expect(sp.getAttribute("style") ?? "", sp.textContent ?? "").not.toMatch(literal);
   });
 });
 
@@ -392,7 +252,7 @@ describe("AgentPicker over a busy pane", () => {
       await flush();
     });
   };
-  const input = () => screen.getByPlaceholderText("Search agents or describe a task...");
+  const input = () => screen.getByPlaceholderText("Search CLIs...");
 
   it("a busy or unchecked pane is never offered as This terminal, whatever the provider", async () => {
     // Still checking: not offered, and C does nothing.
@@ -400,7 +260,7 @@ describe("AgentPicker over a busy pane", () => {
     busy.paneBusy.mockImplementation(() => new Promise((r) => { answer = r; }));
     await renderPicker();
     attachPty(21);
-    await pick("Auth Architect");
+    await pick("Claude");
     expect(thisTerminal().disabled).toBe(true);
     await act(async () => {
       fireEvent.keyDown(input(), { key: "c" });
@@ -422,7 +282,7 @@ describe("AgentPicker over a busy pane", () => {
       busy.paneBusy.mockImplementation(asPane(kind));
       await renderPicker();
       attachPty(22);
-      await pick("Auth Architect");
+      await pick("Claude");
       expect(thisTerminal().disabled).toBe(true);
       expect(newTab().getAttribute("aria-pressed")).toBe("true");
       expect(thisTerminal().getAttribute("aria-pressed")).toBe("false");
@@ -435,7 +295,7 @@ describe("AgentPicker over a busy pane", () => {
     attachPty(23);
     const paneId = useTabStore.getState().getActivePane()!.id;
     const sessionsBefore = useAgentTrackerStore.getState().sessions.filter((s) => s.paneId === paneId).length;
-    await pick("Auth Architect");
+    await pick("Claude");
     // React 19 drops onMouseEnter on a disabled button, so hovering it does not
     // make it the target.
     fireEvent.mouseEnter(thisTerminal());
@@ -448,7 +308,7 @@ describe("AgentPicker over a busy pane", () => {
       await flush();
     });
     busy.paneBusy.mockImplementationOnce(async () => null);
-    await pick("Auth Architect");
+    await pick("Claude");
     fireEvent.mouseEnter(thisTerminal());
     expect(thisTerminal().getAttribute("aria-pressed")).toBe("true");
     await act(async () => {
@@ -479,7 +339,7 @@ describe("AgentPicker typing into This terminal", () => {
       busy.paneBusy.mockImplementation(async () => (calls++ < 2 ? null : "tmux"));
       tauri.neverReady = true;
       await renderPicker(onClose);
-      await clickRow("Auth Architect");
+      await clickRow("Claude");
       await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
       await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
       expect(tauri.ptyWrites).toEqual([]);
@@ -501,7 +361,7 @@ describe("AgentPicker typing into This terminal", () => {
     attachPty(42);
     tauri.failWrite = true;
     await renderPicker(onClose);
-    await clickRow("Auth Architect");
+    await clickRow("Claude");
     await waitFor(() =>
       expect(screen.getByRole("alert").textContent).toBe("The agent could not be typed into this terminal; nothing was started."),
     );

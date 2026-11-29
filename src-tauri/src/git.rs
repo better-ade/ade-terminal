@@ -1,6 +1,6 @@
 //! Running git without taking its optional locks, and never for longer than
 //! a fixed limit. The slop check and the switch use this. `sync.rs`,
-//! `usage.rs` and `projectsetup.rs` still call git directly.
+//! `usage.rs` and `project_git_init` still call git directly.
 
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
@@ -101,9 +101,40 @@ pub(crate) fn code(program: &str, dir: &Path, args: &[&str]) -> Option<i32> {
     output(program, dir, args)?.status.code()
 }
 
+/// `git init` a new project folder (no commit: the first commit is the owner's).
+#[tauri::command(async)]
+pub fn project_git_init(root: String) -> Result<bool, String> {
+    let dir = Path::new(&root);
+    if !dir.is_dir() {
+        return Err(format!("{root} isn't a folder."));
+    }
+    if dir.join(".git").exists() {
+        return Ok(false);
+    }
+    let out = Command::new(GIT).arg("init").arg("-q").current_dir(dir).output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_init_makes_a_repository_once_and_refuses_a_missing_folder() {
+        let dir = temp("init");
+        if run(GIT, &dir, &["--version"]).is_none() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let root = dir.to_string_lossy().into_owned();
+        assert_eq!(project_git_init(root.clone()), Ok(true));
+        assert!(dir.join(".git").is_dir());
+        assert_eq!(project_git_init(root), Ok(false));
+        assert!(project_git_init(dir.join("missing").to_string_lossy().into_owned()).is_err());
+    }
 
     fn temp(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("ade-git-{name}-{}", std::process::id()));

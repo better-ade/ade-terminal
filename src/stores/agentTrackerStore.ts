@@ -31,7 +31,7 @@ export interface AgentSession {
 interface AgentTrackerStore {
   sessions: AgentSession[];
 
-  startSession: (paneId: string, agentName: string, agentIcon: string, provider: string, roleId: string, cwd?: string | null) => void;
+  startSession: (paneId: string, agentName: string, agentIcon: string, provider: string, roleId?: string, cwd?: string | null) => void;
   endSession: (paneId: string) => void;
   getActiveSession: (paneId: string) => AgentSession | undefined;
   clearHistory: () => void;

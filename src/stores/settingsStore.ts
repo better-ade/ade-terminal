@@ -351,11 +351,8 @@ interface Settings {
   cursorBlink: boolean;
   scrollback: number;
   defaultProvider: Provider;
-  anthropicApiKey: string;
-  orchestratorModel: string;
   ollamaEndpoint: string;
   ollamaModel: string;
-  orchestratorProvider: "anthropic" | "deepseek" | "ollama";
   contextGuard: ContextGuard;
   showShortcutBar: boolean;
   /** Draw terminals with WebGL (faster); off uses the DOM renderer. */
@@ -364,8 +361,6 @@ interface Settings {
   askOnNewTab: boolean;
   /** Print the ADE logo and version at the top of a new terminal. */
   showBanner: boolean;
-  /** Set up every project (methodology, agents) when it's opened. */
-  autoProjectSetup: boolean;
 }
 
 /** Warn when a Claude session's context passes `threshold` of its window. */
@@ -391,16 +386,12 @@ interface SettingsStore extends Settings {
   setCursorBlink: (blink: boolean) => void;
   setScrollback: (lines: number) => void;
   setDefaultProvider: (provider: Provider) => void;
-  setAnthropicApiKey: (key: string) => void;
-  setOrchestratorModel: (model: string) => void;
   setOllamaEndpoint: (endpoint: string) => void;
   setOllamaModel: (model: string) => void;
-  setOrchestratorProvider: (provider: "anthropic" | "deepseek" | "ollama") => void;
   setContextGuard: (patch: Partial<ContextGuard>) => void;
   setShowShortcutBar: (show: boolean) => void;
   setAskOnNewTab: (ask: boolean) => void;
   setShowBanner: (show: boolean) => void;
-  setAutoProjectSetup: (on: boolean) => void;
   setGpuRendering: (on: boolean) => void;
   getActiveTheme: () => ThemeColors;
 
@@ -426,18 +417,14 @@ const defaults: Settings = {
   cursorBlink: true,
   scrollback: 10000,
   defaultProvider: "claude",
-  anthropicApiKey: "",
-  orchestratorModel: "claude-opus-5",
   ollamaEndpoint: "http://localhost:11434",
   ollamaModel: "deepseek-r1",
-  orchestratorProvider: "anthropic",
   contextGuard: { enabled: true, threshold: 0.6 },
   // The full list is a keystroke away (the shortcuts overlay); the bar is opt-in.
   showShortcutBar: false,
   gpuRendering: true,
   askOnNewTab: true,
   showBanner: true,
-  autoProjectSetup: true,
 };
 
 /**
@@ -451,7 +438,20 @@ const defaults: Settings = {
  */
 const LEGACY_MONO = '"JetBrains Mono", "SF Mono", "Fira Code", "Cascadia Code", monospace';
 
-function migrate(saved: Partial<Settings>): Partial<Settings> {
+/**
+ * Keys an older release saved for what this one no longer has (the
+ * orchestrator and project setup). Dropped on load, so the next save does not
+ * write them back.
+ */
+const DROPPED_KEYS = ["anthropicApiKey", "orchestratorModel", "orchestratorProvider", "autoProjectSetup"];
+
+function migrate(loaded: Partial<Settings>): Partial<Settings> {
+  const saved: Record<string, unknown> = { ...loaded };
+  for (const key of DROPPED_KEYS) delete saved[key];
+  return upgradeFont(saved as Partial<Settings>);
+}
+
+function upgradeFont(saved: Partial<Settings>): Partial<Settings> {
   if (saved.fontFamily === LEGACY_MONO) {
     const { fontFamily: _drop, ...rest } = saved;
     return rest; // fall back to the current default
@@ -460,12 +460,6 @@ function migrate(saved: Partial<Settings>): Partial<Settings> {
 }
 
 const initial: Settings = { ...defaults, ...migrate(readJson<Partial<Settings>>(SETTINGS_KEY, {})) };
-// Models the settings picker no longer offers move to their current equivalent.
-const RETIRED_MODELS: Record<string, string> = {
-  "claude-opus-4-20250514": "claude-opus-5",
-  "claude-sonnet-4-20250514": "claude-sonnet-5",
-};
-initial.orchestratorModel = RETIRED_MODELS[initial.orchestratorModel] ?? initial.orchestratorModel;
 // Gemini was removed as a provider; a saved default falls back to claude.
 if ((initial.defaultProvider as string) === "gemini") {
   initial.defaultProvider = "claude";
@@ -501,16 +495,12 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
     setCursorBlink: (cursorBlink) => save({ cursorBlink }),
     setScrollback: (scrollback) => save({ scrollback }),
     setDefaultProvider: (defaultProvider) => save({ defaultProvider }),
-    setAnthropicApiKey: (anthropicApiKey) => save({ anthropicApiKey }),
-    setOrchestratorModel: (orchestratorModel) => save({ orchestratorModel }),
     setOllamaEndpoint: (ollamaEndpoint) => save({ ollamaEndpoint }),
     setOllamaModel: (ollamaModel) => save({ ollamaModel }),
-    setOrchestratorProvider: (orchestratorProvider) => save({ orchestratorProvider }),
     setContextGuard: (patch) => save({ contextGuard: { ...get().contextGuard, ...patch } }),
     setShowShortcutBar: (showShortcutBar) => save({ showShortcutBar }),
     setAskOnNewTab: (askOnNewTab) => save({ askOnNewTab }),
     setShowBanner: (showBanner) => save({ showBanner }),
-    setAutoProjectSetup: (autoProjectSetup) => save({ autoProjectSetup }),
     setGpuRendering: (gpuRendering) => save({ gpuRendering }),
 
     getActiveTheme: () => {

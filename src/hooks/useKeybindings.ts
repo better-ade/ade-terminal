@@ -23,7 +23,6 @@ interface KeybindingActions {
   togglePreview: () => void;
   toggleFleet: () => void;
   toggleFileBrowser: () => void;
-  openOrchestrator: () => void;
   toggleContracts: () => void;
   toggleTokens: () => void;
   toggleIntegrations: () => void;
@@ -82,7 +81,6 @@ export function useKeybindings(actions: KeybindingActions) {
       if (is("preview")) return run(actions.togglePreview);
       if (is("fileBrowser")) return run(actions.toggleFileBrowser);
       if (is("fleet")) return run(actions.toggleFleet);
-      if (is("orchestrator")) return run(actions.openOrchestrator);
       if (is("contracts")) return run(actions.toggleContracts);
       if (is("tokens")) return run(actions.toggleTokens);
       if (is("integrations")) return run(actions.toggleIntegrations);

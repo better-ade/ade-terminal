@@ -9,8 +9,7 @@ import {
   roleColor,
   roleColorHex,
 } from "../agentColors";
-import { ROLES } from "../roles";
-import { AGENT_CATALOG } from "../curatedAgents";
+import { ROLE_ORDER } from "../roleTitles";
 import { themePresets } from "../../stores/settingsStore";
 
 /** WCAG 2.x relative luminance of a #rrggbb colour. */
@@ -34,11 +33,11 @@ describe("the agent color map", () => {
     expect([...AGENT_COLOR_NAMES].sort()).toEqual(
       ["blue", "cyan", "green", "orange", "pink", "purple", "red", "yellow"],
     );
-    expect(Object.keys(ROLE_COLORS).sort()).toEqual(ROLES.map((r) => r.id).sort());
+    expect(Object.keys(ROLE_COLORS).sort()).toEqual([...ROLE_ORDER].sort());
     for (const [id, name] of Object.entries(ROLE_COLORS)) {
       expect(AGENT_COLOR_NAMES, `${id} has "${name}"`).toContain(name);
     }
-    for (const role of ROLES) expect(roleColor(role.id)).toBe(ROLE_COLORS[role.id]);
+    for (const id of ROLE_ORDER) expect(roleColor(id)).toBe(ROLE_COLORS[id]);
     expect(roleColor(null)).toBeNull();
     expect(roleColor("Explore")).toBeNull();
     expect(roleColorHex(null)).toBe(NEUTRAL_HEX.dark);
@@ -128,18 +127,5 @@ describe("the agent color map", () => {
       const front = readFileSync(join(dir, f), "utf8").split("---")[1];
       expect(front, f).toMatch(new RegExp(`\\ncolor: ${roleColor(id)}\\n`));
     }
-  });
-
-  it("every curated profile takes its role's color", () => {
-    expect(AGENT_CATALOG.length).toBe(47);
-    for (const p of AGENT_CATALOG) {
-      expect(p.color, p.id).toBe(roleColorHex(p.roleId));
-      expect(roleColor(p.roleId), `${p.id} has a mapped role`).not.toBeNull();
-    }
-    const source = readFileSync(join(__dirname, "..", "curatedAgents.ts"), "utf8");
-    // CatalogAgent's own `color: string` and its derived value are allowed;
-    // a literal color value on a profile is not.
-    expect(source).not.toMatch(/\bcolor:\s*["'`#]/);
-    expect(source).not.toMatch(/#[0-9a-f]{6}\b/i);
   });
 });

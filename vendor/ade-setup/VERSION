@@ -1,9 +1,0 @@
-repo: https://github.com/alvin-reyes/ade-setup
-release: v1.0.4
-ref: c0c9c441c8e97655937b333801d0ca81f90d209c
-vendored: 2026-11-08
-
-The role definitions ADE ships, vendored and pinned the way .bmad-core is.
-These markdown files are the source: src/data/roles.ts parses them and holds
-no prose of its own, so the two cannot drift. Run npm run sync:agents to
-re-vendor from the repo at a newer ref.

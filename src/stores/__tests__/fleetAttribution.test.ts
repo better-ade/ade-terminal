@@ -59,9 +59,9 @@ describe("a lane knows which role it is", () => {
   });
 
   it("a plugin-namespaced agent type resolves to its role", () => {
-    // The ADE plugin's agents arrive as `ade:<profile id>`.
+    // A plugin's agents arrive as `<plugin>:<agent id>`.
     const roleOf = (agentType: string) => buildLanes([], [sub({ agentType })], {})[0].roleId;
-    expect(roleOf("ade:web3-auditor")).toBe("adversarial-reviewer");
+    expect(roleOf("ade:qa")).toBe("qa");
     expect(roleOf("Explore")).toBeNull();
     expect(roleOf("foo:Explore")).toBeNull();
   });
@@ -177,24 +177,6 @@ describe("a lane keeps its folder when the pane is gone", () => {
     // The live PTY cwd is authoritative: an agent can cd during its run.
     const [l] = buildLanes([session({ cwd: "/stale" })], [], meta);
     expect(l.cwd).toBe("/repo/api");
-  });
-});
-
-describe("curated sub-agents are attributed to their role", () => {
-  it("maps a curated profile id to the role it declares", () => {
-    // ADE writes curated sub-agents as `name: <profile id>`, e.g. backend-api.
-    // Only one of the 47 shares an id with a role, so matching role ids alone
-    // left 46 of them unattributed despite each declaring a roleId.
-    const lanes = buildLanes([], [sub({ agentType: "backend-api" })], {});
-    expect(lanes[0].roleId).toBe("developer");
-  });
-
-  it("still maps a core role written by name", () => {
-    expect(buildLanes([], [sub({ agentType: "qa" })], {})[0].roleId).toBe("qa");
-  });
-
-  it("leaves a built-in sub-agent type unattributed", () => {
-    expect(buildLanes([], [sub({ agentType: "general-purpose" })], {})[0].roleId).toBeNull();
   });
 });
 

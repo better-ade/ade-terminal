@@ -601,25 +601,6 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
   }, [history]);
 
   const send = useCallback(async () => {
-    // An orchestrator tab gets the text in its chat instead of a terminal.
-    const tabState = useTabStore.getState();
-    const activeTab = tabState.tabs.find((t) => t.id === tabState.activeTabId);
-    if (activeTab?.type === "orchestrator" && (text.trim() || pastedImages.length > 0)) {
-      const images = pastedImages.map((img) => ({
-        dataUrl: img.dataUrl,
-        mediaType: (img.dataUrl.startsWith("data:image/jpeg") ? "image/jpeg"
-          : img.dataUrl.startsWith("data:image/gif") ? "image/gif"
-          : img.dataUrl.startsWith("data:image/webp") ? "image/webp"
-          : "image/png") as "image/png" | "image/jpeg" | "image/gif" | "image/webp",
-      }));
-      window.dispatchEvent(new CustomEvent("orchestrator-send", { detail: { text: text.trim(), images } }));
-      if (text.trim()) addToHistory(text.trim());
-      flash(setSent);
-      setText("");
-      setPastedImages([]);
-      return;
-    }
-
     const ptyId = getActivePtyId();
     if (ptyId === null) {
       console.warn("No active PTY to send to");
