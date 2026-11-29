@@ -10,7 +10,6 @@ mod git;
 mod mcp;
 mod orgo_rules;
 mod platform;
-mod projectsetup;
 mod hook_forward;
 mod pty;
 mod ptysink;
@@ -574,11 +573,7 @@ pub fn run() {
             claude_settings::launch_rules,
             antislop::slop_diff,
             antislop::ade_plugin_marketplace,
-            projectsetup::project_setup_status,
-            projectsetup::project_setup_apply,
-            projectsetup::project_setup_undo,
-            projectsetup::project_git_init,
-            projectsetup::project_agent_remove,
+            git::project_git_init,
             crashlog::log_error,
             crashlog::crash_log_path,
         ])
@@ -607,6 +602,20 @@ mod tests {
         for module in ["mod bmad;", "mod bmadconfig;", "mod bmadswitch;", "mod bmadv6;"] {
             assert!(!src.lines().any(|l| l.trim().trim_start_matches("pub ") == module), "{module} is still compiled in");
         }
+    }
+
+    #[test]
+    fn no_method_command_is_registered() {
+        // Story ST1, slice 2: no project setup; ade brings the method.
+        let src = include_str!("lib.rs");
+        let start = src.find("generate_handler![").expect("the handler list");
+        let list = &src[start..start + src[start..].find("])").expect("its end")];
+        assert!(list.contains("pty::"), "parsed the handler list");
+        for gone in ["projectsetup::", "project_setup_", "project_agent_remove"] {
+            assert!(!list.contains(gone), "{gone} is still registered");
+        }
+        assert!(list.contains("git::project_git_init"), "git init for a new project stays");
+        assert!(!src.lines().any(|l| l.trim().trim_start_matches("pub ") == "mod projectsetup;"), "projectsetup is still compiled in");
     }
 
     #[test]

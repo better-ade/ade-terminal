@@ -1,13 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 
 /**
- * With a sub-terminal in another folder in sight, the tab's project actions
- * and the file browser still follow the tab's own terminal. Each test asserts
- * the folder that is passed or shown.
+ * With a sub-terminal in another folder in sight, the file browser still
+ * follows the tab's own terminal. The test asserts the folder that is shown.
  */
 const tauri = vi.hoisted(() => ({
-  applies: [] as Record<string, unknown>[],
   listed: [] as string[],
 }));
 
@@ -15,13 +13,6 @@ vi.mock("@tauri-apps/api/core", () => ({
   Channel: class { onmessage: unknown = null; },
   invoke: vi.fn(async (command: string, args: Record<string, unknown> = {}) => {
     switch (command) {
-      case "project_root":
-        return String(args.path).replace(/\/src$/, "");
-      case "project_setup_status":
-        return { isGit: true, missing: [], needsImport: false, stacks: [] };
-      case "project_setup_apply":
-        tauri.applies.push(args);
-        return { created: [], appendedImport: false, agents: 0 };
       case "list_directory":
         tauri.listed.push(String(args.path));
         return [];
@@ -39,11 +30,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 const folders = vi.hoisted(() => ({ byPane: {} as Record<string, string> }));
 vi.mock("../../hooks/useTerminal", () => ({ getPtyCwd: vi.fn(async (paneId: string) => folders.byPane[paneId] ?? null) }));
 
-Element.prototype.scrollIntoView = vi.fn();
-
-import CommandPalette from "../CommandPalette";
 import FileBrowser from "../FileBrowser";
-import { useSettingsStore } from "../../stores/settingsStore";
 import { useFileBrowserStore } from "../../stores/fileBrowserStore";
 import { useTabStore, type Tab, type PaneNode } from "../../stores/tabStore";
 
@@ -62,25 +49,12 @@ const tabWithSubInSight: Tab = {
 beforeEach(() => {
   cleanup();
   localStorage.clear();
-  tauri.applies.length = 0;
   tauri.listed.length = 0;
   folders.byPane = { "own-pane": "/code/shop/src", "sub-pane": "/elsewhere/src" };
-  useSettingsStore.getState().setAutoProjectSetup(true);
   useTabStore.setState({ tabs: [tabWithSubInSight], activeTabId: "t", closedTabs: [] });
 });
 
-const renderPalette = () =>
-  render(<CommandPalette onClose={vi.fn()} onToggleScratchpad={vi.fn()} onOpenAgentPicker={vi.fn()} />);
-
 describe("call sites follow the own view", () => {
-  it("Set up project uses the own folder", async () => {
-    renderPalette();
-
-    fireEvent.click(screen.getByText("Project: Set up methodology and agents"));
-    await waitFor(() => expect(tauri.applies).toHaveLength(1));
-    expect(tauri.applies[0]).toMatchObject({ root: "/code/shop" });
-  });
-
   it("FileBrowser shows the own folder", async () => {
     useFileBrowserStore.setState({ rootPath: null, tree: [] });
     render(<FileBrowser />);

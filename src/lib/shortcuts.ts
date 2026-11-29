@@ -47,7 +47,6 @@ export const SHORTCUTS = {
   preview: { key: "b", shift: true },
   agentPicker: { key: "a", shift: true },
   fleet: { key: "." },
-  orchestrator: { key: "o", shift: true },
   contracts: { key: "k", shift: true },
   tokens: { key: "g", shift: true },
   integrations: { key: "i", shift: true },

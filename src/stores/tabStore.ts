@@ -54,8 +54,7 @@ export interface View {
 export interface Tab {
   id: string;
   name: string;
-  type?: "terminal" | "orchestrator" | "browser" | "editor" | "fleet" | "contracts";
-  orchestratorSessionId?: string;
+  type?: "terminal" | "browser" | "editor" | "fleet" | "contracts";
   /** Project root of a contracts workbench tab. */
   contractsRoot?: string;
   browserUrl?: string;
@@ -152,7 +151,6 @@ interface TabStore {
 
   /** Opens a terminal tab; returns its id. */
   addTab: (name?: string, initialCwd?: string) => string;
-  addOrchestratorTab: (sessionId: string) => string;
   addBrowserTab: (url?: string) => string;
   addFleetTab: () => string;
   addContractsTab: (root: string) => string;
@@ -386,9 +384,6 @@ export const useTabStore = create<TabStore>((set, get) => {
     closedTabs: [],
 
     addTab: (name, initialCwd) => openTab({ name: name || "Terminal" }, createNewTabPane(initialCwd)),
-
-    addOrchestratorTab: (sessionId) =>
-      openTab({ name: "Orchestrator", type: "orchestrator", orchestratorSessionId: sessionId }),
 
     addBrowserTab: (url) =>
       openTab({ name: "Browser", type: "browser", browserUrl: url || "http://localhost:3000" }),
@@ -649,7 +644,6 @@ interface SavedTab {
   editorFilePath?: string;
   browserUrl?: string;
   previewPath?: string | null;
-  orchestratorSessionId?: string;
   contractsRoot?: string;
   color?: string;
   /** Only for a tab with sub-terminals, in viewOrder; absent otherwise. */
@@ -735,7 +729,6 @@ async function saveSession(): Promise<void> {
         activePaneId: ownView(tab).activePaneId,
         editorFilePath: tab.editorFilePath,
         browserUrl: tab.browserUrl,
-        orchestratorSessionId: tab.orchestratorSessionId,
         contractsRoot: tab.contractsRoot,
         color: tab.color,
       });
@@ -862,6 +855,9 @@ function restoreViews(saved: SavedTab, root: PaneNode): Pick<Tab, "views" | "vie
   return { ...fields, shownView: shown };
 }
 
+/** The tab types this release opens; a saved tab of any other type is not restored. */
+const KNOWN_TAB_TYPES = new Set<string | undefined>([undefined, "terminal", "browser", "editor", "fleet", "contracts"]);
+
 function loadSession(): boolean {
   try {
     const json = localStorage.getItem(SESSION_KEY);
@@ -870,9 +866,13 @@ function loadSession(): boolean {
     const session: SavedSession = JSON.parse(json);
     if (!session.tabs || session.tabs.length === 0) return false;
 
-    // Editor and contracts tabs are useless without their path.
+    // Editor and contracts tabs are useless without their path. A tab type
+    // this release no longer has (an older release saved it) is dropped.
     const kept = session.tabs.filter(
-      (saved) => (saved.type !== "editor" || saved.editorFilePath) && (saved.type !== "contracts" || saved.contractsRoot),
+      (saved) =>
+        KNOWN_TAB_TYPES.has(saved.type) &&
+        (saved.type !== "editor" || saved.editorFilePath) &&
+        (saved.type !== "contracts" || saved.contractsRoot),
     );
     const restoredTabs: Tab[] = kept.map((saved) => {
       const root = deserializePaneNode(saved.root);
@@ -884,7 +884,6 @@ function loadSession(): boolean {
         editorFilePath: saved.editorFilePath,
         browserUrl: saved.browserUrl,
         previewPath: saved.previewPath,
-        orchestratorSessionId: saved.orchestratorSessionId,
         contractsRoot: saved.contractsRoot,
         color: saved.color,
       };

@@ -38,7 +38,6 @@ pub const SHARED_KEYS: &[&str] = &[
     "better-terminal-workspaces",
     "better-terminal-prompt-history",
     "better-terminal-saved-notes",
-    "better-terminal-orchestrator",
     "better-terminal-agent-tracker",
 ];
 

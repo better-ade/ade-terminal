@@ -6,8 +6,6 @@ import SubTerminalStrip, { SubTerminalAnnouncer, SUB_TERMINAL_CONTENT_ID } from 
 import Scratchpad, { type ScratchpadHandle } from "./components/Scratchpad";
 import ShortcutsBar from "./components/ShortcutsBar";
 import ConfirmDialog from "./components/ConfirmDialog";
-import { useProjectSetup, announceFailure, announceSetup } from "./hooks/useProjectSetup";
-import type { SetupFailure, SetupResult } from "./lib/projectSetup";
 import { writePty } from "./lib/terminalCommands";
 import Toast from "./components/Toast";
 import { hideSplash } from "./lib/splash";
@@ -21,7 +19,6 @@ const CommandPalette = lazy(() => import("./components/CommandPalette"));
 const AgentPicker = lazy(() => import("./components/AgentPicker"));
 const PreviewPanel = lazy(() => import("./components/PreviewPanel"));
 const FileBrowser = lazy(() => import("./components/FileBrowser"));
-const OrchestratorTab = lazy(() => import("./components/OrchestratorTab"));
 const EditorTab = lazy(() => import("./components/EditorTab"));
 const BrowserTab = lazy(() => import("./components/BrowserTab"));
 const RecordingPlayer = lazy(() => import("./components/RecordingPlayer"));
@@ -73,7 +70,7 @@ export default function App() {
   const [contractsOpen, setContractsOpen] = useState(false);
   const [tokensOpen, setTokensOpen] = useState(false);
   const [newTabOpen, setNewTabOpen] = useState(false);
-  const [integrations, setIntegrations] = useState<"agents" | "mcp" | "secrets" | "antislop" | null>(null);
+  const [integrations, setIntegrations] = useState<"mcp" | "secrets" | "antislop" | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const showShortcutBar = useSettingsStore((s) => s.showShortcutBar);
@@ -170,18 +167,6 @@ export default function App() {
     toastTimer.current = ms === null ? null : window.setTimeout(() => setToast(null), ms);
   }, []);
   useContextGuard(activeCwd, showToast);
-  useProjectSetup(activeCwd, showToast);
-  // Setups run elsewhere (new-tab dialog, command palette) report here.
-  useEffect(() => {
-    const onSetup = (e: Event) => announceSetup((e as CustomEvent<SetupResult>).detail, showToast);
-    const onSetupFailed = (e: Event) => announceFailure((e as CustomEvent<SetupFailure>).detail, showToast);
-    window.addEventListener("project-setup-done", onSetup);
-    window.addEventListener("project-setup-failed", onSetupFailed);
-    return () => {
-      window.removeEventListener("project-setup-done", onSetup);
-      window.removeEventListener("project-setup-failed", onSetupFailed);
-    };
-  }, [showToast]);
   useTerminalFocusGuard();
   // Agent status: each pane's state, and a toast when one out of view needs you.
   useEffect(() => watchAgentStatus(), []);
@@ -220,7 +205,6 @@ export default function App() {
       ["toggle-integrations", toggleIntegrations],
       ["open-secrets", () => setIntegrations("secrets")],
       ["open-antislop", () => setIntegrations("antislop")],
-      ["open-agents", () => setIntegrations("agents")],
       ["request-new-tab", () => setNewTabOpen(true)],
       ["toggle-shortcuts", toggleShortcuts],
       ["toggle-tab-switcher", toggleTabSwitcher],
@@ -291,13 +275,6 @@ export default function App() {
     writePty(ptyId, "\r").catch(() => {});
   }, [getActivePtyId]);
 
-  const openOrchestrator = useCallback(() => {
-    import("./stores/orchestratorStore").then(({ useOrchestratorStore }) => {
-      const sessionId = useOrchestratorStore.getState().createSession("New Project");
-      useTabStore.getState().addOrchestratorTab(sessionId);
-    });
-  }, []);
-
   // Guarded close: confirm before discarding unsaved edits or killing a live
   // process, on every close path (see useGuardedClose).
   const { confirmDialog, setConfirmDialog, requestCloseTab, requestClosePane, requestCloseView } = useGuardedClose();
@@ -314,7 +291,6 @@ export default function App() {
     togglePreview,
     toggleFleet,
     toggleFileBrowser,
-    openOrchestrator,
     toggleContracts,
     toggleTokens,
     toggleIntegrations,
@@ -337,11 +313,7 @@ export default function App() {
         )}
         <div className="overflow-hidden" style={{ minWidth: 320, flex: 1 }}>
           {activeTab && (
-            activeTab.type === "orchestrator" && activeTab.orchestratorSessionId
-              ? <Suspense fallback={null}>
-                  <OrchestratorTab sessionId={activeTab.orchestratorSessionId} />
-                </Suspense>
-              : activeTab.type === "editor" && activeTab.editorFilePath
+            activeTab.type === "editor" && activeTab.editorFilePath
                 ? <Suspense fallback={null}>
                     <EditorTab tabId={activeTab.id} filePath={activeTab.editorFilePath} />
                   </Suspense>

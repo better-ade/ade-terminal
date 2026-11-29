@@ -46,7 +46,6 @@ export const SHORTCUT_GROUPS: { group: string; items: ShortcutItem[] }[] = [
     items: [
       { keys: L("agentPicker"), action: "Agent picker", short: "Agents" },
       { keys: L("fleet"), action: "Fleet view", short: "Fleet" },
-      { keys: L("orchestrator"), action: "Orchestrator", short: "Orchestrator" },
     ],
   },
   {

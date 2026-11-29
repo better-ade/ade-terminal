@@ -3,7 +3,6 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { claimKeyboard } from "../lib/keyboardOwner";
 import { modLabel, shortcutLabel as L } from "../lib/shortcuts";
 import { useTabStore, shownView } from "../stores/tabStore";
-import { tabFolderPaneId } from "../lib/tabDisplay";
 import { useSettingsStore, themePresets, applyThemeToDOM } from "../stores/settingsStore";
 import { useFleetStore } from "../stores/fleetStore";
 
@@ -99,29 +98,6 @@ export default function CommandPalette({ onClose, onToggleScratchpad, onOpenAgen
         onClose();
       } },
       { id: "fleet-tab", label: "Fleet: Open tab", category: "Panels", action: () => { useTabStore.getState().addFleetTab(); onClose(); } },
-      { id: "project-agents", label: "Agents: Add or remove agents in this project", category: "Project", action: () => { window.dispatchEvent(new CustomEvent("open-agents")); onClose(); } },
-      { id: "project-setup", label: "Project: Set up methodology and agents", category: "Project", action: () => {
-        onClose();
-        const cwd = useTabStore.getState().tabs.find((t) => t.id === activeTabId);
-        // Every failure below used to land in a bare .catch(() => {}): the
-        // palette closed and nothing happened at all — no setup, no event, no
-        // error. Say what went wrong instead.
-        const failed = (why: string) =>
-          window.dispatchEvent(new CustomEvent("project-setup-failed", { detail: { why } }));
-        if (!cwd) return failed("No active tab to set up.");
-        terminalModule().then(({ getPtyCwd }) =>
-          getPtyCwd(tabFolderPaneId(cwd)).then(async (dir) => {
-            // getPtyCwd is null for any pane with no live shell — an
-            // orchestrator, editor, fleet or browser tab.
-            if (!dir) return failed("This tab has no folder. Open a terminal in the project first.");
-            const { setUpOnRequest, setupRootOf } = await import("../lib/projectSetup");
-            await setUpOnRequest(await setupRootOf(dir));
-          }),
-        ).catch(async (err) => {
-          const { NOT_A_PROJECT } = await import("../lib/projectSetup");
-          failed(err === NOT_A_PROJECT ? NOT_A_PROJECT : `Project setup failed: ${err}`);
-        });
-      } },
       { id: "tab-switcher", label: "Tabs: Go to tab", shortcut: L("tabSwitcher"), category: "Tabs", action: () => { onClose(); window.dispatchEvent(new CustomEvent("toggle-tab-switcher")); } },
       { id: "tab-reopen", label: "Tabs: Reopen closed tab", shortcut: L("reopenTab"), category: "Tabs", action: () => { onClose(); useTabStore.getState().reopenClosedTab(); } },
       { id: "shortcuts", label: "Help: Keyboard shortcuts", shortcut: L("shortcuts"), category: "Help", action: () => { window.dispatchEvent(new CustomEvent("toggle-shortcuts")); onClose(); } },
@@ -142,13 +118,6 @@ export default function CommandPalette({ onClose, onToggleScratchpad, onOpenAgen
         id: `contracts-${id}`, label, category: "Contracts",
         action: () => { window.dispatchEvent(new CustomEvent("contracts-run", { detail: { id } })); onClose(); },
       })),
-      { id: "orchestrator", label: "Open Orchestrator", shortcut: L("orchestrator"), category: "Panels", action: () => {
-        import("../stores/orchestratorStore").then(({ useOrchestratorStore }) => {
-          const sessionId = useOrchestratorStore.getState().createSession("New Project");
-          useTabStore.getState().addOrchestratorTab(sessionId);
-        });
-        onClose();
-      }},
       { id: "browser", label: "Open Browser Tab", category: "Tabs", action: () => {
         useTabStore.getState().addBrowserTab();
         onClose();

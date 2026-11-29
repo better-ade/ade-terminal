@@ -154,7 +154,7 @@ export default function FileBrowser() {
 
   // CWD sync: poll active terminal's CWD every 3s
   useEffect(() => {
-    if (!activeTab || activeTab.type === "orchestrator") {
+    if (!activeTab) {
       setRootPath(null);
       return;
     }
@@ -252,8 +252,6 @@ export default function FileBrowser() {
     document.addEventListener("mousemove", onMove);
     document.addEventListener("mouseup", cleanup);
   }, [width, setWidth]);
-
-  const isOrchestratorTab = activeTab?.type === "orchestrator";
 
   return (
     <div
@@ -381,7 +379,7 @@ export default function FileBrowser() {
 
       {/* Tree content */}
       <div style={{ flex: 1, overflowY: "auto", overflowX: "hidden", paddingTop: "2px" }}>
-        {isOrchestratorTab || (tree.length === 0 && !rootPath) ? (
+        {tree.length === 0 && !rootPath ? (
           <div style={{
             display: "flex",
             alignItems: "center",

@@ -70,14 +70,13 @@ describe("New Sub-terminal", () => {
       makeTab("editor", "e1", { type: "editor", editorFilePath: "/x.ts" }),
       makeTab("browser", "w1", { type: "browser", browserUrl: "http://localhost" }),
       makeTab("fleet", "f1", { type: "fleet" }),
-      makeTab("orch", "o1", { type: "orchestrator", orchestratorSessionId: "s" }),
       makeTab("contracts", "c1", { type: "contracts", contractsRoot: "/c" }),
       makeTab("typed", "t1", { type: "terminal" }),
     ];
     useTabStore.setState({ tabs: [makeTab("a", "a1"), ...others] });
     render(<TabBar />);
 
-    for (const id of ["editor", "browser", "fleet", "orch", "contracts"]) {
+    for (const id of ["editor", "browser", "fleet", "contracts"]) {
       openMenu(id);
       expect(menuItem("New Sub-terminal"), id).toBeNull();
       expect(menuItem("Rename"), id).not.toBeNull(); // the menu is open

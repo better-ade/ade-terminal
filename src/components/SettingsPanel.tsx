@@ -6,7 +6,6 @@ import { claimKeyboard } from "../lib/keyboardOwner";
 import { invoke } from "@tauri-apps/api/core";
 import SyncSettings from "./SyncSettings";
 import { PROVIDERS } from "../data/providers";
-import { supportsRoleDelivery } from "../lib/agentCommand";
 
 const colorLabels: { key: keyof ThemeColors; label: string; group: string }[] = [
   { key: "bgPrimary", label: "Background", group: "UI" },
@@ -623,18 +622,6 @@ export default function SettingsPanel() {
               <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}>
                 <input
                   type="checkbox"
-                  checked={store.autoProjectSetup}
-                  onChange={(e) => store.setAutoProjectSetup(e.target.checked)}
-                  style={{ accentColor: "var(--accent)" }}
-                />
-                <span style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
-                  Set up every project I open: the ADE methodology and all agents (only missing files are added)
-                </span>
-              </label>
-
-              <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}>
-                <input
-                  type="checkbox"
                   checked={store.gpuRendering}
                   onChange={(e) => store.setGpuRendering(e.target.checked)}
                   style={{ accentColor: "var(--accent)" }}
@@ -874,12 +861,11 @@ export default function SettingsPanel() {
                   last provider used"; surfacing it makes it a choice rather than a side
                   effect, which is what DeepSeek needs: it is the claude binary pointed
                   at an Anthropic-compatible endpoint, picked once rather than per
-                  launch. Providers with no verified role delivery are left out, because
-                  choosing one as a default could never launch anything. */}
+                  launch. */}
               <div>
                 <label style={SECTION_LABEL_STYLE}>Default agent provider</label>
                 <div style={{ display: "flex", gap: "8px", marginTop: "8px", flexWrap: "wrap" }}>
-                  {PROVIDERS.filter((p) => supportsRoleDelivery(p.id)).map((p) => {
+                  {PROVIDERS.map((p) => {
                     const isActive = store.defaultProvider === p.id;
                     return (
                       <button
@@ -918,107 +904,7 @@ export default function SettingsPanel() {
                 )}
               </div>
 
-              {/* Orchestrator Provider */}
-              <div>
-                <label style={SECTION_LABEL_STYLE}>
-                  Orchestrator Provider
-                </label>
-                <div style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
-                  {([
-                    { id: "anthropic" as const, name: "Anthropic", color: "#d97706" },
-                    { id: "deepseek" as const, name: "DeepSeek", color: "#4d6bfe" },
-                    { id: "ollama" as const, name: "Ollama (Local)", color: "#ffffff" },
-                  ]).map((p) => {
-                    const isActive = store.orchestratorProvider === p.id;
-                    return (
-                      <button
-                        key={p.id}
-                        onClick={() => store.setOrchestratorProvider(p.id)}
-                        style={{
-                          padding: "8px 20px",
-                          borderRadius: "6px",
-                          fontSize: "12px",
-                          fontWeight: 600,
-                          border: `1px solid ${isActive ? p.color : "var(--border)"}`,
-                          backgroundColor: isActive ? p.color + "20" : "var(--bg-tertiary)",
-                          color: isActive ? p.color : "var(--text-secondary)",
-                          cursor: "pointer",
-                        }}
-                      >
-                        {p.name}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p style={{ fontSize: "11px", color: "var(--text-muted)", marginTop: "6px" }}>
-                  Choose which AI provider powers the Orchestrator planner.
-                </p>
-              </div>
-
-              {/* Anthropic section */}
-              {store.orchestratorProvider === "anthropic" && (
-                <>
-                  <div>
-                    <label style={SECTION_LABEL_STYLE}>
-                      Anthropic API Key
-                    </label>
-                    <input
-                      type="password"
-                      value={store.anthropicApiKey}
-                      onChange={(e) => store.setAnthropicApiKey(e.target.value)}
-                      placeholder="sk-ant-..."
-                      style={{ ...MONO_INPUT_STYLE, marginTop: "8px" }}
-                      {...inputFocus}
-                    />
-                    <p style={{ fontSize: "11px", color: "var(--text-muted)", marginTop: "6px" }}>
-                      Required for Orchestrator Mode. Get your key at console.anthropic.com
-                    </p>
-                  </div>
-
-                  <div>
-                    <label style={SECTION_LABEL_STYLE}>
-                      Model
-                    </label>
-                    <select
-                      value={store.orchestratorModel}
-                      onChange={(e) => store.setOrchestratorModel(e.target.value)}
-                      style={{
-                        width: "100%",
-                        backgroundColor: "var(--bg-primary)",
-                        border: "1px solid var(--border)",
-                        borderRadius: "6px",
-                        padding: "8px 12px",
-                        fontSize: "13px",
-                        color: "var(--text-primary)",
-                        marginTop: "8px",
-                        outline: "none",
-                      }}
-                    >
-                      <option value="claude-opus-5">Claude Opus 5 (recommended)</option>
-                      <option value="claude-sonnet-5">Claude Sonnet 5</option>
-                      <option value="claude-haiku-4-5">Claude Haiku 4.5</option>
-                    </select>
-                  </div>
-                </>
-              )}
-
-              {/* DeepSeek section — the key is reused from the vault, so there is
-                  no field to enter it twice. It powers the terminal agents and
-                  the Orchestrator from the one secret. */}
-              {store.orchestratorProvider === "deepseek" && (
-                <div>
-                  <p style={{
-                    fontSize: "11px", marginTop: "6px",
-                    color: deepseekKey ? "var(--green)" : "var(--yellow)",
-                  }}>
-                    {deepseekKey
-                      ? "DEEPSEEK_API_KEY found in the vault. The Orchestrator calls DeepSeek's Anthropic-compatible endpoint with it."
-                      : "DEEPSEEK_API_KEY is not in the vault yet. Add it under Settings → Secrets, or the Orchestrator will fail on its first request."}
-                  </p>
-                </div>
-              )}
-
-              {/* Ollama section — always shown (used for both agent CLI and orchestrator) */}
+              {/* Ollama section — always shown */}
               <div style={{ borderTop: "1px solid var(--border)", paddingTop: "16px" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "12px" }}>
                   <label style={SECTION_LABEL_STYLE}>
@@ -1057,7 +943,7 @@ export default function SettingsPanel() {
                       {...inputFocus}
                     />
                     <p style={{ fontSize: "11px", color: "var(--text-muted)", marginTop: "6px" }}>
-                      Used for both Agent CLI ({shortcutLabel("agentPicker")}) and Orchestrator when Ollama is selected.
+                      Used by the agent picker ({shortcutLabel("agentPicker")}) when Ollama is selected.
                     </p>
                   </div>
 

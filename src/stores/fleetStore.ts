@@ -1,6 +1,5 @@
 import { create } from "zustand";
-import { ROLES, ROLE_ORDER } from "../data/roles";
-import { AGENT_CATALOG } from "../data/curatedAgents";
+import { ROLE_ORDER, roleTitle } from "../data/roleTitles";
 import type { AgentSession } from "./agentTrackerStore";
 import { promptTokens, sessionCost, type SessionUsage } from "../lib/tokenUsage";
 
@@ -99,27 +98,21 @@ function agentLaneId(s: AgentSession): string {
   return `agent:${s.paneId}:${s.startTime}`;
 }
 
-const ROLE_IDS = new Set(ROLES.map((r) => r.id));
-const CURATED_ROLE_BY_ID = new Map(AGENT_CATALOG.map((a) => [a.id, a.roleId]));
+const ROLE_IDS = new Set(ROLE_ORDER);
 
 /**
- * The role behind a sub-agent's type, or null.
+ * The role behind a sub-agent's type, or null: a sub-agent named by its role
+ * id (`qa`).
  *
- * ADE writes sub-agents two ways: the core roles by role id (`qa`), and the
- * curated profiles by profile id (`backend-api`). Only one of the 47 profiles
- * shares an id with a role, so matching role ids alone left the other 46
- * unattributed even though each declares the role it is.
- *
- * A plugin's agents arrive namespaced (`ade:web3-auditor`), so one leading
- * `<plugin>:` segment is stripped before matching.
+ * A plugin's agents arrive namespaced (`ade:qa`), so one leading `<plugin>:`
+ * segment is stripped before matching.
  *
  * Anything else - Claude Code's own `general-purpose`, `Explore` - stays null.
  * Guessing would put cost against work that never ran.
  */
 function roleIdOf(agentType: string): string | null {
   const id = agentType.replace(/^[^:]+:/, "");
-  if (ROLE_IDS.has(id)) return id;
-  return CURATED_ROLE_BY_ID.get(id) ?? null;
+  return ROLE_IDS.has(id) ? id : null;
 }
 
 /**
@@ -495,7 +488,7 @@ export function groupLanesByRole(lanes: FleetLane[]): LaneGroup[] {
   const groups = bucket(
     lanes,
     (l) => l.roleId,
-    (id) => ROLES.find((r) => r.id === id)?.title ?? id,
+    (id) => roleTitle(id) ?? id,
     () => "",
     "No role recorded",
   );

@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import type { FleetLane } from "../../stores/fleetStore";
 import { roleColor, roleColorHex } from "../../data/agentColors";
-import { getRole } from "../../data/roles";
+import { roleTitle } from "../../data/roleTitles";
 
 interface FleetTimelineProps {
   lanes: FleetLane[];
@@ -26,7 +26,7 @@ function pct(n: number): string {
  * its status last, since status is not carried by color.
  */
 function laneName(lane: FleetLane): string {
-  const role = lane.roleId ? getRole(lane.roleId)?.title : undefined;
+  const role = lane.roleId ? roleTitle(lane.roleId) : undefined;
   return [lane.label, role ?? "not an ADE role", lane.detail, lane.status].filter(Boolean).join(", ");
 }
 

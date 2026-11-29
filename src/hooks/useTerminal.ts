@@ -95,18 +95,6 @@ function checkIdleTransition(paneId: string) {
         if (session) {
           useAgentTrackerStore.getState().endSession(paneId);
           sendNotification(`${session.agentIcon} ${session.agentName} finished`, "Agent completed its task");
-
-          // Update orchestrator task status if this pane was dispatched by orchestrator
-          import("../stores/orchestratorStore").then(({ useOrchestratorStore }) => {
-            const store = useOrchestratorStore.getState();
-            for (const orchSession of store.sessions) {
-              const task = orchSession.tasks.find((t) => t.paneId === paneId && t.status === "running");
-              if (task) {
-                store.updateTaskStatus(orchSession.id, task.id, "completed");
-                break;
-              }
-            }
-          }).catch(() => {});
         }
       })
       .catch(() => {})

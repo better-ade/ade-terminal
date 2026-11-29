@@ -3,23 +3,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const tauri = vi.hoisted(() => ({
-  applies: [] as Record<string, unknown>[],
-}));
-
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn(async (command: string, args: Record<string, unknown> = {}) => {
-    switch (command) {
-      case "project_root":
-        return String(args.path).replace(/\/src$/, "");
-      case "project_setup_status":
-        return { isGit: true, missing: [], needsImport: false, stacks: [] };
-      case "project_setup_apply":
-        tauri.applies.push(args);
-        return { created: [], appendedImport: false, agents: 0 };
-      default:
-        throw new Error(`unexpected command: ${command}`);
-    }
+  invoke: vi.fn(async (command: string) => {
+    throw new Error(`unexpected command: ${command}`);
   }),
 }));
 
@@ -38,66 +24,16 @@ vi.mock("../../hooks/useTerminal", () => ({
 Element.prototype.scrollIntoView = vi.fn();
 
 import CommandPalette from "../CommandPalette";
-import { useSettingsStore } from "../../stores/settingsStore";
 import { shownView, useTabStore } from "../../stores/tabStore";
 import ConfirmDialog from "../ConfirmDialog";
 import { useGuardedClose } from "../../hooks/useGuardedClose";
 
-const COMMAND = "Project: Set up methodology and agents";
 const renderPalette = () =>
   render(<CommandPalette onClose={vi.fn()} onToggleScratchpad={vi.fn()} onOpenAgentPicker={vi.fn()} />);
 
 beforeEach(() => {
   localStorage.clear();
-  tauri.applies.length = 0;
   pane.cwd = "/code/shop/src";
-  useSettingsStore.getState().setAutoProjectSetup(true);
-});
-
-describe("Project: Set up methodology and agents", () => {
-  it("sets up the project the pane is in, with no question first", async () => {
-    const done = vi.fn();
-    window.addEventListener("project-setup-done", done);
-    renderPalette();
-    fireEvent.click(screen.getByText(COMMAND));
-    await waitFor(() => expect(tauri.applies).toHaveLength(1));
-    expect(tauri.applies[0]).toMatchObject({ root: "/code/shop", full: true });
-    expect(tauri.applies[0]).not.toHaveProperty("methodology");
-    await waitFor(() => expect(done).toHaveBeenCalledOnce());
-    expect(screen.queryByRole("dialog")).toBeNull();
-    window.removeEventListener("project-setup-done", done);
-  });
-
-  it("sets up with automatic setup off, and for a project whose setup was undone", async () => {
-    useSettingsStore.getState().setAutoProjectSetup(false);
-    localStorage.setItem("ade-project-setup-declined", JSON.stringify(["/code/shop"]));
-    renderPalette();
-    fireEvent.click(screen.getByText(COMMAND));
-    await waitFor(() => expect(tauri.applies).toHaveLength(1));
-  });
-
-  it("says a home folder isn't a project and writes nothing", async () => {
-    pane.cwd = "/Users/testuser";
-    const failed = vi.fn();
-    window.addEventListener("project-setup-failed", failed);
-    renderPalette();
-    fireEvent.click(screen.getByText(COMMAND));
-    await waitFor(() => expect(failed).toHaveBeenCalledOnce());
-    expect((failed.mock.calls[0][0] as CustomEvent<{ why: string }>).detail.why).toBe("This folder isn't a project.");
-    expect(tauri.applies).toHaveLength(0);
-    window.removeEventListener("project-setup-failed", failed);
-  });
-
-  it("says why when the active tab has no folder", async () => {
-    pane.cwd = null;
-    const failed = vi.fn();
-    window.addEventListener("project-setup-failed", failed);
-    renderPalette();
-    fireEvent.click(screen.getByText(COMMAND));
-    await waitFor(() => expect(failed).toHaveBeenCalledOnce());
-    expect((failed.mock.calls[0][0] as CustomEvent<{ why: string }>).detail.why).toContain("no folder");
-    window.removeEventListener("project-setup-failed", failed);
-  });
 });
 
 describe("Close Tab and Close Pane", () => {
