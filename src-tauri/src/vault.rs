@@ -124,11 +124,11 @@ pub fn vault_list(app: AppHandle) -> Result<Vec<SecretMeta>, String> {
 /// Read one secret's value for in-app use.
 ///
 /// Terminals receive every secret as an environment variable, so the CLI
-/// providers never need a value here. The Orchestrator is different: it calls a
-/// provider's API from the frontend, where it needs the key itself. This is the
-/// read that makes a browser-side provider (DeepSeek) able to reuse the same
-/// `DEEPSEEK_API_KEY` a terminal agent already uses, instead of asking the user
-/// to enter the same secret twice.
+/// providers never need a value here. A frontend feature that calls a provider's
+/// API itself is different: it needs the key in the webview. This read lets such
+/// a browser-side provider (DeepSeek) reuse the same `DEEPSEEK_API_KEY` a
+/// terminal agent already uses, instead of asking the user to enter the same
+/// secret twice.
 ///
 /// It takes a specific name rather than listing the vault, so there is no
 /// list-then-read path that hands the whole vault to the webview. Nothing here

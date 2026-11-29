@@ -22,7 +22,7 @@ const POSITIONS = {
 const steps: TourStep[] = [
   {
     title: "Welcome to Better Terminal",
-    body: "A terminal built for agentic AI development. Let's take a quick tour of the key features.",
+    body: "A terminal built for agentic AI development. ade brings the method; open your hub in any terminal, this one included. Let's take a quick tour of the key features.",
     position: "center",
   },
   {

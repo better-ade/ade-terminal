@@ -1,5 +1,9 @@
 # ADE: product requirements
 
+> **ADE Terminal is a standalone terminal (story ST1).** ade brings the method: open your hub in any
+> terminal, this one included. The app ships no board, roles or project setup of its own. Sections below
+> that describe those are history, kept as the record of what was decided at the time.
+
 Owner: product-manager. This is ADE's PRD: what we build and why. Each feature is
 one delimited section below with its own status. Features shipped before this file
 existed were specified in `docs/superpowers/specs/` and `_bmad-output/`. They are

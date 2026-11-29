@@ -113,7 +113,7 @@ export default function NewTabDialog({ onClose }: { onClose: () => void }) {
           </li>
           <li role="option" aria-selected={cursor === 1} onMouseEnter={() => setCursor(1)} onClick={create}>
             <span className="new-tab-icon" aria-hidden="true">+</span>
-            <span className="new-tab-main"><b>New project…</b><small>Pick or create a folder: git, the methodology and all agents</small></span>
+            <span className="new-tab-main"><b>New project…</b><small>Pick or create a folder and open it in a terminal</small></span>
             <kbd>N</kbd>
           </li>
           <li role="option" aria-selected={cursor === 2} onMouseEnter={() => setCursor(2)} onClick={browse}>

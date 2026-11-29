@@ -8,10 +8,8 @@ import { resolve, join } from "node:path";
  * and never restored. It then silently vanishes on a sync to another machine or
  * a snapshot restore.
  *
- * For the project-setup keys that is worse than losing a preference: the marks
- * recording "this project is already set up" and "the user undid setup, leave
- * it alone" are what stop autoProjectSetup re-scaffolding a project someone
- * deliberately cleaned out.
+ * Losing a key is worse than losing a preference when it is a mark the user
+ * set on purpose (a dismissed notice, a chosen layout): it comes back.
  *
  * So every persistent-looking key in src/lib and src/stores must be accounted
  * for — either persisted, or named here as deliberately per-machine.

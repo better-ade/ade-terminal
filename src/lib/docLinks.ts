@@ -1,8 +1,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 /**
- * Links and images inside rendered documents (markdown, docx, orchestrator
- * chat). The webview is the app itself: following a link would replace the
+ * Links and images inside rendered documents (markdown, docx). The webview is the app itself: following a link would replace the
  * whole app with that page, and relative paths resolve against the app's
  * origin rather than the document's folder.
  */

@@ -5,7 +5,7 @@ contact_links:
     about: Please do not open a public issue. ADE runs shell processes and touches the OS keychain.
   - name: Agent and role definitions
     url: https://github.com/better-ade/ade-method/issues
-    about: The nineteen roles live in ade-setup. Report role behaviour there.
+    about: Roles and the method live in ade-method. Report role behaviour there.
   - name: Contributing guide
     url: https://github.com/better-ade/ade-terminal/blob/main/CONTRIBUTING.md
     about: Build steps, what CI checks, and a path in that needs no Rust.
