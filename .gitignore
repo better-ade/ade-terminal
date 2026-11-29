@@ -21,3 +21,5 @@ mobile/dist/
 mobile/ios/
 mobile/android/
 mobile/expo-env.d.ts
+# The build npm run perf:check makes (story LW1).
+dist-perf/

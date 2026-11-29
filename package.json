@@ -7,7 +7,8 @@
     "build": "tsc && vite build",
     "tauri": "tauri",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "perf:check": "tsx scripts/perf/check.ts"
   },
   "keywords": [],
   "author": "",

@@ -38,11 +38,14 @@ cd relay && cargo test
 cd mobile && npx tsc --noEmit && npx jest
 cd src-tauri && cargo check -p ade-hook        # sub-terminals story 4 on
 cd src-tauri && cargo test -p ade-hook         # owner-approved 2026-11-09 (F2 design Q-A5)
+npm run perf:check                             # owner-approved 2026-11-29 (story LW1)
 ```
 
 Green means: the app and `packages/protocol` type-check; every vitest, Rust, relay
 and mobile test passes; and the `ade-hook` helper, which no other line compiles,
-builds. These are the lines in
+builds; and the startup JS stays inside `docs/perf-budget.json` with Monaco,
+mermaid, pdf.js and mammoth out of the startup graph (`npm run perf:check`, story
+LW1; it builds the frontend itself). The first seven are the lines in
 `_bmad-output/initiative-sub-terminals/epic-sub-terminals/tickets.toml` (lines 4 to
 6).
 

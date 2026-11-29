@@ -3,7 +3,7 @@ import TabBar from "./components/TabBar";
 import PaneContainer from "./components/PaneContainer";
 import TerminalPane from "./components/TerminalPane";
 import SubTerminalStrip, { SubTerminalAnnouncer, SUB_TERMINAL_CONTENT_ID } from "./components/SubTerminalStrip";
-import Scratchpad, { type ScratchpadHandle } from "./components/Scratchpad";
+import type { ScratchpadHandle } from "./components/Scratchpad";
 import ShortcutsBar from "./components/ShortcutsBar";
 import ConfirmDialog from "./components/ConfirmDialog";
 import { writePty } from "./lib/terminalCommands";
@@ -13,6 +13,9 @@ import { useTerminalFocusGuard } from "./hooks/useTerminalFocusGuard";
 import { useContextGuard, toastLifetime, type GuardToast } from "./hooks/useContextGuard";
 
 // Lazy-load heavy components for faster startup
+// The scratchpad opens with the window but the first terminal does not need it
+// (story LW1): its own chunk, so the terminal draws without waiting for it.
+const Scratchpad = lazy(() => import("./components/Scratchpad"));
 const SettingsPanel = lazy(() => import("./components/SettingsPanel"));
 const Tour = lazy(() => import("./components/Tour"));
 const CommandPalette = lazy(() => import("./components/CommandPalette"));
@@ -353,7 +356,9 @@ export default function App() {
           </Suspense>
         )}
       </div>
-      <Scratchpad ref={scratchpadRef} />
+      <Suspense fallback={null}>
+        <Scratchpad ref={scratchpadRef} />
+      </Suspense>
       {showShortcutBar && <ShortcutsBar />}
       <Suspense fallback={null}>
         <SettingsPanel />

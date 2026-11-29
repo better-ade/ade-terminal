@@ -17,6 +17,14 @@ path = "src/main.rs"
 [workspace]
 members = ["ade-hook"]
 
+# Story LW1: a smaller release binary. opt-level stays the default (3): "s"
+# would trade terminal speed (PTY reads, the hook endpoint) for size.
+# strip drops the symbol table, so a crash report's frames show addresses only.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
