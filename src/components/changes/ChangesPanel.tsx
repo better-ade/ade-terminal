@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, lazy, Suspense } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { useDragWidth } from "../../hooks/useDragWidth";
 import { shortcutLabel } from "../../lib/shortcuts";
@@ -8,10 +8,14 @@ import {
   createThrottle, isWatchedChange, relativeTime, signature, splitPath,
   type ChangedFile, type Changes, type FileDiff,
 } from "../../lib/changes";
+import { openFileFromTerminal } from "../../lib/openFile";
+import type { TraceTarget } from "../../lib/trace";
 import "./ChangesPanel.css";
 
 // Monaco's diff editor is heavy: keep it out of this module's graph.
 const ChangesDiff = lazy(() => import("./ChangesDiff"));
+// Story CV2's Trace pane, and the TypeScript worker it loads, likewise.
+const TracePane = lazy(() => import("../trace/TracePane"));
 
 /** What `watch_directory` sends; only the path matters here. */
 interface WatchEvent {
@@ -165,6 +169,10 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
   const timeOf = (f: ChangedFile) => f.mtimeMs ?? (goneAt.current[f.path] ??= Date.now());
   const sorted = [...files].sort((a, b) => timeOf(b) - timeOf(a) || a.path.localeCompare(b.path));
   const selectedFile = selected ? files.find((f) => f.path === selected) ?? null : null;
+  const [trace, setTrace] = useState<TraceTarget | null>(null);
+  const changedPaths = useMemo(() => new Set(files.map((f) => f.path)), [files]);
+  // A trace belongs to its repository.
+  useEffect(() => setTrace(null), [root]);
   const selectedSig = selectedFile ? signature(selectedFile) : null;
 
   // The open file's diff, fetched again whenever the file changes. The open
@@ -311,6 +319,7 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
                   original={shownDiff.data.original}
                   modified={shownDiff.data.modified}
                   sideBySide={view === "split"}
+                  onTrace={(s) => setTrace({ ...s, path: selectedFile.path })}
                 />
               </Suspense>
             </div>
@@ -318,6 +327,17 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
         )}
         {load.kind === "repo" && files.length > 0 && !selectedFile && (
           <div className="cv-message">Click a file to see its diff against HEAD.</div>
+        )}
+        {root && trace && (
+          <Suspense fallback={null}>
+            <TracePane
+              root={root}
+              target={trace}
+              changed={changedPaths}
+              onOpen={(path, line) => openFileFromTerminal(`${root}/${path}`, { line })}
+              onClose={() => setTrace(null)}
+            />
+          </Suspense>
         )}
       </div>
     </div>

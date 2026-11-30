@@ -3,6 +3,7 @@ import MonacoWrapper from "../editor/MonacoWrapper";
 import { formatSize, PANEL_TEXT_MAX_BYTES, type TextHead } from "../../lib/textHead";
 import type { PreviewReveal } from "../../stores/tabStore";
 import { Status } from "./shared";
+import type { PickedSymbol } from "../../lib/traceAction";
 
 /** Lines in `text`, counted without building an array of a 2 MiB string. */
 function lineCount(text: string): number {
@@ -30,6 +31,7 @@ export default function CodeView({
   focusOnMount,
   onFocused,
   onOpenInTab,
+  onTrace,
 }: {
   path: string;
   head: TextHead;
@@ -42,6 +44,8 @@ export default function CodeView({
   /** The editor has taken that focus: the request is spent. */
   onFocused?: () => void;
   onOpenInTab: () => void;
+  /** Story CV2: the source tab's Trace action. The side panel leaves it out. */
+  onTrace?: (symbol: PickedSymbol) => void;
 }) {
   const name = path.split("/").pop() || path;
   const mine = reveal && reveal.path === path ? reveal : undefined;
@@ -114,6 +118,7 @@ export default function CodeView({
           reveal={mine}
           onRevealed={onRevealed}
           ariaLabel={`${name}, read-only`}
+          onTrace={onTrace}
         />
       </div>
     </div>

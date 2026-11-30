@@ -19,6 +19,7 @@ mod state;
 mod subagent;
 mod sync;
 mod terminal_open;
+mod trace;
 // Story 9: the `ade open -- COMMAND` flow end to end, with real PTYs (H1 to H3).
 #[cfg(all(test, unix))]
 mod terminal_open_e2e;
@@ -592,6 +593,9 @@ pub fn run() {
             changes::changes_status,
             changes::changes_ignored,
             changes::changes_diff,
+            trace::trace_grep,
+            trace::trace_calls_text,
+            trace::trace_sources,
             antislop::ade_plugin_marketplace,
             git::project_git_init,
             crashlog::log_error,

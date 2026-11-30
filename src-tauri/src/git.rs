@@ -18,7 +18,7 @@ pub(crate) const GIT: &str = "git";
 
 /// `--no-optional-locks` first: `git status` otherwise refreshes the index and
 /// takes `index.lock`, which fails the commit of an agent running beside ADE.
-fn arguments<'a>(args: &[&'a str]) -> Vec<&'a str> {
+pub(crate) fn arguments<'a>(args: &[&'a str]) -> Vec<&'a str> {
     let mut all = vec!["--no-optional-locks"];
     all.extend_from_slice(args);
     all

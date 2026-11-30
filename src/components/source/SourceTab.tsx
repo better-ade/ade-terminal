@@ -6,9 +6,13 @@ import { useTabStore, type PreviewReveal } from "../../stores/tabStore";
 import { Centered, Status } from "../viewer/shared";
 import SourceTree from "./SourceTree";
 import SourceSearch, { type SearchHit } from "./SourceSearch";
+import type { TraceTarget } from "../../lib/trace";
+import type { PickedSymbol } from "../../lib/traceAction";
 
 // Monaco stays out of this chunk until a file is opened.
 const CodeView = lazy(() => import("../viewer/CodeView"));
+// Story CV2's Trace pane, and the TypeScript worker it loads, likewise.
+const TracePane = lazy(() => import("../trace/TracePane"));
 
 type Loaded = { path: string; head: TextHead } | { path: string; error: string };
 
@@ -95,6 +99,16 @@ export default function SourceTab({ root }: { root: string }) {
     setReveal({ path: hit.path, line: hit.line, nonce: ++nonce.current });
     setPath(hit.path);
   }, []);
+  const [trace, setTrace] = useState<TraceTarget | null>(null);
+  const onTrace = useCallback((s: PickedSymbol) => {
+    const p = pathRef.current;
+    if (p && p.startsWith(`${root}/`)) setTrace({ ...s, path: p.slice(root.length + 1) });
+  }, [root]);
+  const openTraced = useCallback((rel: string, line: number) => {
+    const abs = `${root}/${rel}`;
+    setReveal({ path: abs, line, nonce: ++nonce.current });
+    setPath(abs);
+  }, [root]);
   const onRevealed = useCallback((n: number) => setReveal((r) => (r && r.nonce === n ? null : r)), []);
   const openInTab = useCallback(() => {
     if (pathRef.current) useTabStore.getState().addEditorTab(pathRef.current);
@@ -132,11 +146,17 @@ export default function SourceTab({ root }: { root: string }) {
                   onRevealed={onRevealed}
                   focusOnMount={false}
                   onOpenInTab={openInTab}
+                  onTrace={onTrace}
                 />
               </Suspense>
             </>
           )}
         </div>
+        {trace && (
+          <Suspense fallback={null}>
+            <TracePane root={root} target={trace} onOpen={openTraced} onClose={() => setTrace(null)} />
+          </Suspense>
+        )}
         {path && (
           <div className="source-tab__footer">
             <span className="source-tab__name" title={path}>{path.slice(root.length).replace(/^\//, "") || baseName(path)}</span>

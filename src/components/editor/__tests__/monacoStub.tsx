@@ -100,7 +100,7 @@ export const stub: {
   },
 };
 
-const fakeMonaco = { KeyMod: { CtrlCmd: 2048 }, KeyCode: { KeyS: 49 } };
+const fakeMonaco = { KeyMod: { CtrlCmd: 2048, Shift: 1024, Alt: 512 }, KeyCode: { KeyS: 49, KeyH: 38 } };
 
 export default function Editor(props: Record<string, unknown>) {
   stub.renders.push({ ...props });
