@@ -606,7 +606,8 @@ mod tests {
         // Every call goes through git::run, which puts --no-optional-locks
         // first: this module spawns nothing of its own and writes nothing.
         assert_eq!(git::arguments(&["grep"]), vec!["--no-optional-locks", "grep"]);
-        let src = include_str!("trace.rs");
+        // A Windows checkout may have CRLF line endings.
+        let src = include_str!("trace.rs").replace("\r\n", "\n");
         let body = &src[..src.find("#[cfg(test)]\nmod tests").expect("the tests module")];
         assert!(!body.contains(concat!("Command", "::new")), "trace.rs spawns a process itself");
         assert!(!body.contains("git::code("), "trace.rs uses only git::run");
