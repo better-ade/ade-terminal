@@ -244,9 +244,11 @@ button, a, input, textarea, select {
   justify-content: center;
 }
 
+/* Its width and height are set inline from the remembered size (story FV1). */
 .subagent-panel {
-  width: 560px;
-  max-height: 70vh;
+  position: relative;
+  max-width: 100vw;
+  max-height: 100vh;
   background-color: var(--bg-secondary);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
@@ -254,6 +256,43 @@ button, a, input, textarea, select {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.subagent-panel--full {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+}
+
+.subagent-panel:focus { outline: none; }
+
+/* Drag handles on the right edge, the bottom edge and the corner between them. */
+.fleet-resize { position: absolute; z-index: 1; }
+.fleet-resize--e { top: 0; right: 0; bottom: 12px; width: 6px; cursor: ew-resize; }
+.fleet-resize--s { left: 0; right: 12px; bottom: 0; height: 6px; cursor: ns-resize; }
+.fleet-resize--se { right: 0; bottom: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+
+/* A lane's detail line: role, model, elapsed, tokens, cost, step. */
+.fleet-lane-with-detail { display: flex; flex-direction: column; gap: 2px; }
+.fleet-lane-detail {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.fleet-lane-detail > span { white-space: nowrap; }
+.fleet-lane-detail > .fleet-lane-step {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono, monospace);
+  color: var(--text-secondary);
 }
 
 .subagent-panel__header {

@@ -28,6 +28,7 @@ const PERSISTED_KEYS = new Set([
   "better-terminal-agent-tracker",
   "better-terminal-tour-done",
   "ade-file-browser",
+  "ade-fleet-panel", // the Fleet panel's size, per window (story FV1)
   "ade-recordings-index",
   "ade-recent-projects", // the New tab dialog's recent list
 ]);

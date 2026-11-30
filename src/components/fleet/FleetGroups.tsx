@@ -12,6 +12,8 @@ interface FleetGroupsProps {
    * grouping is by terminal: a project or role group has no single tab to open.
    */
   onOpenTab?: (tabId: string) => void;
+  /** Show each lane's detail line (the Fleet panel, story FV1). */
+  detailed?: boolean;
 }
 
 function shortPath(path: string): string {
@@ -25,7 +27,7 @@ function shortPath(path: string): string {
  * The group shape is the same whichever way lanes are bucketed - terminal,
  * project or role - so this renders all of them without knowing which.
  */
-export default function FleetGroups({ groups, from, to, onSelect, onOpenTab }: FleetGroupsProps) {
+export default function FleetGroups({ groups, from, to, onSelect, onOpenTab, detailed = false }: FleetGroupsProps) {
   if (groups.length === 0) {
     return <div style={{ fontSize: "11px", color: "var(--text-muted)" }}>No agents yet.</div>;
   }
@@ -69,7 +71,7 @@ export default function FleetGroups({ groups, from, to, onSelect, onOpenTab }: F
               )}
             </div>
             {visible.length > 0 ? (
-              <FleetTimeline lanes={visible} from={from} to={to} onSelect={onSelect} />
+              <FleetTimeline lanes={visible} from={from} to={to} onSelect={onSelect} detailed={detailed} />
             ) : (
               <div style={{ fontSize: "11px", color: "var(--text-muted)", padding: "4px 0 0 2px" }}>
                 No agents in this range.
