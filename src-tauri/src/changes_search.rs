@@ -149,9 +149,11 @@ fn unquote(raw: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The path in a `--- a/x` or `+++ b/x` line, None for `/dev/null`.
+/// The path in a `--- a/x` or `+++ b/x` line, None for `/dev/null`. Git ends
+/// a bare path that has a space with a tab; a path with a real tab is quoted.
 fn header_path(rest: &str, prefix: &str) -> Option<String> {
     let rest = rest.trim_end_matches('\r');
+    let rest = rest.strip_suffix('\t').unwrap_or(rest);
     if rest == "/dev/null" {
         return None;
     }
@@ -502,7 +504,7 @@ mod tests {
         git::ASKED.with_borrow_mut(|a| a.clear());
 
         let a = search(&dir, "needle", false, false).unwrap();
-        assert_eq!(a.matches.len(), SEARCH_MAX_MATCHES);
+        assert_eq!(a.matches.len(), 500);
         assert!(a.truncated, "stopped at the limit and said so");
         // Binary and over-the-cut files are matched by path only (in the panel).
         assert!(!a.matches.iter().any(|m| m.path == "pic.bin" || m.path == "big.txt"));
@@ -545,6 +547,49 @@ mod tests {
         assert!(!body.contains(concat!("pcre", "2")), "only the linear-time regex engine");
         std::fs::remove_dir_all(dir).ok();
         std::fs::remove_dir_all(fresh).ok();
+    }
+
+    #[test]
+    fn cs_paths_with_spaces() {
+        // Git ends a `--- a/x` or `+++ b/x` path that has a space with a tab.
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = temp("spaces");
+        sh_git(&dir, &["init", "-q", "-b", "main"]);
+        write(&dir, "my file.txt", "one\nold needle\n");
+        write(&dir, "gone file.txt", "needle gone\n");
+        // Long enough for git to see the rename (`--- a/old name.txt`, `+++ b/new name.txt`).
+        let body: String = (0..20).map(|i| format!("same {i}\n")).collect();
+        write(&dir, "old name.txt", &format!("{body}needle before\n"));
+        let big: String = (0..(DIFF_MAX_LINES + 10)).map(|i| format!("line {i}\n")).collect();
+        write(&dir, "big file.txt", &big);
+        sh_git(&dir, &["add", "-A"]);
+        sh_git(&dir, &["commit", "-q", "-m", "first"]);
+
+        write(&dir, "my file.txt", "one\nnew needle\n");
+        std::fs::remove_file(dir.join("gone file.txt")).unwrap();
+        sh_git(&dir, &["mv", "old name.txt", "new name.txt"]);
+        write(&dir, "new name.txt", &format!("{body}needle after\n"));
+        write(&dir, "big file.txt", &format!("{big}needle at the end\n"));
+
+        let a = search(&dir, "needle", false, false).unwrap();
+        assert_eq!(
+            keys(&a),
+            vec![
+                k("gone file.txt", "-", 1),
+                k("my file.txt", "+", 2),
+                k("my file.txt", "-", 2),
+                k("new name.txt", "+", 21),
+                k("new name.txt", "-", 21),
+            ],
+            "{:?}",
+            a.matches
+        );
+        // The file over the cut is found by its real path, so it is cut.
+        assert!(!a.matches.iter().any(|m| m.path.starts_with("big file")));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

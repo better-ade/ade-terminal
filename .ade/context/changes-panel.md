@@ -37,6 +37,8 @@ nothing in it writes to the repository, the index or the working tree.
     - With no commit yet, every file in the index (`ls-files --cached`) counts as untracked.
   - Binary files, and files whose working-tree or HEAD side is over `DIFF_MAX_LINES`, are searched by path only.
   - At most `SEARCH_MAX_MATCHES` (500) matches; `truncated` means there were more.
+  - Diff header paths: git ends a bare path that has a space with a tab, which is dropped. Quoted paths are
+    unescaped.
   - `case` false is case-insensitive. `regex` false is a literal.
     - Patterns use the Rust `regex` engine (through `grep::regex`), which is linear time.
     - The compiled pattern is limited to 1 MB, and the query to 1000 chars.
