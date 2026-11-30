@@ -639,6 +639,11 @@ select.bench-input option { background: var(--bg-secondary); color: var(--text-p
 .tab-menu-swatch[data-none] { background: linear-gradient(135deg, transparent 45%, #ff7b72 45%, #ff7b72 55%, transparent 55%), var(--bg-tertiary); }
 .tab-menu-swatch[aria-pressed="true"] { outline: 2px solid var(--text-primary); outline-offset: 1px; }
 .tab-menu-swatch:hover { transform: scale(1.15); }
+/* ContextMenu.tsx: the tab menu's look, for the file trees' right-click (story RF1). */
+.ctx-menu__backdrop { position: fixed; inset: 0; z-index: 999; }
+.ctx-menu { position: fixed; z-index: 1000; background-color: var(--bg-secondary); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); padding: 4px 0; min-width: 160px; }
+.ctx-menu__item { display: block; width: 100%; text-align: left; padding: 6px 14px; font-size: 12px; font-weight: 500; color: var(--text-secondary); background-color: transparent; border: none; cursor: pointer; }
+.ctx-menu__item:hover { background-color: var(--bg-elevated); color: var(--text-primary); }
 
 /* Go to tab */
 .tab-switcher { width: min(620px, 92vw); max-height: 70vh; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
