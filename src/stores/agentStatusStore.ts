@@ -11,10 +11,24 @@ export type AgentState = "needsYou" | "waiting" | "working" | "ready" | "finishe
 /** Least urgent first. */
 const URGENCY: AgentState[] = ["finished", "ready", "working", "waiting", "needsYou"];
 
-/** One pane's state as the backend sends it; null once it has no live session. */
+/**
+ * A prompt an agent is waiting on you for: the tool's name and the agent's id
+ * only (story DQ1). Never the prompt's text or input.
+ */
+export interface PendingPrompt {
+  tool: string | null;
+  agent: string | null;
+}
+
+/**
+ * One pane's state as the backend sends it; null once it has no live session.
+ * `prompts` are its pending prompts, oldest first (absent from an older
+ * backend: none).
+ */
 export interface AgentStatusUpdate {
   ptyId: number;
   state: AgentState | null;
+  prompts?: PendingPrompt[];
 }
 
 /** The most urgent of `states`, or null when none is known. */
@@ -29,6 +43,19 @@ export function mostUrgent(states: (AgentState | null | undefined)[]): AgentStat
 export function applyUpdate(byPty: Record<number, AgentState>, u: AgentStatusUpdate): Record<number, AgentState> {
   const next = { ...byPty };
   if (u.state) next[u.ptyId] = u.state;
+  else delete next[u.ptyId];
+  return next;
+}
+
+/** The pending prompts per pane after an update; a pane with none is dropped. */
+export function applyPrompts(
+  byPty: Record<number, PendingPrompt[]>,
+  u: AgentStatusUpdate,
+): Record<number, PendingPrompt[]> {
+  const prompts = u.state ? (u.prompts ?? []) : [];
+  if (prompts.length === 0 && !(u.ptyId in byPty)) return byPty;
+  const next = { ...byPty };
+  if (prompts.length > 0) next[u.ptyId] = prompts;
   else delete next[u.ptyId];
   return next;
 }
@@ -71,12 +98,15 @@ export function needsYouToasts(
 
 interface AgentStatusStore {
   byPty: Record<number, AgentState>;
+  /** Pending prompts per pane; only panes with at least one. */
+  promptsByPty: Record<number, PendingPrompt[]>;
   apply: (u: AgentStatusUpdate) => void;
 }
 
 export const useAgentStatusStore = create<AgentStatusStore>((set) => ({
   byPty: {},
-  apply: (u) => set((s) => ({ byPty: applyUpdate(s.byPty, u) })),
+  promptsByPty: {},
+  apply: (u) => set((s) => ({ byPty: applyUpdate(s.byPty, u), promptsByPty: applyPrompts(s.promptsByPty, u) })),
 }));
 
 let watching = false;

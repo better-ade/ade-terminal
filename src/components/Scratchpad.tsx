@@ -10,6 +10,7 @@ import { compactText, estimateTokens, type CompactResult } from "../lib/compactT
 import { fmtInt } from "../lib/tokenUsage";
 import { lintPrompt } from "../lib/promptLint";
 import { deslop } from "../lib/deslop";
+import DecisionsPanel from "./DecisionsPanel";
 
 // In the scratchpad plain Ctrl+Enter / Ctrl+S work on every platform.
 const SEND_KEY = IS_MAC ? "⌘↵" : "Ctrl+Enter";
@@ -1019,8 +1020,9 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
         </div>
       )}
 
-      {/* Body */}
-      <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: "8px 12px", gap: "8px", minHeight: 0 }}>
+      {/* Body, with the Decisions list on its right while prompts wait (story DQ1) */}
+      <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
+      <div data-scratchpad-body style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", padding: "8px 12px", gap: "8px", minHeight: 0 }}>
         {hints.length > 0 && !hintsHidden && !pasteOffer && (
           <div className="prompt-hints" role="note" aria-label="Prompt tips">
             <span className="prompt-hints__label">Tip</span>
@@ -1424,6 +1426,8 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
             )}
           </span>
         </div>
+      </div>
+      <DecisionsPanel />
       </div>
     </div>
   );

@@ -117,14 +117,27 @@ Turning Agent status off drops the sessions whose `cwd` is in the project.
 - `agent_status_get({ cwd })`, `agent_status_toggle({ cwd, on })` →
   `{ project, enabled, unavailable }` (`unavailable`: why terminals get no
   variables). Refused on Windows, which shows no toggle.
-- `agent_status_watch({ onEvent: Channel })`: `{ ptyId, state }` per pane, the
-  current ones first, then each change; `state` null once the pane has no live
-  session.
+- `agent_status_watch({ onEvent: Channel })`: `{ ptyId, state, prompts }` per
+  pane, the current ones first, then each change of its state or its pending
+  prompts; `state` null once the pane has no live session.
 - `agent_status_key({ ptyId })` → whether a prompt was removed.
 - In Rust, `AgentStatus::current() -> BTreeMap<u32, AgentState>`: every pane
   with a live session and its state, for non-test callers (piece 2a's bridge).
-- Wire format of an update: `{"ptyId":3,"state":"needsYou"}`, `state` null
-  when gone; states `finished`, `ready`, `working`, `waiting`, `needsYou`.
+- Wire format of an update:
+  `{"ptyId":3,"state":"needsYou","prompts":[{"tool":"Bash","agent":null}]}`,
+  `state` null when gone; states `finished`, `ready`, `working`, `waiting`,
+  `needsYou`.
+- `prompts` (story DQ1): the pane's pending prompts across its sessions,
+  oldest first, each `{ tool, agent }`: the prompt's `tool_name` and
+  `agent_id` (null when absent), nothing else. Never `input_hash`, prompt
+  text, options or `tool_input`. `[]` when none; a reader treats a missing
+  field (an older backend) as `[]`. A prompt removed by any rule in States
+  (`PostToolUse*`, an answering key, `UserPromptSubmit`, `idle_prompt`,
+  `SessionEnd`, a dropped session) is gone from the next update. Its only
+  reader is the Decisions list beside the scratchpad
+  (`src/components/DecisionsPanel.tsx`, via `promptsByPty` in
+  `src/stores/agentStatusStore.ts`); the dots, toasts and answering keys read
+  `state` only, and the phone bridge and the relay don't read the stream.
 
 ## Known limits
 
