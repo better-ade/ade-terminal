@@ -70,6 +70,22 @@ describe("Close Tab and Close Pane", () => {
   });
 });
 
+describe("TB1 tabs have no close button", () => {
+  it("tb_palette_closes: the palette's Close Tab still requests the guarded close of the active tab", () => {
+    const { activeTabId } = useTabStore.getState();
+    const requests: unknown[] = [];
+    const on = (e: Event) => requests.push((e as CustomEvent).detail);
+    window.addEventListener("request-close-tab", on);
+    try {
+      renderPalette();
+      fireEvent.click(screen.getByText("Close Tab"));
+      expect(requests).toEqual([{ tabId: activeTabId }]);
+    } finally {
+      window.removeEventListener("request-close-tab", on);
+    }
+  });
+});
+
 describe("Close Pane with sub-terminals", () => {
   /** App's guarded close and its dialog. */
   function Closer() {
