@@ -93,6 +93,7 @@ export default function CommandPalette({ onClose, onToggleScratchpad, onOpenAgen
       { id: "file-browser", label: "Toggle File Browser", shortcut: L("fileBrowser"), category: "Panels", action: () => { onToggleFileBrowser?.(); onClose(); } },
       { id: "preview", label: "Toggle Preview Panel", shortcut: L("preview"), category: "Panels", action: () => { onTogglePreview?.(); onClose(); } },
       { id: "changes", label: "Toggle Changes Panel", shortcut: L("changes"), category: "Panels", action: () => { window.dispatchEvent(new CustomEvent("toggle-changes")); onClose(); } },
+      { id: "artifacts", label: "Toggle Artifact Panel", category: "Panels", action: () => { window.dispatchEvent(new CustomEvent("toggle-artifacts")); onClose(); } },
       { id: "fleet", label: "Fleet: Toggle panel", shortcut: L("fleet"), category: "Panels", action: () => { window.dispatchEvent(new CustomEvent("toggle-fleet")); onClose(); } },
       { id: "fleet-all", label: "Fleet: All terminals", category: "Panels", action: () => {
         useFleetStore.getState().setScope("all");

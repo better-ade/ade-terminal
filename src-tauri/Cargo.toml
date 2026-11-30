@@ -29,7 +29,10 @@ strip = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# "unstable": story AV1's Artifact viewer is a child web view of the main
+# window (`Window::add_child`, `Manager::get_webview`), which Tauri 2 keeps
+# behind this feature.
+tauri = { version = "2", features = ["unstable"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -58,6 +61,11 @@ fs4 = { version = "0.13", features = ["sync"] }
 # across files, in-process (no bundled ripgrep).
 ignore = "0.4"
 grep = "0.4"
+
+[dev-dependencies]
+# Story AV1 (av_no_ipc): Tauri's mock runtime, to send an invoke from the
+# Artifact viewer's label through Tauri's own IPC path. No extra crates.
+tauri = { version = "2", features = ["unstable", "test"] }
 
 [target.'cfg(unix)'.dependencies]
 # O_NOFOLLOW for the settings lock file.

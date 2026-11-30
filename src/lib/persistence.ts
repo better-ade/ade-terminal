@@ -32,6 +32,7 @@ const PERSISTED_KEYS = new Set([
   "ade-recordings-index",
   "ade-recent-projects", // the New tab dialog's recent list
   "ade-changes-view", // the Changes panel's Inline / Side by side (story CV1)
+  "ade-artifact-tabs", // the Artifact panel's tab URLs (story AV1)
 ]);
 
 /** Key prefixes that are persisted (one key per recording). */
