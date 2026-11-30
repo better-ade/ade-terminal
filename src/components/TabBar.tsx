@@ -344,31 +344,6 @@ export default function TabBar() {
                 flexShrink: 0,
               }} />
             )}
-
-            {tabs.length > 1 && (
-              <button
-                className="flex items-center justify-center opacity-0 group-hover:opacity-60 hover:!opacity-100 rounded-sm"
-                style={{
-                  width: "18px",
-                  height: "18px",
-                  marginLeft: "2px",
-                  fontSize: "14px",
-                  lineHeight: 1,
-                }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  requestCloseTab(tab.id);
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.backgroundColor = "var(--accent-subtle)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.backgroundColor = "transparent";
-                }}
-              >
-                ×
-              </button>
-            )}
           </div>
         )];
       })}
