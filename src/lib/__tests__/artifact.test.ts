@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
 import { isArtifactUrl, openLink, setArtifactHost, OPEN_ARTIFACT_EVENT } from "../artifactLinks";
 import {
   ARTIFACT_TABS_KEY, MAX_TABS, emptyTabs, tabsReducer, loadTabs, saveTabs, webviewBounds, type Rect,
+  blockedOffer, openInBrowser, viewerCall,
 } from "../artifactViewer";
 
 describe("av_link_routing", () => {
@@ -144,5 +145,52 @@ describe("av_bounds_follow_panel", () => {
     expect(webviewBounds({ body: none, panel, window: win, visible: true, covered: false })).toBeNull();
     const nan: Rect = { left: NaN, top: 72, right: 1200, bottom: 800 };
     expect(webviewBounds({ body: nan, panel, window: win, visible: true, covered: false })).toBeNull();
+  });
+});
+
+describe("av_blocked_offer (M2, M3)", () => {
+  const A = "https://claude.ai/artifact/aaa";
+  it("offers a blocked http(s) link by its host, never another scheme", () => {
+    expect(blockedOffer({ url: "https://evil.com/x?y", reason: "navigation" }, A)).toEqual({ text: "Blocked evil.com", url: "https://evil.com/x?y" });
+    expect(blockedOffer({ url: "https://claude.site/a", reason: "top-frame" }, A)).toEqual({ text: "Blocked claude.site", url: "https://claude.site/a" });
+    for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "", 3, null]) expect(blockedOffer({ url: bad, reason: "navigation" }, A)).toBeNull();
+    expect(blockedOffer(null, A)).toBeNull();
+  });
+  it("a download offers its link, or the artifact when the link cannot leave the viewer", () => {
+    expect(blockedOffer({ url: "https://claude.ai/f.pdf", reason: "download" }, A)).toEqual({ text: "Downloads are off in the viewer", url: "https://claude.ai/f.pdf" });
+    expect(blockedOffer({ url: "blob:https://claude.ai/1", reason: "download" }, A)?.url).toBe(A);
+    expect(blockedOffer({ url: "data:text/plain,x", reason: "download" }, null)).toBeNull();
+  });
+  it("openInBrowser opens http(s) only", async () => {
+    const opened: string[] = [];
+    const open = async (u: string) => { opened.push(u); };
+    await openInBrowser(open, "https://a.example/");
+    await expect(openInBrowser(open, "javascript:alert(1)")).rejects.toThrow(/http/);
+    await expect(openInBrowser(open, "file:///x")).rejects.toThrow(/http/);
+    expect(opened).toEqual(["https://a.example/"]);
+  });
+});
+
+describe("av_close_open_race (L2): viewer calls run in order", () => {
+  it("a call starts only after the one before it settles, failed or not", async () => {
+    const log: string[] = [];
+    let releaseClose = () => {};
+    const invoke = vi.fn(async (cmd: string) => {
+      log.push(`start ${cmd}`);
+      if (cmd === "artifact_close") await new Promise<void>((r) => { releaseClose = r; });
+      if (cmd === "artifact_bounds") throw new Error("boom");
+      log.push(`end ${cmd}`);
+    });
+    const close = viewerCall(invoke, "artifact_close");
+    const bounds = viewerCall(invoke, "artifact_bounds", { bounds: null });
+    const open = viewerCall(invoke, "artifact_open", { url: "x" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(log).toEqual(["start artifact_close"]);
+    releaseClose();
+    await close;
+    await expect(bounds).rejects.toThrow("boom");
+    await open;
+    expect(log).toEqual(["start artifact_close", "end artifact_close", "start artifact_bounds", "start artifact_open", "end artifact_open"]);
   });
 });

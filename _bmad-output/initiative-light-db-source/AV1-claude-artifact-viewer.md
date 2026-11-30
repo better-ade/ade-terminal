@@ -18,8 +18,12 @@ A `claude.ai/artifact/…` link opens inside the terminal, on the right, rather 
   never reads it. "Sign out" in the panel menu clears that store.
 - **Isolation:**
   - The web view gets **no Tauri IPC**: no `invoke`, no app capabilities, no access to the app's own windows.
-  - Navigation is limited to `claude.ai` and the sign-in hosts it uses. Any other link opens in the system browser.
-  - Downloads go through the normal save dialog.
+  - Navigation is limited to `claude.ai` and the sign-in hosts it uses. Any other link is blocked, and the panel
+    offers it in the system browser; only your click opens it. Only `claude.ai` and its sign-in hosts may be the
+    page itself (the top frame); artifact content hosts load only inside it.
+  - Downloads are off in the viewer; the panel offers Open in browser. (Owner default, applied by the coordinator in
+    the review fix round, 2026-11-30.)
+  - Camera and microphone are refused in the viewer.
   - It runs no injected script.
 - Several artifacts open as tabs inside the panel, and the last one opened is remembered.
 - Other links (`claude.ai/chat/…`, `claude.ai/code/…`) still open in the browser. This viewer is for artifacts only.
@@ -31,8 +35,9 @@ A `claude.ai/artifact/…` link opens inside the terminal, on the right, rather 
 2. **av_native_webview** (Rust): opening an artifact creates a child web view with the URL, a dedicated persistent data
    directory under the app's data folder, and no IPC or capabilities. Closing the panel destroys it.
 3. **av_navigation_allowlist** (Rust): navigation to `claude.ai` and the listed sign-in hosts is allowed. Every other
-   host is cancelled and handed to the system browser. The allowlist matches whole hosts (exact or `.suffix`), never
-   substrings.
+   host is cancelled and offered in the panel, never opened without a click (`av_blocked_navigation_is_offered_not_opened`,
+   `av_blocked_offer`). The allowlist matches whole hosts (exact or `.suffix`), never substrings; the top frame is
+   held to `claude.ai` and its sign-in hosts (`av_top_frame_policy`).
 4. **av_no_ipc** (Rust): the web view's capability set is empty; a test asserts the capability file doesn't list its
    label, and that an `invoke` from that label is rejected.
 5. **av_bounds_follow_panel** (vitest + Rust): resizing or hiding the panel moves, resizes or hides the web view. It

@@ -29,6 +29,8 @@
     "@monaco-editor",
     "mermaid",
     "pdfjs-dist",
-    "mammoth"
+    "mammoth",
+    "src/components/artifact/",
+    "src/lib/artifactViewer.ts"
   ]
 }

@@ -125,3 +125,59 @@ export function webviewBounds(o: {
   if (right - left < 1 || bottom - top < 1) return null;
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
+
+/**
+ * Every call to the native viewer goes through one queue, so they run in the
+ * order they were made: a close from a panel that is going away always lands
+ * before the open of the panel that replaces it (the commands are async in
+ * Rust, so two in flight could otherwise swap and leave the new panel empty).
+ * A failed call does not stop the ones after it.
+ */
+let queue: Promise<unknown> = Promise.resolve();
+export function viewerCall<T = unknown>(
+  invoke: (cmd: string, args?: Record<string, unknown>) => Promise<T>,
+  cmd: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  const run = queue.then(() => (args === undefined ? invoke(cmd) : invoke(cmd, args)));
+  queue = run.catch(() => {});
+  return run;
+}
+
+/** What the viewer refused (`artifact-blocked`), as the panel's bar offers it. */
+export interface BlockedOffer {
+  /** The bar's text. */
+  text: string;
+  /** What "Open in browser" opens: always http(s). */
+  url: string;
+}
+
+const isHttp = (raw: string): boolean => {
+  try {
+    const p = new URL(raw).protocol;
+    return p === "https:" || p === "http:";
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The bar for an `artifact-blocked` event. A download whose link cannot leave
+ * the viewer (a `blob:` or `data:` one) offers the artifact itself, to download
+ * there. Null when there is nothing the browser could open.
+ */
+export function blockedOffer(payload: unknown, artifactUrl: string | null): BlockedOffer | null {
+  const p = (payload ?? {}) as { url?: unknown; reason?: unknown };
+  const raw = typeof p.url === "string" ? p.url : "";
+  if (p.reason === "download") {
+    const url = isHttp(raw) ? raw : artifactUrl;
+    return url && isHttp(url) ? { text: "Downloads are off in the viewer", url } : null;
+  }
+  if (!isHttp(raw)) return null;
+  return { text: `Blocked ${new URL(raw).host}`, url: raw };
+}
+
+/** Opens `url` in the system browser through `open`, http(s) only. */
+export function openInBrowser(open: (url: string) => Promise<void>, url: string): Promise<void> {
+  return isHttp(url) ? open(url) : Promise.reject(new Error("only http(s) links open in the browser"));
+}

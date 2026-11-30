@@ -6,17 +6,27 @@
 //! - The web view's label is `LABEL`. No capability names it, and the
 //!   capability files name webviews, not windows, so the main window's grants
 //!   do not spread to this child (`av_no_ipc`). Tauri still injects its IPC
-//!   bridge into every web view; app commands from `LABEL` are refused by
-//!   `gate_ipc`, and plugin commands by the ACL (no capability matches).
+//!   bridge into every web view's main frame; app commands from `LABEL` are
+//!   refused by `gate_ipc`, and plugin commands by the ACL (no capability
+//!   matches). One IPC path is outside both: Tauri exempts
+//!   `plugin:__TAURI_CHANNEL__|fetch` from the ACL, and channel data (PTY
+//!   output included) waits there under sequential ids. So only hosts we trust
+//!   may be the TOP frame (`top_frame_allowed`: claude.ai and its two sign-in
+//!   hosts); artifact content hosts load only as subframes, which get no
+//!   bridge. The residual: a compromised claude.ai itself.
 //! - Navigation is `navigation`: https on a whole allowlisted host (exact or
-//!   `.suffix`), plus `about:blank`/`about:srcdoc`. Other http(s) is cancelled
-//!   and handed to the system browser (through `HandOffGate`); every other
-//!   scheme is cancelled. New windows are never created.
+//!   `.suffix`), plus `about:blank`/`about:srcdoc`. Any other http(s) is
+//!   cancelled and offered in the panel (`EVENT_BLOCKED`); only the user's
+//!   click opens it in the browser. Every other scheme is cancelled. New
+//!   windows are never created (a user-gesture popup goes to the browser,
+//!   rate-limited by `HandOffGate`). Downloads are refused and offered too.
 //! - Its store is its own: `data_dir` on every platform (WebView2 user data
 //!   folder, WebKitGTK context), and on macOS 14+ the fixed
 //!   `MACOS_STORE_ID` data store (WKWebView ignores the directory). Older
 //!   macOS has no custom store, so the viewer runs incognito there.
-//! - It runs no script of ours: no initialization script, no eval.
+//! - It runs no script of ours: no initialization script, no eval. The one
+//!   native call (`with_webview`, macOS only, this web view only) makes its
+//!   UI delegate deny camera and microphone (`mac_media`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -53,18 +63,30 @@ pub const ALLOWED_HOSTS: &[&str] = &[
     "challenges.cloudflare.com",
 ];
 
+/// Hosts that may be the viewer's TOP frame, matched exactly: the top frame
+/// gets Tauri's IPC bridge (see the module notes), so artifact content hosts
+/// (`claudeusercontent.com`, `claude.site`) and the bot check load only as
+/// subframes.
+pub const TOP_FRAME_HOSTS: &[&str] = &["claude.ai", "www.claude.ai", "accounts.google.com", "appleid.apple.com"];
+
 /// Events sent to the main window (never to the viewer).
 pub const EVENT_TITLE: &str = "artifact-title";
 pub const EVENT_URL: &str = "artifact-url";
 pub const EVENT_HANDED_OFF: &str = "artifact-handed-off";
-pub const EVENT_DOWNLOAD: &str = "artifact-download";
+/// `{ url, reason }`: something the viewer refused, which the panel offers to
+/// open in the browser on a click. `reason` is one of `BLOCKED_*`.
+pub const EVENT_BLOCKED: &str = "artifact-blocked";
+pub const BLOCKED_NAVIGATION: &str = "navigation";
+pub const BLOCKED_TOP_FRAME: &str = "top-frame";
+pub const BLOCKED_DOWNLOAD: &str = "download";
 
 /// What happens to a navigation in the viewer.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Nav {
     Allow,
-    /// Cancelled, and opened in the system browser.
-    HandOff,
+    /// Cancelled, and offered in the panel (`EVENT_BLOCKED`); never opened
+    /// without the user's click.
+    Offer,
     /// Cancelled.
     Block,
 }
@@ -86,9 +108,41 @@ fn plain_https(url: &Url) -> bool {
 pub fn navigation(url: &Url) -> Nav {
     match url.scheme() {
         "https" if plain_https(url) && url.host_str().is_some_and(host_allowed) => Nav::Allow,
-        "https" | "http" => Nav::HandOff,
+        "https" | "http" => Nav::Offer,
         "about" if matches!(url.path(), "blank" | "srcdoc") => Nav::Allow,
         _ => Nav::Block,
+    }
+}
+
+/// Whether `url` may be the viewer's top frame: `about:blank`, or plain https
+/// on exactly one of `TOP_FRAME_HOSTS`.
+pub fn top_frame_allowed(url: &Url) -> bool {
+    match url.scheme() {
+        "https" => {
+            plain_https(url)
+                && url.host_str().is_some_and(|h| {
+                    let h = h.strip_suffix('.').unwrap_or(h).to_ascii_lowercase();
+                    TOP_FRAME_HOSTS.contains(&h.as_str())
+                })
+        }
+        "about" => url.path() == "blank",
+        _ => false,
+    }
+}
+
+/// Which frame a load is in.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Frame {
+    Top,
+    Sub,
+}
+
+/// The whole policy: a subframe may load what `navigation` allows; the top
+/// frame only that and `top_frame_allowed`. A refused top frame is offered.
+pub fn frame_policy(url: &Url, frame: Frame) -> Nav {
+    match (navigation(url), frame) {
+        (Nav::Allow, Frame::Top) if !top_frame_allowed(url) => Nav::Offer,
+        (nav, _) => nav,
     }
 }
 
@@ -206,35 +260,6 @@ impl Default for HandOffGate {
     }
 }
 
-/// Where a download from the viewer is saved: `dir`/the suggested name's last
-/// component, cleaned, never over an existing file.
-pub fn download_target(dir: &Path, suggested: &str) -> PathBuf {
-    let last = suggested.rsplit(['/', '\\']).next().unwrap_or("");
-    let mut name: String = last
-        .chars()
-        .map(|c| if c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
-        .collect();
-    name = name.trim().trim_start_matches('.').to_string();
-    if name.is_empty() {
-        name = "download".into();
-    }
-    if name.chars().count() > 200 {
-        name = name.chars().take(200).collect();
-    }
-    let first = dir.join(&name);
-    if !first.exists() {
-        return first;
-    }
-    let (stem, ext) = match name.rfind('.') {
-        Some(i) if i > 0 => (name[..i].to_string(), name[i..].to_string()),
-        _ => (name.clone(), String::new()),
-    };
-    (1..10_000)
-        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
-        .find(|p| !p.exists())
-        .unwrap_or(first)
-}
-
 /// Whether a command may run for the web view labelled `label`.
 pub fn ipc_allowed(label: &str) -> bool {
     label != LABEL && !label.starts_with(&format!("{LABEL}-"))
@@ -256,10 +281,22 @@ where
 
 // ---- The web view ---------------------------------------------------------
 
-/// One open at a time: a second `artifact_open` waits for the first to build.
-static BUILD: Mutex<()> = Mutex::new(());
+/// One change at a time: open, close and sign out wait for each other (sign
+/// out awaits the store's removal, so this is an async lock).
+static BUILD: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
 static HANDOFF: Mutex<HandOffGate> = Mutex::new(HandOffGate::new());
+/// Where the viewer last was, and whether it was shown: sign out rebuilds it
+/// there.
+static PLACED: Mutex<Option<(Bounds, bool)>> = Mutex::new(None);
 
+fn placed(at: Option<(Bounds, bool)>) {
+    if let Ok(mut p) = PLACED.lock() {
+        *p = at;
+    }
+}
+
+/// Sends `url` to the browser: http(s) only, rate-limited. Only for a new
+/// window the page asked for (WebKit needs a user gesture for one).
 fn hand_off<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) {
     if !matches!(url.scheme(), "http" | "https") {
         return;
@@ -270,6 +307,57 @@ fn hand_off<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) {
         let _ = app.opener().open_url(url.as_str(), None::<&str>);
         let _ = app.emit_to(tauri::EventTarget::webview(HOST_WINDOW), EVENT_HANDED_OFF, url.as_str());
     }
+}
+
+/// Tells the panel the viewer refused `url`; the panel offers it, and only a
+/// click opens it.
+fn offer<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url, reason: &str) {
+    let _ = app.emit_to(
+        tauri::EventTarget::webview(HOST_WINDOW),
+        EVENT_BLOCKED,
+        serde_json::json!({ "url": url.as_str(), "reason": reason }),
+    );
+}
+
+/// The navigation handler. It cannot tell frames apart (on macOS it sees
+/// every frame's navigation), so it applies the subframe policy; the top frame
+/// is held to `TOP_FRAME_HOSTS` by `on_page_load_event`. It never opens
+/// anything itself.
+fn on_navigation_event<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) -> bool {
+    match frame_policy(url, Frame::Sub) {
+        Nav::Allow => true,
+        Nav::Offer => {
+            offer(app, url, BLOCKED_NAVIGATION);
+            false
+        }
+        Nav::Block => false,
+    }
+}
+
+/// The download handler: downloads are off in the viewer; the panel offers
+/// the link in the browser instead.
+fn on_download_event<R: Runtime>(app: &tauri::AppHandle<R>, event: &tauri::webview::DownloadEvent<'_>) -> bool {
+    if let tauri::webview::DownloadEvent::Requested { url, .. } = event {
+        offer(app, url, BLOCKED_DOWNLOAD);
+    }
+    false
+}
+
+/// The page-load handler, which sees only the top (main) frame on every
+/// platform: a top frame not in `TOP_FRAME_HOSTS` is replaced by
+/// `about:blank` and offered. Returns whether the page may stay.
+fn on_page_load_event<R: Runtime>(app: &tauri::AppHandle<R>, webview: &tauri::Webview<R>, url: &Url) -> bool {
+    if frame_policy(url, Frame::Top) != Nav::Allow {
+        if let Ok(blank) = Url::parse("about:blank") {
+            let _ = webview.navigate(blank);
+        }
+        offer(app, url, BLOCKED_TOP_FRAME);
+        return false;
+    }
+    if url.scheme() == "https" {
+        let _ = app.emit_to(tauri::EventTarget::webview(HOST_WINDOW), EVENT_URL, url.as_str());
+    }
+    true
 }
 
 fn window_size<R: Runtime>(window: &tauri::Window<R>) -> Result<(f64, f64), String> {
@@ -288,30 +376,126 @@ fn place<R: Runtime>(webview: &tauri::Webview<R>, bounds: Option<Bounds>) -> Res
                     size: tauri::LogicalSize::new(b.width, b.height).into(),
                 })
                 .map_err(|e| e.to_string())?;
+            placed(Some((b, true)));
             webview.show().map_err(|e| e.to_string())
         }
-        None => webview.hide().map_err(|e| e.to_string()),
+        None => {
+            if let Ok(mut p) = PLACED.lock() {
+                if let Some((_, shown)) = p.as_mut() {
+                    *shown = false;
+                }
+            }
+            webview.hide().map_err(|e| e.to_string())
+        }
     }
 }
 
+/// macOS: wry's UI delegate grants every camera and microphone request
+/// (`requestMediaCapturePermissionForOrigin`). The viewer's own delegate
+/// object, and no other, is moved to a subclass that denies them.
+#[cfg(target_os = "macos")]
+pub mod mac_media {
+    use block2::Block;
+    use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
+
+    /// `WKPermissionDecisionDeny`.
+    pub const DENY: isize = 2;
+    pub const SELECTOR: &std::ffi::CStr = c"webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:";
+    const PREFIX: &str = "AdeArtifactDenyMedia_";
+
+    extern "C-unwind" fn deny(
+        _this: &AnyObject,
+        _cmd: Sel,
+        _webview: *mut AnyObject,
+        _origin: *mut AnyObject,
+        _frame: *mut AnyObject,
+        _capture: isize,
+        decision: &Block<dyn Fn(isize)>,
+    ) {
+        decision.call((DENY,));
+    }
+
+    /// Moves `delegate` (one object) to a subclass of its class that denies
+    /// media capture. The subclass adds no state, so the object's layout is
+    /// unchanged (`AnyObject::set_class`'s rule). Calling it twice is fine.
+    ///
+    /// # Safety
+    /// `delegate` is a live object used on this thread.
+    pub unsafe fn deny_media_capture(delegate: &AnyObject) -> Result<(), String> {
+        let cls = delegate.class();
+        let name = cls.name().to_string_lossy();
+        if name.starts_with(PREFIX) {
+            return Ok(());
+        }
+        let sub_name = std::ffi::CString::new(format!("{PREFIX}{name}")).map_err(|e| e.to_string())?;
+        let sub = match AnyClass::get(&sub_name) {
+            Some(c) => c,
+            None => {
+                let mut b = ClassBuilder::new(&sub_name, cls).ok_or("cannot subclass the UI delegate")?;
+                // SAFETY: the signature is WKUIDelegate's for this selector
+                // (objects, an NSInteger, a block taking an NSInteger).
+                unsafe { b.add_method(Sel::register(SELECTOR), deny as extern "C-unwind" fn(_, _, _, _, _, _, _)) };
+                b.register()
+            }
+        };
+        if sub.superclass() != Some(cls) || sub.instance_size() != cls.instance_size() {
+            return Err("the media-deny class does not fit the delegate".into());
+        }
+        // SAFETY: `sub` is a direct subclass of `cls` with no ivars of its own,
+        // and its one method has the superclass's signature.
+        let old = unsafe { AnyObject::set_class(delegate, sub) };
+        if old != cls {
+            return Err("the UI delegate changed class underneath".into());
+        }
+        Ok(())
+    }
+
+    /// The viewer's WKWebView (`PlatformWebview::inner`) → its UI delegate,
+    /// moved to the denying class.
+    ///
+    /// # Safety
+    /// `wk` is the live WKWebView, on the main thread.
+    pub unsafe fn deny_for_webview(wk: *mut std::ffi::c_void) -> Result<(), String> {
+        use objc2::msg_send;
+        let wk = unsafe { (wk as *mut AnyObject).as_ref() }.ok_or("no WKWebView")?;
+        let delegate: *mut AnyObject = unsafe { msg_send![wk, UIDelegate] };
+        let delegate = unsafe { delegate.as_ref() }.ok_or("the web view has no UI delegate")?;
+        unsafe { deny_media_capture(delegate) }
+    }
+}
+
+/// macOS: makes the viewer deny camera and microphone before it loads
+/// anything but `about:blank`, and waits for that. Elsewhere, nothing to do.
+#[cfg(target_os = "macos")]
+fn deny_media<R: Runtime>(webview: &tauri::Webview<R>) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    webview
+        .with_webview(move |pw| {
+            // SAFETY: Tauri runs this on the main thread with the live view.
+            let _ = tx.send(unsafe { mac_media::deny_for_webview(pw.inner()) });
+        })
+        .map_err(|e| e.to_string())?;
+    rx.recv_timeout(Duration::from_secs(5)).map_err(|_| "the media deny did not run".to_string())?
+}
+
+#[cfg(not(target_os = "macos"))]
+fn deny_media<R: Runtime>(_webview: &tauri::Webview<R>) -> Result<(), String> {
+    Ok(())
+}
+
+/// Makes the viewer at `bounds` and loads `url` into it, after `deny_media`.
 fn build<R: Runtime>(app: &tauri::AppHandle<R>, url: Url, bounds: Bounds) -> Result<tauri::Webview<R>, String> {
     let window = app.get_window(HOST_WINDOW).ok_or("no main window")?;
     let b = clamp_bounds(bounds, window_size(&window)?).ok_or("the panel has no room")?;
     let dir = data_dir(&app.path().app_local_data_dir().map_err(|e| e.to_string())?);
+    let blank = Url::parse("about:blank").map_err(|e| e.to_string())?;
     let (nav_app, win_app, title_app, load_app, dl_app) = (app.clone(), app.clone(), app.clone(), app.clone(), app.clone());
 
     #[allow(unused_mut)]
-    let mut builder = tauri::webview::WebviewBuilder::new(LABEL, tauri::WebviewUrl::External(url))
+    let mut builder = tauri::webview::WebviewBuilder::new(LABEL, tauri::WebviewUrl::External(blank))
         .data_directory(dir)
         .devtools(false)
-        .on_navigation(move |u| match navigation(u) {
-            Nav::Allow => true,
-            Nav::HandOff => {
-                hand_off(&nav_app, u);
-                false
-            }
-            Nav::Block => false,
-        })
+        .on_navigation(move |u| on_navigation_event(&nav_app, u))
         .on_new_window(move |u, _features| {
             hand_off(&win_app, &u);
             tauri::webview::NewWindowResponse::Deny
@@ -319,30 +503,10 @@ fn build<R: Runtime>(app: &tauri::AppHandle<R>, url: Url, bounds: Bounds) -> Res
         .on_document_title_changed(move |_wv, title| {
             let _ = title_app.emit_to(tauri::EventTarget::webview(HOST_WINDOW), EVENT_TITLE, title);
         })
-        .on_page_load(move |_wv, payload| {
-            let _ = load_app.emit_to(tauri::EventTarget::webview(HOST_WINDOW), EVENT_URL, payload.url().as_str());
+        .on_page_load(move |wv, payload| {
+            on_page_load_event(&load_app, &wv, payload.url());
         })
-        .on_download(move |_wv, event| match event {
-            tauri::webview::DownloadEvent::Requested { url, destination } => {
-                let Ok(dir) = dl_app.path().download_dir() else { return false };
-                let suggested = destination
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .or_else(|| url.path_segments().and_then(|mut s| s.next_back().map(str::to_string)))
-                    .unwrap_or_default();
-                *destination = download_target(&dir, &suggested);
-                true
-            }
-            tauri::webview::DownloadEvent::Finished { path, success, .. } => {
-                let _ = dl_app.emit_to(
-                    tauri::EventTarget::webview(HOST_WINDOW),
-                    EVENT_DOWNLOAD,
-                    serde_json::json!({ "path": path.map(|p| p.to_string_lossy().into_owned()), "success": success }),
-                );
-                true
-            }
-            _ => false,
-        });
+        .on_download(move |_wv, event| on_download_event(&dl_app, &event));
 
     #[cfg(target_os = "macos")]
     {
@@ -352,9 +516,18 @@ fn build<R: Runtime>(app: &tauri::AppHandle<R>, url: Url, bounds: Bounds) -> Res
         };
     }
 
-    window
+    let webview = window
         .add_child(builder, tauri::LogicalPosition::new(b.x, b.y), tauri::LogicalSize::new(b.width, b.height))
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    placed(Some((b, true)));
+    if let Err(e) = deny_media(&webview) {
+        // No half-built viewer: without the deny it never loads a page.
+        let _ = webview.close();
+        placed(None);
+        return Err(format!("the Artifact viewer could not turn off camera and microphone: {e}"));
+    }
+    webview.navigate(url).map_err(|e| e.to_string())?;
+    Ok(webview)
 }
 
 fn viewer<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<tauri::Webview<R>> {
@@ -369,7 +542,7 @@ pub async fn artifact_open(app: tauri::AppHandle, url: String, bounds: Bounds) -
     if !is_artifact_url(&parsed) {
         return Err("not a claude.ai artifact link".into());
     }
-    let _guard = BUILD.lock().map_err(|e| e.to_string())?;
+    let _guard = BUILD.lock().await;
     match viewer(&app) {
         Some(wv) => {
             wv.navigate(parsed).map_err(|e| e.to_string())?;
@@ -382,6 +555,7 @@ pub async fn artifact_open(app: tauri::AppHandle, url: String, bounds: Bounds) -
 /// Moves the viewer to `bounds`, or hides it (null).
 #[tauri::command]
 pub async fn artifact_bounds(app: tauri::AppHandle, bounds: Option<Bounds>) -> Result<(), String> {
+    let _guard = BUILD.lock().await;
     match viewer(&app) {
         Some(wv) => place(&wv, bounds),
         None => Ok(()),
@@ -399,33 +573,77 @@ pub async fn artifact_reload(app: tauri::AppHandle) -> Result<(), String> {
 /// Destroys the viewer (the panel closed). Its store stays.
 #[tauri::command]
 pub async fn artifact_close(app: tauri::AppHandle) -> Result<(), String> {
-    let _guard = BUILD.lock().map_err(|e| e.to_string())?;
+    let _guard = BUILD.lock().await;
+    placed(None);
     match viewer(&app) {
         Some(wv) => wv.close().map_err(|e| e.to_string()),
         None => Ok(()),
     }
 }
 
-/// Clears the viewer's store and shows claude.ai's sign-in page. With the
-/// viewer open, its own store is cleared through it (the WebView2 profile, the
-/// WebKitGTK context, or the macOS data store it was made with); with it
-/// closed, the folder is removed and, on macOS, the data store.
+/// How often sign out tries to remove a store the closing viewer still holds.
+const WIPE_TRIES: u32 = 20;
+const WIPE_PAUSE: Duration = Duration::from_millis(150);
+
+async fn pause(d: Duration) {
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(d)).await;
+}
+
+/// Signs the viewer out: it is closed first (so nothing loads while its store
+/// goes), its folder and, on macOS 14+, its data store are removed (waiting
+/// for both, retrying while the closing view still holds them), and only then,
+/// if it was open, it is made again at its place on claude.ai's sign-in page.
 #[tauri::command]
 pub async fn artifact_sign_out(app: tauri::AppHandle) -> Result<(), String> {
-    {
-        let _guard = BUILD.lock().map_err(|e| e.to_string())?;
-        if let Some(wv) = viewer(&app) {
-            wv.clear_all_browsing_data().map_err(|e| e.to_string())?;
-            let login = Url::parse(LOGIN_URL).map_err(|e| e.to_string())?;
-            return wv.navigate(login).map_err(|e| e.to_string());
+    let _guard = BUILD.lock().await;
+    let reopen = match viewer(&app) {
+        Some(wv) => {
+            let at = PLACED.lock().ok().and_then(|p| *p);
+            // Best effort while it is still alive (the WebKitGTK context is
+            // kept for the app's life); the removal below is what counts.
+            let _ = wv.clear_all_browsing_data();
+            wv.close().map_err(|e| e.to_string())?;
+            placed(None);
+            Some(at)
         }
-        let base = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
-        wipe_data_dir(&base).map_err(|e| e.to_string())?;
+        None => None,
+    };
+    let base = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let mut tries = 0;
+    loop {
+        match wipe_data_dir(&base) {
+            Ok(()) => break,
+            // Windows: WebView2 lets go of its folder a moment after the close.
+            Err(_) if tries < WIPE_TRIES => {
+                tries += 1;
+                pause(WIPE_PAUSE).await;
+            }
+            Err(e) => return Err(format!("sign out did not finish ({e}); try again")),
+        }
     }
     #[cfg(target_os = "macos")]
     if let MacStore::Identifier(id) = macos_store(sysinfo::System::os_version().as_deref()) {
-        // Fails when the store was never made; that is signed out too.
-        let _ = app.remove_data_store(id).await;
+        let mut tries = 0;
+        loop {
+            match app.remove_data_store(id).await {
+                Ok(()) => break,
+                // Still held by the view just closed: wait for it.
+                Err(_) if reopen.is_some() && tries < WIPE_TRIES => {
+                    tries += 1;
+                    pause(WIPE_PAUSE).await;
+                }
+                // Closed before: a store never made fails, and is signed out.
+                Err(_) if reopen.is_none() => break,
+                Err(e) => return Err(format!("sign out did not finish ({e}); try again")),
+            }
+        }
+    }
+    if let Some(Some((bounds, shown))) = reopen {
+        let login = Url::parse(LOGIN_URL).map_err(|e| e.to_string())?;
+        let wv = build(&app, login, bounds)?;
+        if !shown {
+            place(&wv, None)?;
+        }
     }
     Ok(())
 }
@@ -468,7 +686,7 @@ mod tests {
             "http://claude.ai/artifact/abc",
             "https://xn--clude-6ve.ai/",
         ] {
-            assert_eq!(navigation(&u(off)), Nav::HandOff, "{off}");
+            assert_eq!(navigation(&u(off)), Nav::Offer, "{off}");
         }
         for blocked in [
             "data:text/html,<script>1</script>",
@@ -555,28 +773,215 @@ mod tests {
         let src = include_str!("artifact.rs").replace("\r\n", "\n");
         let body = &src[src.find("fn build<R").unwrap()..src.find("fn viewer<R").unwrap()];
         for must in [
-            "WebviewBuilder::new(LABEL, tauri::WebviewUrl::External(url))",
+            "WebviewBuilder::new(LABEL, tauri::WebviewUrl::External(blank))",
             ".data_directory(dir)",
-            ".on_navigation(",
+            ".on_navigation(move |u| on_navigation_event(&nav_app, u))",
             ".on_new_window(",
             "NewWindowResponse::Deny",
+            ".on_page_load(move |wv, payload| {\n            on_page_load_event(&load_app, &wv, payload.url());",
+            ".on_download(move |_wv, event| on_download_event(&dl_app, &event))",
             "builder.data_store_identifier(id)",
             "builder.incognito(true)",
-            "window\n        .add_child(builder",
+            "let webview = window\n        .add_child(builder",
             "emit_to(tauri::EventTarget::webview(HOST_WINDOW)",
         ] {
             assert!(body.contains(must), "build() lacks {must}");
         }
-        // The module (its code, not these tests) never injects script, reaches
-        // into the native view, or emits to every web view.
+        // The real page loads only after the media deny is in place (M4).
+        let (deny, nav) = (body.find("deny_media(&webview)").unwrap(), body.find("webview.navigate(url)").unwrap());
+        assert!(deny < nav, "the page loads before the media deny");
+        // The module (its code, not these tests) never injects script or
+        // emits to every web view.
         let code = &src[..src.find("#[cfg(test)]\nmod tests").unwrap()];
-        for never in ["initialization_script", ".eval(", "with_webview(", ".emit("] {
+        for never in ["initialization_script", ".eval(", ".emit(", "download_target"] {
             assert!(!code.contains(never), "artifact.rs has {never}");
         }
-        assert_eq!(code.matches("emit_to(").count(), code.matches("emit_to(\n                    tauri::EventTarget::webview(HOST_WINDOW)").count() + code.matches("emit_to(tauri::EventTarget::webview(HOST_WINDOW)").count(), "an event not aimed at the main web view");
+        // Exactly one native call, and it is the macOS media deny, made only
+        // on the viewer it builds (never the main web view).
+        assert_eq!(code.matches("with_webview(").count(), 1, "one with_webview only");
+        let deny_fn = &code[code.find("fn deny_media<R").unwrap()..code.find("#[cfg(not(target_os = \"macos\"))]\nfn deny_media").unwrap()];
+        assert!(deny_fn.contains(".with_webview(move |pw|") && deny_fn.contains("mac_media::deny_for_webview(pw.inner())"));
+        assert_eq!(code.matches("deny_media(&").count(), 1, "deny_media is called from build() only");
+        assert!(!code.contains("get_webview(HOST_WINDOW)") && !code.contains("get_webview_window("));
+        // Every event goes to the main web view only.
+        let flat: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+        assert_eq!(
+            flat.matches("emit_to(").count(),
+            flat.matches("emit_to(tauri::EventTarget::webview(HOST_WINDOW)").count(),
+            "an event not aimed at the main web view"
+        );
+        // Only a new window (a user gesture) is handed to the browser by itself.
+        assert_eq!(code.matches("hand_off(&").count(), 1);
+        assert!(body.contains("hand_off(&win_app, &u)"));
         // Closing the panel destroys the web view.
         let close = &src[src.find("pub async fn artifact_close").unwrap()..src.find("pub async fn artifact_sign_out").unwrap()];
         assert!(close.contains("wv.close()"));
+    }
+
+    /// M1: only claude.ai and its sign-in hosts may be the top frame, which
+    /// gets Tauri's IPC bridge; artifact content hosts load only as subframes.
+    #[test]
+    fn av_top_frame_policy() {
+        for top in [
+            "https://claude.ai/artifact/abc",
+            "https://claude.ai/login",
+            "https://www.claude.ai/",
+            "https://CLAUDE.AI./x",
+            "https://accounts.google.com/o/oauth2/auth",
+            "https://appleid.apple.com/auth",
+            "about:blank",
+        ] {
+            assert!(top_frame_allowed(&u(top)), "{top}");
+            assert_eq!(frame_policy(&u(top), Frame::Top), Nav::Allow, "{top}");
+            assert_eq!(frame_policy(&u(top), Frame::Sub), Nav::Allow, "{top}");
+        }
+        for sub_only in [
+            "https://www.claudeusercontent.com/artifact",
+            "https://claudeusercontent.com/",
+            "https://foo.claude.site/",
+            "https://claude.site/",
+            "https://challenges.cloudflare.com/turnstile",
+            "https://evil.claude.ai/",
+            "https://x.accounts.google.com/",
+            "about:srcdoc",
+        ] {
+            assert!(!top_frame_allowed(&u(sub_only)), "{sub_only}");
+            assert_eq!(frame_policy(&u(sub_only), Frame::Top), Nav::Offer, "{sub_only} as the top frame");
+            assert_eq!(frame_policy(&u(sub_only), Frame::Sub), Nav::Allow, "{sub_only} as a subframe");
+        }
+        for off in ["https://evil.com/", "http://claude.ai/", "https://claude.ai:8443/", "https://u@claude.ai/"] {
+            assert!(!top_frame_allowed(&u(off)), "{off}");
+            assert_eq!(frame_policy(&u(off), Frame::Top), Nav::Offer, "{off}");
+            assert_eq!(frame_policy(&u(off), Frame::Sub), Nav::Offer, "{off}");
+        }
+        for blocked in ["javascript:alert(1)", "data:text/html,x", "tauri://localhost/"] {
+            assert_eq!(frame_policy(&u(blocked), Frame::Top), Nav::Block, "{blocked}");
+            assert_eq!(frame_policy(&u(blocked), Frame::Sub), Nav::Block, "{blocked}");
+        }
+    }
+
+    /// The events the main web view got, by name, from a mock app.
+    fn recorder(app: &tauri::App<tauri::test::MockRuntime>) -> std::sync::Arc<Mutex<Vec<(String, String)>>> {
+        use tauri::Listener;
+        let got = std::sync::Arc::new(Mutex::new(Vec::new()));
+        for name in [EVENT_BLOCKED, EVENT_HANDED_OFF, EVENT_URL] {
+            let got = got.clone();
+            app.listen_any(name, move |e| got.lock().unwrap().push((name.to_string(), e.payload().to_string())));
+        }
+        got
+    }
+
+    fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
+        use tauri::test::{mock_builder, mock_context, noop_assets};
+        mock_builder().build(mock_context(noop_assets())).unwrap()
+    }
+
+    /// M2: a navigation off the allowlist is cancelled and offered to the
+    /// panel; nothing is handed to the browser (the mock app has no opener
+    /// plugin, so a hand-off would panic here too).
+    #[test]
+    fn av_blocked_navigation_is_offered_not_opened() {
+        let app = mock_app();
+        let got = recorder(&app);
+        let h = app.handle();
+        assert!(!on_navigation_event(h, &u("https://evil.com/x")));
+        assert!(!on_navigation_event(h, &u("javascript:alert(1)")));
+        assert!(on_navigation_event(h, &u("https://claude.ai/artifact/a")));
+        let got = got.lock().unwrap().clone();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].0, EVENT_BLOCKED);
+        let p: serde_json::Value = serde_json::from_str(&got[0].1).unwrap();
+        assert_eq!(p, serde_json::json!({ "url": "https://evil.com/x", "reason": BLOCKED_NAVIGATION }));
+    }
+
+    /// M3: every download is refused, and offered to the panel.
+    #[test]
+    fn av_download_denied() {
+        let app = mock_app();
+        let got = recorder(&app);
+        let mut dest = std::env::temp_dir().join("never");
+        let url = u("https://claude.ai/api/file.pdf");
+        let requested = tauri::webview::DownloadEvent::Requested { url: url.clone(), destination: &mut dest };
+        assert!(!on_download_event(app.handle(), &requested));
+        assert_eq!(dest, std::env::temp_dir().join("never"), "no place was chosen");
+        let finished = tauri::webview::DownloadEvent::Finished { url, path: None, success: false };
+        assert!(!on_download_event(app.handle(), &finished));
+        let got = got.lock().unwrap().clone();
+        assert_eq!(got.len(), 1, "{got:?}");
+        let p: serde_json::Value = serde_json::from_str(&got[0].1).unwrap();
+        assert_eq!(p, serde_json::json!({ "url": "https://claude.ai/api/file.pdf", "reason": BLOCKED_DOWNLOAD }));
+    }
+
+    /// M1: a user-content host as the top frame is replaced and offered; an
+    /// allowed one stays and reports its URL.
+    #[test]
+    fn av_top_frame_replaced() {
+        let app = mock_app();
+        let got = recorder(&app);
+        let main = tauri::WebviewWindowBuilder::new(&app, HOST_WINDOW, Default::default()).build().unwrap();
+        let wv = main.as_ref().clone();
+        assert!(!on_page_load_event(app.handle(), &wv, &u("https://www.claudeusercontent.com/x")));
+        assert!(on_page_load_event(app.handle(), &wv, &u("https://claude.ai/artifact/a")));
+        assert!(on_page_load_event(app.handle(), &wv, &u("about:blank")));
+        let got = got.lock().unwrap().clone();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0].0, EVENT_BLOCKED);
+        let p: serde_json::Value = serde_json::from_str(&got[0].1).unwrap();
+        assert_eq!(p, serde_json::json!({ "url": "https://www.claudeusercontent.com/x", "reason": BLOCKED_TOP_FRAME }));
+        assert_eq!(got[1], (EVENT_URL.to_string(), "\"https://claude.ai/artifact/a\"".to_string()));
+    }
+
+    /// M4 (macOS): the media deny moves one delegate object to a denying
+    /// subclass; another object of the same class (the main web view's
+    /// delegate stands for it) still gets its own answer.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn av_media_capture_denied() {
+        use block2::RcBlock;
+        use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, MessageReceiver, NSObject, Sel};
+        use objc2::{msg_send, ClassType};
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        extern "C-unwind" fn grant(
+            _this: &AnyObject,
+            _cmd: Sel,
+            _w: *mut AnyObject,
+            _o: *mut AnyObject,
+            _f: *mut AnyObject,
+            _t: isize,
+            decision: &block2::Block<dyn Fn(isize)>,
+        ) {
+            decision.call((1,)); // WKPermissionDecisionGrant
+        }
+        let sel = Sel::register(mac_media::SELECTOR);
+        let base = AnyClass::get(c"AdeTestGrantingDelegate").unwrap_or_else(|| {
+            let mut b = ClassBuilder::new(c"AdeTestGrantingDelegate", NSObject::class()).unwrap();
+            unsafe { b.add_method(sel, grant as extern "C-unwind" fn(_, _, _, _, _, _, _)) };
+            b.register()
+        });
+        let ask = |obj: &AnyObject| -> isize {
+            let out = Rc::new(Cell::new(-1));
+            let o = out.clone();
+            let block = RcBlock::new(move |d: isize| o.set(d));
+            let null = std::ptr::null_mut::<AnyObject>();
+            let _: () = unsafe { obj.send_message(sel, (null, null, null, 1isize, &*block)) };
+            out.get()
+        };
+        let viewer: *mut AnyObject = unsafe { msg_send![base, new] };
+        let main: *mut AnyObject = unsafe { msg_send![base, new] };
+        let (viewer, main) = unsafe { (&*viewer, &*main) };
+        assert_eq!(ask(viewer), 1);
+        unsafe { mac_media::deny_media_capture(viewer) }.unwrap();
+        unsafe { mac_media::deny_media_capture(viewer) }.unwrap(); // twice is fine
+        assert_eq!(ask(viewer), mac_media::DENY, "the viewer's delegate denies");
+        assert_eq!(ask(main), 1, "another delegate is untouched");
+        assert!(viewer.class().name().to_string_lossy().starts_with("AdeArtifactDenyMedia_"));
+        assert_eq!(viewer.class().superclass(), Some(base));
+        unsafe {
+            let _: () = msg_send![viewer, release];
+            let _: () = msg_send![main, release];
+        }
     }
 
     /// av_bounds_follow_panel (Rust): bounds are cut to the window; nothing
@@ -616,6 +1021,14 @@ mod tests {
         for must in ["clear_all_browsing_data()", "Url::parse(LOGIN_URL)", "wipe_data_dir(&base)", "remove_data_store(id)"] {
             assert!(out.contains(must), "sign out lacks {must}");
         }
+        // L3: close, then wipe (awaited, retried), then the sign-in page in a
+        // new view; never a navigation racing the wipe.
+        let at = |needle: &str| out.find(needle).unwrap_or_else(|| panic!("sign out lacks {needle}"));
+        assert!(at("BUILD.lock().await") < at("wv.close()"));
+        assert!(at("wv.close()") < at("wipe_data_dir(&base)"));
+        assert!(at("wipe_data_dir(&base)") < at("remove_data_store(id).await"));
+        assert!(at("remove_data_store(id).await") < at("build(&app, login, bounds)"));
+        assert!(!out.contains(".navigate("), "sign out navigates a view whose store is going");
     }
 
     #[cfg(unix)]
@@ -631,23 +1044,6 @@ mod tests {
         assert!(target.join("keep").exists());
         assert!(std::fs::symlink_metadata(data_dir(&base)).is_err());
         let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn av_download_target() {
-        let dir = std::env::temp_dir().join(format!("ade-av-dl-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(download_target(&dir, "report.pdf"), dir.join("report.pdf"));
-        assert_eq!(download_target(&dir, "../../etc/passwd"), dir.join("passwd"));
-        assert_eq!(download_target(&dir, "..\\..\\x.txt"), dir.join("x.txt"));
-        assert_eq!(download_target(&dir, ".."), dir.join("download"));
-        assert_eq!(download_target(&dir, ""), dir.join("download"));
-        assert_eq!(download_target(&dir, ".bashrc"), dir.join("bashrc"));
-        assert_eq!(download_target(&dir, "a:b\u{0}.txt"), dir.join("a_b_.txt"));
-        std::fs::write(dir.join("report.pdf"), "x").unwrap();
-        assert_eq!(download_target(&dir, "report.pdf"), dir.join("report (1).pdf"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// av_no_ipc (capabilities): no capability file can reach the viewer. They

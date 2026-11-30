@@ -70,3 +70,9 @@ tauri = { version = "2", features = ["unstable", "test"] }
 [target.'cfg(unix)'.dependencies]
 # O_NOFOLLOW for the settings lock file.
 libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Story AV1 (M4): the Artifact viewer's UI delegate denies camera and
+# microphone. Both are already in the tree through wry; no new crates.
+objc2 = "0.6"
+block2 = "0.6"

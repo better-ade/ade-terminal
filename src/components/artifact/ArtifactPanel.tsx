@@ -7,7 +7,10 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useDragWidth } from "../../hooks/useDragWidth";
 import { isArtifactUrl } from "../../lib/artifactLinks";
-import { activeTab, loadTabs, saveTabs, tabsReducer, webviewBounds, type Rect } from "../../lib/artifactViewer";
+import {
+  activeTab, blockedOffer, loadTabs, openInBrowser, saveTabs, tabsReducer, viewerCall, webviewBounds,
+  type BlockedOffer, type Rect,
+} from "../../lib/artifactViewer";
 import "./ArtifactPanel.css";
 
 /** How often the web view's place is checked (layout, dialogs over the panel). */
@@ -18,6 +21,10 @@ interface ArtifactPanelProps {
   request: { url: string; seq: number } | null;
   onClose: () => void;
 }
+
+/** A call to the native viewer, in order with every other (`viewerCall`). */
+const call = (cmd: string, args?: Record<string, unknown>) => viewerCall((c, a) => invoke(c, a), cmd, args);
+const browse = (url: string) => openInBrowser(openUrl, url);
 
 const toRect = (r: DOMRect): Rect => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
 
@@ -43,6 +50,8 @@ export default function ArtifactPanel({ request, onClose }: ArtifactPanelProps) 
   const [address, setAddress] = useState("");
   const [status, setStatus] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  /** What the viewer last refused; only a click on the bar opens it. */
+  const [blocked, setBlocked] = useState<BlockedOffer | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const stateRef = useRef(state);
@@ -78,7 +87,7 @@ export default function ArtifactPanel({ request, onClose }: ArtifactPanelProps) 
     const current = activeTab(stateRef.current);
     if (!panel || !body) return;
     if (!current) {
-      if (opened.current) void invoke("artifact_close").catch(fail);
+      if (opened.current) void call("artifact_close").catch(fail);
       opened.current = null;
       sent.current = null;
       return;
@@ -92,7 +101,7 @@ export default function ArtifactPanel({ request, onClose }: ArtifactPanelProps) 
       covered: menuRef.current || dragging.current || coveredByDom(body, bodyRect),
     });
     if (!b) {
-      if (opened.current && sent.current !== "null") void invoke("artifact_bounds", { bounds: null }).catch(fail);
+      if (opened.current && sent.current !== "null") void call("artifact_bounds", { bounds: null }).catch(fail);
       sent.current = "null";
       return;
     }
@@ -100,12 +109,12 @@ export default function ArtifactPanel({ request, onClose }: ArtifactPanelProps) 
     if (opened.current !== current.url) {
       opened.current = current.url;
       sent.current = key;
-      void invoke("artifact_open", { url: current.url, bounds: b }).catch(fail);
+      void call("artifact_open", { url: current.url, bounds: b }).catch(fail);
       return;
     }
     if (sent.current !== key) {
       sent.current = key;
-      void invoke("artifact_bounds", { bounds: b }).catch(fail);
+      void call("artifact_bounds", { bounds: b }).catch(fail);
     }
   }, [fail]);
 
@@ -123,7 +132,7 @@ export default function ArtifactPanel({ request, onClose }: ArtifactPanelProps) 
   }, [sync]);
 
   // Closing the panel destroys the web view (its sign-in stays in its store).
-  useEffect(() => () => { void invoke("artifact_close").catch(() => {}); }, []);
+  useEffect(() => () => { void call("artifact_close").catch(() => {}); }, []);
 
   useEffect(() => {
     const offs: Promise<UnlistenFn>[] = [
@@ -134,9 +143,9 @@ export default function ArtifactPanel({ request, onClose }: ArtifactPanelProps) 
         try { host = new URL(host).host; } catch { /* keep it */ }
         setStatus(`Opened in your browser: ${host}`);
       }),
-      listen<{ path: string | null; success: boolean }>("artifact-download", (e) => {
-        const p = e.payload;
-        setStatus(p?.success ? `Downloaded${p.path ? ` to ${p.path}` : " to your Downloads folder"}` : "Download failed");
+      listen<{ url: string; reason: string }>("artifact-blocked", (e) => {
+        const offer = blockedOffer(e.payload, activeTab(stateRef.current)?.url ?? null);
+        if (offer) setBlocked(offer);
       }),
     ];
     return () => { for (const off of offs) void off.then((f) => f()).catch(() => {}); };
@@ -166,8 +175,13 @@ export default function ArtifactPanel({ request, onClose }: ArtifactPanelProps) 
 
   const signOut = () => {
     setMenuOpen(false);
-    setStatus("Signed out of claude.ai in this panel.");
-    void invoke("artifact_sign_out").catch(fail);
+    setStatus("Signing out…");
+    void call("artifact_sign_out")
+      .then(() => {
+        setStatus("Signed out of claude.ai in this panel.");
+        sent.current = null; // the view was made again: place it afresh
+      })
+      .catch(fail);
   };
 
   return (
@@ -178,9 +192,9 @@ export default function ArtifactPanel({ request, onClose }: ArtifactPanelProps) 
         <span className="av-title" title={tab?.title}>{tab?.title ?? "Artifact"}</span>
         <div className="av-spacer" />
         <button className="av-icon-btn" aria-label="Reload" title="Reload" disabled={!tab}
-          onClick={() => void invoke("artifact_reload").catch(fail)}>↻</button>
+          onClick={() => void call("artifact_reload").catch(fail)}>↻</button>
         <button className="av-icon-btn" aria-label="Open in browser" title="Open in browser" disabled={!tab}
-          onClick={() => { if (tab) openUrl(tab.url).catch(fail); }}>↗</button>
+          onClick={() => { if (tab) browse(tab.url).catch(fail); }}>↗</button>
         <div className="av-menu-wrap">
           <button className="av-icon-btn" aria-label="More" aria-haspopup="menu" aria-expanded={menuOpen}
             onClick={() => setMenuOpen((o) => !o)}>⋯</button>
@@ -216,6 +230,15 @@ export default function ArtifactPanel({ request, onClose }: ArtifactPanelProps) 
       )}
 
       <div role="status" className="av-status">{status}</div>
+
+      {blocked && (
+        <div className="av-blocked" role="group" aria-label="Blocked in the viewer">
+          <span className="av-blocked-text" title={blocked.url}>{blocked.text}</span>
+          <button className="av-blocked-open"
+            onClick={() => { const url = blocked.url; setBlocked(null); browse(url).catch(fail); }}>Open in browser</button>
+          <button className="av-icon-btn" aria-label="Dismiss" onClick={() => setBlocked(null)}>×</button>
+        </div>
+      )}
 
       <div ref={bodyRef} className="av-body">
         {!tab && <p className="av-empty">Click a claude.ai artifact link in a terminal to open it here.</p>}

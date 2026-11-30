@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { checkStartup, eagerFiles, type Budget } from "./perf/startupJs";
+import { checkStartup, eagerFiles, lazyEntryMatches, type Budget } from "./perf/startupJs";
 
 /**
  * Story LW1, the speed pass: the budget file, the startup-JS gate over the Vite
@@ -119,5 +119,29 @@ describe("lw_release_profile: src-tauri/Cargo.toml's release profile has the cho
   });
   it("keeps the speed-first opt-level (no \"s\" or \"z\"): the terminal must not slow down", () => {
     expect(setting("opt-level")).toBeUndefined();
+  });
+});
+
+describe("av_budget (AV1, L7): the Artifact panel stays out of the startup graph", () => {
+  it("the budget names the panel's folder and its library", () => {
+    expect(budget.mustBeLazy).toEqual(expect.arrayContaining(["src/components/artifact/", "src/lib/artifactViewer.ts"]));
+  });
+  it("an app path matches that path only, never a look-alike or a package", () => {
+    expect(lazyEntryMatches("src/components/artifact/", "/repo/src/components/artifact/ArtifactPanel.tsx")).toBe(true);
+    expect(lazyEntryMatches("src/components/artifact/", "C:\\repo\\src\\components\\artifact\\ArtifactPanel.tsx")).toBe(true);
+    expect(lazyEntryMatches("src/components/artifact/", "/repo/src/components/artifact/ArtifactPanel.css?direct")).toBe(true);
+    expect(lazyEntryMatches("src/lib/artifactViewer.ts", "/repo/src/lib/artifactViewer.ts")).toBe(true);
+    expect(lazyEntryMatches("src/lib/artifactViewer.ts", "/repo/src/lib/artifactLinks.ts")).toBe(false);
+    expect(lazyEntryMatches("src/components/artifact/", "/repo/src/components/artifacts/X.tsx")).toBe(false);
+    expect(lazyEntryMatches("mermaid", "/repo/src/components/mermaid/X.tsx")).toBe(false);
+  });
+  it("the panel in an eager chunk fails, naming it; lazily it passes", () => {
+    const panel = "/repo/src/components/artifact/ArtifactPanel.tsx";
+    const lazy = app();
+    lazy["_Editor.js"].modules = [panel];
+    expect(checkStartup(fixtureDist(lazy), limits(1100)).ok).toBe(true);
+    const result = checkStartup(fixtureDist(app([panel])), limits(1100));
+    expect(result.ok).toBe(false);
+    expect(result.problems.join("\n")).toMatch(/src\/components\/artifact\/ is in the startup graph/);
   });
 });

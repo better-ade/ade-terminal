@@ -1,14 +1,21 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, act, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, act, fireEvent, cleanup, within } from "@testing-library/react";
 
 const h = vi.hoisted(() => ({
   calls: [] as { cmd: string; args: Record<string, unknown> }[],
   listeners: {} as Record<string, (e: { payload: unknown }) => void>,
   opened: [] as string[],
+  /** A command whose calls wait until `release` runs. */
+  hold: null as string | null,
+  release: [] as (() => void)[],
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => { h.calls.push({ cmd, args }); return null; }),
+  invoke: vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
+    h.calls.push({ cmd, args });
+    if (cmd === h.hold) await new Promise<void>((r) => h.release.push(r));
+    return null;
+  }),
 }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async (name: string, cb: (e: { payload: unknown }) => void) => {
@@ -36,6 +43,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   h.calls.length = 0;
   h.opened.length = 0;
+  h.hold = null;
+  h.release.length = 0;
   localStorage.clear();
   cover = null;
   Object.defineProperty(window, "innerWidth", { value: 1200, configurable: true });
@@ -53,6 +62,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const flush = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); };
 const tick = async () => { await act(async () => { vi.advanceTimersByTime(400); }); };
 const last = (cmd: string) => [...h.calls].reverse().find((c) => c.cmd === cmd);
 
@@ -120,16 +130,77 @@ describe("ArtifactPanel", () => {
     const { unmount } = render(<ArtifactPanel request={{ url: A, seq: 1 }} onClose={onClose} />);
     await tick();
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    await flush();
     expect(last("artifact_reload")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open in browser" }));
     expect(h.opened).toEqual([A]);
     fireEvent.click(screen.getByRole("button", { name: "More" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
+    await flush();
     expect(last("artifact_sign_out")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toMatch(/Signed out/);
     fireEvent.click(screen.getByRole("button", { name: "Close Artifact panel" }));
     expect(onClose).toHaveBeenCalled();
     unmount();
+    await flush();
     expect(last("artifact_close")).toBeTruthy();
+  });
+
+  it("av_blocked_offer (M2): a blocked link shows a bar; nothing opens until it is clicked", async () => {
+    render(<ArtifactPanel request={{ url: A, seq: 1 }} onClose={() => {}} />);
+    await tick();
+    act(() => h.listeners["artifact-blocked"]?.({ payload: { url: "https://evil.com/x", reason: "navigation" } }));
+    await tick();
+    const bar = screen.getByRole("group", { name: "Blocked in the viewer" });
+    expect(bar.textContent).toContain("Blocked evil.com");
+    expect(h.opened).toEqual([]);
+    fireEvent.click(within(bar).getByRole("button", { name: "Open in browser" }));
+    await flush();
+    expect(h.opened).toEqual(["https://evil.com/x"]);
+    expect(screen.queryByRole("group", { name: "Blocked in the viewer" })).toBeNull();
+  });
+
+  it("av_blocked_offer: dismissing opens nothing; a non-http link is never offered", async () => {
+    render(<ArtifactPanel request={{ url: A, seq: 1 }} onClose={() => {}} />);
+    await tick();
+    act(() => h.listeners["artifact-blocked"]?.({ payload: { url: "javascript:alert(1)", reason: "navigation" } }));
+    expect(screen.queryByRole("group", { name: "Blocked in the viewer" })).toBeNull();
+    act(() => h.listeners["artifact-blocked"]?.({ payload: { url: "https://www.claudeusercontent.com/x", reason: "top-frame" } }));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await flush();
+    expect(screen.queryByRole("group", { name: "Blocked in the viewer" })).toBeNull();
+    expect(h.opened).toEqual([]);
+  });
+
+  it("av_download_offer (M3): a refused download offers the browser; a blob link offers the artifact", async () => {
+    render(<ArtifactPanel request={{ url: A, seq: 1 }} onClose={() => {}} />);
+    await tick();
+    act(() => h.listeners["artifact-blocked"]?.({ payload: { url: "blob:https://claude.ai/123", reason: "download" } }));
+    const bar = screen.getByRole("group", { name: "Blocked in the viewer" });
+    expect(bar.textContent).toContain("Downloads are off in the viewer");
+    expect(h.opened).toEqual([]);
+    fireEvent.click(within(bar).getByRole("button", { name: "Open in browser" }));
+    await flush();
+    expect(h.opened).toEqual([A]);
+  });
+
+  it("av_close_open_race (L2): a quick close and reopen never leaves the new panel empty", async () => {
+    const first = render(<ArtifactPanel request={{ url: A, seq: 1 }} onClose={() => {}} />);
+    await tick();
+    h.hold = "artifact_close";
+    first.unmount();
+    render(<ArtifactPanel request={{ url: A, seq: 2 }} onClose={() => {}} />);
+    await tick();
+    // The close is still running: the new panel's open waits behind it.
+    const closeAt = h.calls.map((c) => c.cmd).lastIndexOf("artifact_close");
+    expect(closeAt).toBeGreaterThan(0);
+    expect(h.calls.slice(closeAt + 1).some((c) => c.cmd === "artifact_open")).toBe(false);
+    h.hold = null;
+    act(() => { for (const r of h.release.splice(0)) r(); });
+    await flush();
+    await tick();
+    const cmds = h.calls.map((c) => c.cmd);
+    expect(cmds.lastIndexOf("artifact_open")).toBeGreaterThan(cmds.lastIndexOf("artifact_close"));
   });
 
   it("the address field opens artifact links only", async () => {
