@@ -6,6 +6,8 @@ import { modLabel, shortcutLabel as L } from "../lib/shortcuts";
 import { useTabStore, shownView } from "../stores/tabStore";
 import { useSettingsStore, themePresets, applyThemeToDOM } from "../stores/settingsStore";
 import { useFleetStore } from "../stores/fleetStore";
+import { usePaneCwd } from "../stores/paneMetaStore";
+import { revealLabel, revealPath, tabRevealPath } from "../lib/reveal";
 
 interface PaletteItem {
   id: string;
@@ -97,6 +99,11 @@ export default function CommandPalette({ onClose, onToggleScratchpad, onOpenAgen
         if (existing) useTabStore.getState().setActiveTab(existing.id);
         else useTabStore.getState().addFleetTab();
         onClose();
+      } },
+      // The active tab's file, or else its folder (story RF1).
+      { id: "reveal", label: revealLabel(), category: "Tabs", action: () => {
+        onClose();
+        void revealPath(activeTab ? tabRevealPath(activeTab, usePaneCwd.getState().cwds) : null);
       } },
       { id: "source-view", label: "Open source view", category: "Panels", action: () => { onClose(); requestSourceView(); } },
       { id: "fleet-tab", label: "Fleet: Open tab", category: "Panels", action: () => { useTabStore.getState().addFleetTab(); onClose(); } },

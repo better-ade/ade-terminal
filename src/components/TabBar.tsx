@@ -8,6 +8,7 @@ import { usePaneCwd, baseName } from "../stores/paneMetaStore";
 import { DEFAULT_NAME, TAB_COLORS, groupRuns, projectColor, tabCwd, tabLabel, tabProject } from "../lib/tabDisplay";
 import { runningSubTerminals } from "../hooks/useGuardedClose";
 import AgentDot from "./AgentDot";
+import { revealLabel, revealPath, tabRevealPath } from "../lib/reveal";
 
 const isTerminal = (t: Tab) => !t.type || t.type === "terminal";
 
@@ -145,6 +146,8 @@ export default function TabBar() {
     ...(menuTab && menuTab.viewOrder.length > 1
       ? []
       : [{ label: "Move to New Window", action: () => { import("../lib/detachWindow").then(({ detachTabToWindow }) => { detachTabToWindow(contextMenu.tabId); }); } }]),
+    // Its file, root or folder in the OS file manager (story RF1).
+    { label: revealLabel(), action: () => { if (menuTab) void revealPath(tabRevealPath(menuTab, cwds)); } },
     { label: "Sort Tabs by Project", action: () => sortTabsBy(projectKey), separated: true },
     { label: "Reopen Closed Tab", action: reopenClosedTab, disabled: closedTabs.length === 0 },
     { label: "Close Others", action: () => closeMany(tabs.filter((t) => t.id !== contextMenu.tabId).map((t) => t.id)), disabled: tabs.length < 2, separated: true },
