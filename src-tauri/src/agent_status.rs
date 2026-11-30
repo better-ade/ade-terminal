@@ -131,6 +131,23 @@ impl Core {
         out
     }
 
+    /// The pane's pending prompts across its sessions, oldest first.
+    pub fn pane_prompts(&self, pty: u32) -> Vec<PendingPrompt> {
+        let mut all: Vec<&Pending> =
+            self.sessions.iter().filter(|((p, _), _)| *p == pty).flat_map(|(_, s)| s.pending.iter()).collect();
+        all.sort_by_key(|p| p.id);
+        all.into_iter().map(|p| PendingPrompt { tool: p.call.0.clone(), agent: p.call.1.clone() }).collect()
+    }
+
+    fn pane_view(&self, pty: u32) -> PaneView {
+        (self.pane_state(pty), self.pane_prompts(pty))
+    }
+
+    /// Every pane with a live session, and what a window is told about it.
+    fn views(&self) -> BTreeMap<u32, PaneView> {
+        self.sessions.keys().map(|(pty, _)| (*pty, self.pane_view(*pty))).collect()
+    }
+
     /// A session's pending prompts, oldest first.
     #[cfg(test)]
     pub fn pending(&self, pty: u32, session: &str) -> Vec<Pending> {
@@ -334,13 +351,26 @@ fn dead_of(tracked: &BTreeSet<(u32, u64)>, start_of: impl Fn(u32) -> Option<u64>
 }
 
 /// A pane's state as the windows receive it; `state` is null once the pane
-/// has no live session.
+/// has no live session. `prompts` are the pane's pending prompts, oldest
+/// first (story DQ1).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentStatusUpdate {
     pub pty_id: u32,
     pub state: Option<AgentState>,
+    pub prompts: Vec<PendingPrompt>,
 }
+
+/// A pending prompt as the windows see it: the tool's name and the agent's
+/// id, nothing else. Never the input hash, never prompt text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PendingPrompt {
+    pub tool: Option<String>,
+    pub agent: Option<String>,
+}
+
+/// What a window is told about a pane: its state and its pending prompts.
+type PaneView = (Option<AgentState>, Vec<PendingPrompt>);
 
 type Watcher = Box<dyn Fn(AgentStatusUpdate) -> bool + Send>;
 
@@ -552,17 +582,18 @@ impl AgentStatus {
     }
 
     /// Run `change` on the state, then tell the windows about every pane in
-    /// `panes` (and those `change` returns) whose state changed.
+    /// `panes` (and those `change` returns) whose state or pending prompts
+    /// changed.
     fn update<T>(&self, panes: &[u32], change: impl FnOnce(&mut Core) -> (T, BTreeSet<u32>)) -> T {
         let mut core = self.0.core.lock().unwrap();
-        let before = core.snapshot();
+        let before = core.views();
         let (out, touched) = change(&mut core);
         let mut updates = Vec::new();
         for pty in panes.iter().copied().chain(touched) {
-            let was = before.get(&pty).copied();
-            let now = core.pane_state(pty);
-            if was != now && !updates.iter().any(|u: &AgentStatusUpdate| u.pty_id == pty) {
-                updates.push(AgentStatusUpdate { pty_id: pty, state: now });
+            let was = before.get(&pty).cloned().unwrap_or((None, Vec::new()));
+            let (state, prompts) = core.pane_view(pty);
+            if (was.0 != state || was.1 != prompts) && !updates.iter().any(|u: &AgentStatusUpdate| u.pty_id == pty) {
+                updates.push(AgentStatusUpdate { pty_id: pty, state, prompts });
             }
         }
         drop(core);
@@ -603,8 +634,8 @@ impl AgentStatus {
     /// change. A sink that fails is dropped.
     pub fn watch(&self, sink: impl Fn(AgentStatusUpdate) -> bool + Send + 'static) {
         let core = self.0.core.lock().unwrap();
-        for (pty, state) in core.snapshot() {
-            if !sink(AgentStatusUpdate { pty_id: pty, state: Some(state) }) {
+        for (pty, (state, prompts)) in core.views() {
+            if !sink(AgentStatusUpdate { pty_id: pty, state, prompts }) {
                 return;
             }
         }
@@ -1149,8 +1180,12 @@ mod tests {
     #[test]
     fn the_wire_format() {
         let json = |u: AgentStatusUpdate| serde_json::to_value(u).unwrap();
-        assert_eq!(json(AgentStatusUpdate { pty_id: 3, state: Some(AgentState::NeedsYou) }), serde_json::json!({"ptyId":3,"state":"needsYou"}));
-        assert_eq!(json(AgentStatusUpdate { pty_id: 3, state: None }), serde_json::json!({"ptyId":3,"state":null}));
+        let bash = PendingPrompt { tool: Some("Bash".into()), agent: None };
+        assert_eq!(
+            json(AgentStatusUpdate { pty_id: 3, state: Some(AgentState::NeedsYou), prompts: vec![bash] }),
+            serde_json::json!({"ptyId":3,"state":"needsYou","prompts":[{"tool":"Bash","agent":null}]})
+        );
+        assert_eq!(json(AgentStatusUpdate { pty_id: 3, state: None, prompts: vec![] }), serde_json::json!({"ptyId":3,"state":null,"prompts":[]}));
         let names: Vec<_> = [AgentState::Finished, AgentState::Ready, AgentState::Working, AgentState::Waiting, AgentState::NeedsYou]
             .into_iter()
             .map(|s| serde_json::to_value(s).unwrap())
@@ -1365,6 +1400,65 @@ mod tests {
         );
     }
 
+    /// Story DQ1: each update names the pane's pending prompts by tool and
+    /// agent only, and a prompt that goes drops out of the next update.
+    #[test]
+    fn dq_stream_names_tools() {
+        let st = started();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let sink = got.clone();
+        let prompts_of = |u: &AgentStatusUpdate| -> Vec<(Option<String>, Option<String>)> {
+            u.prompts.iter().map(|p| (p.tool.clone(), p.agent.clone())).collect()
+        };
+        let bash = || -> (Option<String>, Option<String>) { (Some("Bash".to_string()), None) };
+        let ask_q = || -> (Option<String>, Option<String>) { (Some("AskUserQuestion".to_string()), Some("ag1".to_string())) };
+        st.apply(P, &event("session-start.json", S));
+        st.apply(P, &ask(S, "a"));
+        // The current state, prompts and all, comes first.
+        st.watch(move |u| {
+            sink.lock().unwrap().push(u);
+            true
+        });
+        let last = || got.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(prompts_of(&last()), [bash()]);
+
+        // A second prompt, from a sub-agent: still needs you, but an update is sent.
+        st.apply(P, &tool("PermissionRequest", S, "AskUserQuestion", Some("ag1"), "q"));
+        assert_eq!(last().state, Some(AgentState::NeedsYou));
+        assert_eq!(prompts_of(&last()), [bash(), ask_q()], "oldest first");
+
+        // PostToolUse removes its prompt.
+        st.apply(P, &done(S, "a"));
+        assert_eq!(prompts_of(&last()), [ask_q()]);
+
+        // An answering key removes the oldest one.
+        st.apply(P, &ask(S, "b"));
+        assert_eq!(prompts_of(&last()), [ask_q(), bash()]);
+        assert!(st.answer_key(P));
+        assert_eq!(prompts_of(&last()), [bash()]);
+
+        // UserPromptSubmit clears them.
+        st.apply(P, &event("user-prompt-submit.json", S));
+        assert_eq!(last().state, Some(AgentState::Working));
+        assert!(last().prompts.is_empty());
+
+        // idle_prompt clears them.
+        st.apply(P, &ask(S, "c"));
+        assert_eq!(prompts_of(&last()), [bash()]);
+        st.apply(P, &HookEvent { notification_type: Some("idle_prompt".into()), ..named("Notification", S) });
+        assert_eq!(last().state, Some(AgentState::Waiting));
+        assert!(last().prompts.is_empty());
+
+        // Nothing but the tool's name and the agent's id goes on the wire.
+        st.apply(P, &tool("PermissionRequest", S, "Bash", Some("ag2"), "secret-hash"));
+        let wire = serde_json::to_value(last()).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({"ptyId": P, "state": "needsYou", "prompts": [{"tool": "Bash", "agent": "ag2"}]})
+        );
+        assert!(!wire.to_string().contains("secret-hash"), "no input hash");
+    }
+
     #[test]
     fn the_liveness_check_reports_dropped_panes() {
         let st = started();
@@ -1376,7 +1470,7 @@ mod tests {
             true
         });
         st.check_processes(crate::hook_forward::start_time);
-        assert_eq!(got.lock().unwrap().last(), Some(&AgentStatusUpdate { pty_id: P, state: None }));
+        assert_eq!(got.lock().unwrap().last(), Some(&AgentStatusUpdate { pty_id: P, state: None, prompts: vec![] }));
         assert_eq!(st.current(), BTreeMap::new());
     }
 

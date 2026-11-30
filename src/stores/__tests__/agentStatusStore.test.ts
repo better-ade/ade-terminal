@@ -16,7 +16,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import {
-  applyUpdate, isAnsweringKey, mostUrgent, needsYouToasts, reportAnsweringKey, tabAgentState,
+  applyPrompts, applyUpdate, isAnsweringKey, mostUrgent, needsYouToasts, reportAnsweringKey, tabAgentState,
   useAgentStatusStore, watchAgentStatus, type AgentState,
 } from "../agentStatusStore";
 import { ownViewOnly, type Tab } from "../tabStore";
@@ -114,5 +114,18 @@ describe("needs-you toasts", () => {
     expect(r.show).toEqual([]);
     r = needsYouToasts({ 3: "needsYou" }, r.handled, notInView);
     expect(r.show).toEqual([]);
+  });
+});
+
+describe("pending prompts (story DQ1)", () => {
+  it("keeps each pane's prompts from the stream, and drops a pane with none or gone", () => {
+    const bash = { tool: "Bash", agent: null };
+    let p = applyPrompts({}, { ptyId: 1, state: "needsYou", prompts: [bash] });
+    p = applyPrompts(p, { ptyId: 2, state: "needsYou", prompts: [bash, bash] });
+    expect(p).toEqual({ 1: [bash], 2: [bash, bash] });
+    p = applyPrompts(p, { ptyId: 1, state: "working", prompts: [] });
+    p = applyPrompts(p, { ptyId: 2, state: null, prompts: [] });
+    expect(p).toEqual({});
+    expect(applyPrompts(p, { ptyId: 3, state: "ready" }), "an older backend sends no prompts").toBe(p);
   });
 });
