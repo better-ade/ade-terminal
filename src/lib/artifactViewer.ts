@@ -161,8 +161,17 @@ const isHttp = (raw: string): boolean => {
   }
 };
 
+/** The longest URL the bar shows before it cuts it with an ellipsis. */
+export const BAR_URL_MAX = 80;
+
+/** `url`, cut to `BAR_URL_MAX` with an ellipsis. The start (scheme and host) always shows. */
+export function shortUrl(url: string): string {
+  return url.length <= BAR_URL_MAX ? url : `${url.slice(0, BAR_URL_MAX - 1)}…`;
+}
+
 /**
- * The bar for an `artifact-blocked` event. A download whose link cannot leave
+ * The bar for an `artifact-blocked` event. It shows the URL that "Open in
+ * browser" opens (not just its host), so a swapped URL is visible. A download whose link cannot leave
  * the viewer (a `blob:` or `data:` one) offers the artifact itself, to download
  * there. Null when there is nothing the browser could open.
  */
@@ -171,10 +180,10 @@ export function blockedOffer(payload: unknown, artifactUrl: string | null): Bloc
   const raw = typeof p.url === "string" ? p.url : "";
   if (p.reason === "download") {
     const url = isHttp(raw) ? raw : artifactUrl;
-    return url && isHttp(url) ? { text: "Downloads are off in the viewer", url } : null;
+    return url && isHttp(url) ? { text: `Downloads are off in the viewer: ${shortUrl(url)}`, url } : null;
   }
   if (!isHttp(raw)) return null;
-  return { text: `Blocked ${new URL(raw).host}`, url: raw };
+  return { text: `Blocked ${shortUrl(raw)}`, url: raw };
 }
 
 /** Opens `url` in the system browser through `open`, http(s) only. */

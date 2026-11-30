@@ -3,6 +3,7 @@
 Status: **Approved** (owner, 2026-11-30: "also add a https://claude.ai/artifact/… viewer", "an artifact claude viewer").
 Risk: **high** (it holds a claude.ai sign-in session in an embedded web view; sign-in is high whatever the size).
 Review: the build's thorough review plus one adversarial pass, on the stronger model; at most one fix round.
+The owner approved a second fix round on 2026-11-30, after the re-review (N1 to N4, M1).
 Verification: the command in `docs/architecture.md`, "In force".
 Queued after: CV1, CV2 (same checkout). Shares the right-side panel slot with the preview and Changes panels.
 
@@ -19,7 +20,8 @@ A `claude.ai/artifact/…` link opens inside the terminal, on the right, rather 
 - **Isolation:**
   - The web view gets **no Tauri IPC**: no `invoke`, no app capabilities, no access to the app's own windows.
   - Navigation is limited to `claude.ai` and the sign-in hosts it uses. Any other link is blocked, and the panel
-    offers it in the system browser; only your click opens it. Only `claude.ai` and its sign-in hosts may be the
+    offers it in the system browser; only your click opens it. A new window the page opens is offered the same
+    way. Only `claude.ai` and its sign-in hosts may be the
     page itself (the top frame); artifact content hosts load only inside it.
   - Downloads are off in the viewer; the panel offers Open in browser. (Owner default, applied by the coordinator in
     the review fix round, 2026-11-30.)

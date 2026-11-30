@@ -15,6 +15,10 @@ import "./ArtifactPanel.css";
 
 /** How often the web view's place is checked (layout, dialogs over the panel). */
 const SYNC_MS = 150;
+/** A bar URL swapped in this soon before the pointer goes down is ignored (N4). */
+const SWAP_GUARD_MS = 300;
+/** How long a pointer-down keeps the URL it saw, waiting for its click. */
+const ARMED_MS = 2000;
 
 interface ArtifactPanelProps {
   /** The link to open; a new `seq` opens it again. */
@@ -52,6 +56,10 @@ export default function ArtifactPanel({ request, onClose }: ArtifactPanelProps) 
   const [menuOpen, setMenuOpen] = useState(false);
   /** What the viewer last refused; only a click on the bar opens it. */
   const [blocked, setBlocked] = useState<BlockedOffer | null>(null);
+  /** The bar's offer, the one before it, and when it was shown (N4). */
+  const offerRef = useRef<{ now: BlockedOffer | null; prev: BlockedOffer | null; at: number }>({ now: null, prev: null, at: 0 });
+  /** The URL the bar showed when the pointer went down on "Open in browser". */
+  const armed = useRef<{ url: string; at: number } | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const stateRef = useRef(state);
@@ -79,6 +87,25 @@ export default function ArtifactPanel({ request, onClose }: ArtifactPanelProps) 
   }, [tabUrl]);
 
   const fail = useCallback((e: unknown) => setStatus(String(e)), []);
+
+  const showOffer = useCallback((o: BlockedOffer | null) => {
+    offerRef.current = o ? { now: o, prev: offerRef.current.now, at: Date.now() } : { now: null, prev: null, at: 0 };
+    if (!o) armed.current = null;
+    setBlocked(o);
+  }, []);
+
+  /** The URL the user saw: one swapped in under `SWAP_GUARD_MS` ago does not count. */
+  const shownUrl = (): string | null => {
+    const { now, prev, at } = offerRef.current;
+    if (!now) return null;
+    return prev && Date.now() - at < SWAP_GUARD_MS ? prev.url : now.url;
+  };
+
+  const openBlockedUrl = (): string | null => {
+    const a = armed.current;
+    armed.current = null;
+    return a && Date.now() - a.at < ARMED_MS ? a.url : shownUrl();
+  };
 
   /** Puts the web view on the body, opens the active tab, or hides it. */
   const sync = useCallback(() => {
@@ -138,18 +165,13 @@ export default function ArtifactPanel({ request, onClose }: ArtifactPanelProps) 
     const offs: Promise<UnlistenFn>[] = [
       listen<string>("artifact-title", (e) => dispatch({ type: "title", title: String(e.payload ?? "") })),
       listen<string>("artifact-url", (e) => setAddress(String(e.payload ?? ""))),
-      listen<string>("artifact-handed-off", (e) => {
-        let host = String(e.payload ?? "");
-        try { host = new URL(host).host; } catch { /* keep it */ }
-        setStatus(`Opened in your browser: ${host}`);
-      }),
       listen<{ url: string; reason: string }>("artifact-blocked", (e) => {
         const offer = blockedOffer(e.payload, activeTab(stateRef.current)?.url ?? null);
-        if (offer) setBlocked(offer);
+        if (offer) showOffer(offer);
       }),
     ];
     return () => { for (const off of offs) void off.then((f) => f()).catch(() => {}); };
-  }, []);
+  }, [showOffer]);
 
   const startDrag = (e: React.MouseEvent<HTMLElement>) => {
     dragging.current = true;
@@ -235,8 +257,9 @@ export default function ArtifactPanel({ request, onClose }: ArtifactPanelProps) 
         <div className="av-blocked" role="group" aria-label="Blocked in the viewer">
           <span className="av-blocked-text" title={blocked.url}>{blocked.text}</span>
           <button className="av-blocked-open"
-            onClick={() => { const url = blocked.url; setBlocked(null); browse(url).catch(fail); }}>Open in browser</button>
-          <button className="av-icon-btn" aria-label="Dismiss" onClick={() => setBlocked(null)}>×</button>
+            onPointerDown={() => { const url = shownUrl(); armed.current = url ? { url, at: Date.now() } : null; }}
+            onClick={() => { const url = openBlockedUrl(); showOffer(null); if (url) browse(url).catch(fail); }}>Open in browser</button>
+          <button className="av-icon-btn" aria-label="Dismiss" onClick={() => showOffer(null)}>×</button>
         </div>
       )}
 

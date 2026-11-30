@@ -8,7 +8,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
 import { isArtifactUrl, openLink, setArtifactHost, OPEN_ARTIFACT_EVENT } from "../artifactLinks";
 import {
   ARTIFACT_TABS_KEY, MAX_TABS, emptyTabs, tabsReducer, loadTabs, saveTabs, webviewBounds, type Rect,
-  blockedOffer, openInBrowser, viewerCall,
+  blockedOffer, openInBrowser, viewerCall, shortUrl, BAR_URL_MAX,
 } from "../artifactViewer";
 
 describe("av_link_routing", () => {
@@ -150,15 +150,25 @@ describe("av_bounds_follow_panel", () => {
 
 describe("av_blocked_offer (M2, M3)", () => {
   const A = "https://claude.ai/artifact/aaa";
-  it("offers a blocked http(s) link by its host, never another scheme", () => {
-    expect(blockedOffer({ url: "https://evil.com/x?y", reason: "navigation" }, A)).toEqual({ text: "Blocked evil.com", url: "https://evil.com/x?y" });
-    expect(blockedOffer({ url: "https://claude.site/a", reason: "top-frame" }, A)).toEqual({ text: "Blocked claude.site", url: "https://claude.site/a" });
+  it("offers a blocked http(s) link by its full URL, never another scheme", () => {
+    expect(blockedOffer({ url: "https://evil.com/x?y", reason: "navigation" }, A)).toEqual({ text: "Blocked https://evil.com/x?y", url: "https://evil.com/x?y" });
+    expect(blockedOffer({ url: "https://claude.site/a", reason: "top-frame" }, A)).toEqual({ text: "Blocked https://claude.site/a", url: "https://claude.site/a" });
+    expect(blockedOffer({ url: "https://evil.com/pop", reason: "new-window" }, A)).toEqual({ text: "Blocked https://evil.com/pop", url: "https://evil.com/pop" });
     for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "", 3, null]) expect(blockedOffer({ url: bad, reason: "navigation" }, A)).toBeNull();
     expect(blockedOffer(null, A)).toBeNull();
   });
+  it("N4: a long URL is cut with an ellipsis; the whole URL is still what opens", () => {
+    const long = `https://evil.example/${"a".repeat(300)}`;
+    const o = blockedOffer({ url: long, reason: "navigation" }, A)!;
+    expect(o.url).toBe(long);
+    expect(o.text.startsWith("Blocked https://evil.example/aaa")).toBe(true);
+    expect(o.text.endsWith("…")).toBe(true);
+    expect(o.text.length).toBe("Blocked ".length + BAR_URL_MAX);
+    expect(shortUrl("https://a.example/")).toBe("https://a.example/");
+  });
   it("a download offers its link, or the artifact when the link cannot leave the viewer", () => {
-    expect(blockedOffer({ url: "https://claude.ai/f.pdf", reason: "download" }, A)).toEqual({ text: "Downloads are off in the viewer", url: "https://claude.ai/f.pdf" });
-    expect(blockedOffer({ url: "blob:https://claude.ai/1", reason: "download" }, A)?.url).toBe(A);
+    expect(blockedOffer({ url: "https://claude.ai/f.pdf", reason: "download" }, A)).toEqual({ text: "Downloads are off in the viewer: https://claude.ai/f.pdf", url: "https://claude.ai/f.pdf" });
+    expect(blockedOffer({ url: "blob:https://claude.ai/1", reason: "download" }, A)).toEqual({ text: `Downloads are off in the viewer: ${A}`, url: A });
     expect(blockedOffer({ url: "data:text/plain,x", reason: "download" }, null)).toBeNull();
   });
   it("openInBrowser opens http(s) only", async () => {

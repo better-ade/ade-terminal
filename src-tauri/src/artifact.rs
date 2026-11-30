@@ -13,13 +13,18 @@
 //!   output included) waits there under sequential ids. So only hosts we trust
 //!   may be the TOP frame (`top_frame_allowed`: claude.ai and its two sign-in
 //!   hosts); artifact content hosts load only as subframes, which get no
-//!   bridge. The residual: a compromised claude.ai itself.
+//!   bridge. The residual (owner acceptance pending): script served in an
+//!   allowed top frame (claude.ai, accounts.google.com, appleid.apple.com),
+//!   and a refused top frame, which runs until its script yields and the
+//!   `about:blank` navigation lands (see `.ade/context/artifact-viewer.md`).
 //! - Navigation is `navigation`: https on a whole allowlisted host (exact or
 //!   `.suffix`), plus `about:blank`/`about:srcdoc`. Any other http(s) is
 //!   cancelled and offered in the panel (`EVENT_BLOCKED`); only the user's
 //!   click opens it in the browser. Every other scheme is cancelled. New
-//!   windows are never created (a user-gesture popup goes to the browser,
-//!   rate-limited by `HandOffGate`). Downloads are refused and offered too.
+//!   windows are never created: WKWebView lets `window.open` run without a
+//!   user gesture, so a new window is refused and offered like any other
+//!   link. Downloads are refused and offered too. Nothing here opens a URL by
+//!   itself; offers reach the panel at most one per `OFFER_GAP`.
 //! - Its store is its own: `data_dir` on every platform (WebView2 user data
 //!   folder, WebKitGTK context), and on macOS 14+ the fixed
 //!   `MACOS_STORE_ID` data store (WKWebView ignores the directory). Older
@@ -72,13 +77,13 @@ pub const TOP_FRAME_HOSTS: &[&str] = &["claude.ai", "www.claude.ai", "accounts.g
 /// Events sent to the main window (never to the viewer).
 pub const EVENT_TITLE: &str = "artifact-title";
 pub const EVENT_URL: &str = "artifact-url";
-pub const EVENT_HANDED_OFF: &str = "artifact-handed-off";
 /// `{ url, reason }`: something the viewer refused, which the panel offers to
 /// open in the browser on a click. `reason` is one of `BLOCKED_*`.
 pub const EVENT_BLOCKED: &str = "artifact-blocked";
 pub const BLOCKED_NAVIGATION: &str = "navigation";
 pub const BLOCKED_TOP_FRAME: &str = "top-frame";
 pub const BLOCKED_DOWNLOAD: &str = "download";
+pub const BLOCKED_NEW_WINDOW: &str = "new-window";
 
 /// What happens to a navigation in the viewer.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -224,37 +229,29 @@ pub fn clamp_bounds(b: Bounds, window: (f64, f64)) -> Option<Bounds> {
     Some(Bounds { x: left, y: top, width: right - left, height: bottom - top })
 }
 
-/// At most one hand-off to the browser per `MIN_GAP`, and the same URL at most
-/// once per `SAME_URL`: on macOS every frame's navigation reaches the policy,
-/// so an embedded frame from an unlisted host must not open tab after tab.
-pub struct HandOffGate {
+/// At most one offer to the panel per `OFFER_GAP`; the rest are dropped, so a
+/// page cannot flood the bar (or swap its URL under the user's pointer).
+pub struct OfferGate {
     last: Option<Instant>,
-    recent: Vec<(String, Instant)>,
 }
 
-impl HandOffGate {
-    pub const MIN_GAP: Duration = Duration::from_secs(2);
-    pub const SAME_URL: Duration = Duration::from_secs(60);
+pub const OFFER_GAP: Duration = Duration::from_millis(500);
 
+impl OfferGate {
     pub const fn new() -> Self {
-        Self { last: None, recent: Vec::new() }
+        Self { last: None }
     }
 
-    pub fn allow(&mut self, url: &str, now: Instant) -> bool {
-        self.recent.retain(|(_, t)| now.saturating_duration_since(*t) < Self::SAME_URL);
-        if self.recent.iter().any(|(u, _)| u == url) {
-            return false;
-        }
-        if self.last.is_some_and(|t| now.saturating_duration_since(t) < Self::MIN_GAP) {
+    pub fn allow(&mut self, now: Instant) -> bool {
+        if self.last.is_some_and(|t| now.saturating_duration_since(t) < OFFER_GAP) {
             return false;
         }
         self.last = Some(now);
-        self.recent.push((url.to_string(), now));
         true
     }
 }
 
-impl Default for HandOffGate {
+impl Default for OfferGate {
     fn default() -> Self {
         Self::new()
     }
@@ -284,7 +281,6 @@ where
 /// One change at a time: open, close and sign out wait for each other (sign
 /// out awaits the store's removal, so this is an async lock).
 static BUILD: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
-static HANDOFF: Mutex<HandOffGate> = Mutex::new(HandOffGate::new());
 /// Where the viewer last was, and whether it was shown: sign out rebuilds it
 /// there.
 static PLACED: Mutex<Option<(Bounds, bool)>> = Mutex::new(None);
@@ -295,23 +291,17 @@ fn placed(at: Option<(Bounds, bool)>) {
     }
 }
 
-/// Sends `url` to the browser: http(s) only, rate-limited. Only for a new
-/// window the page asked for (WebKit needs a user gesture for one).
-fn hand_off<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) {
-    if !matches!(url.scheme(), "http" | "https") {
-        return;
-    }
-    let allowed = HANDOFF.lock().map(|mut g| g.allow(url.as_str(), Instant::now())).unwrap_or(false);
-    if allowed {
-        use tauri_plugin_opener::OpenerExt;
-        let _ = app.opener().open_url(url.as_str(), None::<&str>);
-        let _ = app.emit_to(tauri::EventTarget::webview(HOST_WINDOW), EVENT_HANDED_OFF, url.as_str());
-    }
-}
-
 /// Tells the panel the viewer refused `url`; the panel offers it, and only a
 /// click opens it.
 fn offer<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url, reason: &str) {
+    // One gate per app (the tests make many apps).
+    if app.try_state::<Mutex<OfferGate>>().is_none() {
+        app.manage(Mutex::new(OfferGate::new()));
+    }
+    let allowed = app.state::<Mutex<OfferGate>>().lock().map(|mut g| g.allow(Instant::now())).unwrap_or(false);
+    if !allowed {
+        return;
+    }
     let _ = app.emit_to(
         tauri::EventTarget::webview(HOST_WINDOW),
         EVENT_BLOCKED,
@@ -332,6 +322,16 @@ fn on_navigation_event<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) -> bool
         }
         Nav::Block => false,
     }
+}
+
+/// The new-window handler (`window.open`, `target=_blank`). WKWebView runs
+/// `window.open` with no user gesture, so a new window is never made and
+/// never opened: an http(s) one is offered in the panel, like a refused link.
+fn on_new_window_event<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) -> tauri::webview::NewWindowResponse<R> {
+    if matches!(url.scheme(), "http" | "https") {
+        offer(app, url, BLOCKED_NEW_WINDOW);
+    }
+    tauri::webview::NewWindowResponse::Deny
 }
 
 /// The download handler: downloads are off in the viewer; the panel offers
@@ -496,10 +496,7 @@ fn build<R: Runtime>(app: &tauri::AppHandle<R>, url: Url, bounds: Bounds) -> Res
         .data_directory(dir)
         .devtools(false)
         .on_navigation(move |u| on_navigation_event(&nav_app, u))
-        .on_new_window(move |u, _features| {
-            hand_off(&win_app, &u);
-            tauri::webview::NewWindowResponse::Deny
-        })
+        .on_new_window(move |u, _features| on_new_window_event(&win_app, &u))
         .on_document_title_changed(move |_wv, title| {
             let _ = title_app.emit_to(tauri::EventTarget::webview(HOST_WINDOW), EVENT_TITLE, title);
         })
@@ -585,14 +582,43 @@ pub async fn artifact_close(app: tauri::AppHandle) -> Result<(), String> {
 const WIPE_TRIES: u32 = 20;
 const WIPE_PAUSE: Duration = Duration::from_millis(150);
 
+/// What sign out says when the session could not be removed.
+pub const SIGN_OUT_FAILED: &str = "sign-out could not clear the session; quit the app and try again";
+
 async fn pause(d: Duration) {
+    if d.is_zero() {
+        return;
+    }
     let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(d)).await;
+}
+
+/// Runs `remove` until it succeeds, retrying `tries` times `wait` apart (the
+/// closing viewer may still hold its store). One that never succeeds is
+/// `SIGN_OUT_FAILED`: the session may still be there.
+async fn retry_removal<F, Fut, E>(mut remove: F, tries: u32, wait: Duration) -> Result<(), String>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<(), E>>,
+    E: std::fmt::Display,
+{
+    let mut left = tries;
+    loop {
+        match remove().await {
+            Ok(()) => return Ok(()),
+            Err(_) if left > 0 => {
+                left -= 1;
+                pause(wait).await;
+            }
+            Err(e) => return Err(format!("{SIGN_OUT_FAILED} ({e})")),
+        }
+    }
 }
 
 /// Signs the viewer out: it is closed first (so nothing loads while its store
 /// goes), its folder and, on macOS 14+, its data store are removed (waiting
-/// for both, retrying while the closing view still holds them), and only then,
-/// if it was open, it is made again at its place on claude.ai's sign-in page.
+/// for both, retrying while the closing view still holds them; never removed
+/// is an error, `SIGN_OUT_FAILED`), and only then, if it was open, it is made
+/// again at its place on claude.ai's sign-in page.
 #[tauri::command]
 pub async fn artifact_sign_out(app: tauri::AppHandle) -> Result<(), String> {
     let _guard = BUILD.lock().await;
@@ -609,34 +635,13 @@ pub async fn artifact_sign_out(app: tauri::AppHandle) -> Result<(), String> {
         None => None,
     };
     let base = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
-    let mut tries = 0;
-    loop {
-        match wipe_data_dir(&base) {
-            Ok(()) => break,
-            // Windows: WebView2 lets go of its folder a moment after the close.
-            Err(_) if tries < WIPE_TRIES => {
-                tries += 1;
-                pause(WIPE_PAUSE).await;
-            }
-            Err(e) => return Err(format!("sign out did not finish ({e}); try again")),
-        }
-    }
+    // Windows: WebView2 lets go of its folder a moment after the close.
+    retry_removal(|| std::future::ready(wipe_data_dir(&base)), WIPE_TRIES, WIPE_PAUSE).await?;
+    // Retried whether or not the viewer was open: with none open, a failure
+    // still means the session may be there, so it is an error, not success.
     #[cfg(target_os = "macos")]
     if let MacStore::Identifier(id) = macos_store(sysinfo::System::os_version().as_deref()) {
-        let mut tries = 0;
-        loop {
-            match app.remove_data_store(id).await {
-                Ok(()) => break,
-                // Still held by the view just closed: wait for it.
-                Err(_) if reopen.is_some() && tries < WIPE_TRIES => {
-                    tries += 1;
-                    pause(WIPE_PAUSE).await;
-                }
-                // Closed before: a store never made fails, and is signed out.
-                Err(_) if reopen.is_none() => break,
-                Err(e) => return Err(format!("sign out did not finish ({e}); try again")),
-            }
-        }
+        retry_removal(|| app.remove_data_store(id), WIPE_TRIES, WIPE_PAUSE).await?;
     }
     if let Some(Some((bounds, shown))) = reopen {
         let login = Url::parse(LOGIN_URL).map_err(|e| e.to_string())?;
@@ -704,15 +709,16 @@ mod tests {
         assert!(!host_allowed("xclaude.ai") && !host_allowed(".claude.ai.") && !host_allowed("ai"));
     }
 
+    /// N4: one offer per `OFFER_GAP`.
     #[test]
-    fn av_handoff_gate_limits_tabs() {
-        let mut g = HandOffGate::new();
+    fn av_offer_gate() {
+        let mut g = OfferGate::new();
         let t = Instant::now();
-        assert!(g.allow("https://a/", t));
-        assert!(!g.allow("https://b/", t + Duration::from_millis(500)), "too soon after the last");
-        assert!(g.allow("https://b/", t + Duration::from_secs(3)));
-        assert!(!g.allow("https://a/", t + Duration::from_secs(10)), "same URL inside a minute");
-        assert!(g.allow("https://a/", t + Duration::from_secs(70)));
+        assert!(g.allow(t));
+        assert!(!g.allow(t + Duration::from_millis(100)), "too soon");
+        assert!(!g.allow(t + Duration::from_millis(499)), "too soon");
+        assert!(g.allow(t + Duration::from_millis(500)));
+        assert!(!g.allow(t + Duration::from_millis(600)));
     }
 
     #[test]
@@ -777,7 +783,6 @@ mod tests {
             ".data_directory(dir)",
             ".on_navigation(move |u| on_navigation_event(&nav_app, u))",
             ".on_new_window(",
-            "NewWindowResponse::Deny",
             ".on_page_load(move |wv, payload| {\n            on_page_load_event(&load_app, &wv, payload.url());",
             ".on_download(move |_wv, event| on_download_event(&dl_app, &event))",
             "builder.data_store_identifier(id)",
@@ -810,9 +815,8 @@ mod tests {
             flat.matches("emit_to(tauri::EventTarget::webview(HOST_WINDOW)").count(),
             "an event not aimed at the main web view"
         );
-        // Only a new window (a user gesture) is handed to the browser by itself.
-        assert_eq!(code.matches("hand_off(&").count(), 1);
-        assert!(body.contains("hand_off(&win_app, &u)"));
+        // A new window goes to the panel's bar, like any refused link (N1).
+        assert!(body.contains(".on_new_window(move |u, _features| on_new_window_event(&win_app, &u))"));
         // Closing the panel destroys the web view.
         let close = &src[src.find("pub async fn artifact_close").unwrap()..src.find("pub async fn artifact_sign_out").unwrap()];
         assert!(close.contains("wv.close()"));
@@ -864,7 +868,8 @@ mod tests {
     fn recorder(app: &tauri::App<tauri::test::MockRuntime>) -> std::sync::Arc<Mutex<Vec<(String, String)>>> {
         use tauri::Listener;
         let got = std::sync::Arc::new(Mutex::new(Vec::new()));
-        for name in [EVENT_BLOCKED, EVENT_HANDED_OFF, EVENT_URL] {
+        // "artifact-handed-off" is gone; listening still catches its return.
+        for name in [EVENT_BLOCKED, "artifact-handed-off", EVENT_URL] {
             let got = got.clone();
             app.listen_any(name, move |e| got.lock().unwrap().push((name.to_string(), e.payload().to_string())));
         }
@@ -929,6 +934,69 @@ mod tests {
         let p: serde_json::Value = serde_json::from_str(&got[0].1).unwrap();
         assert_eq!(p, serde_json::json!({ "url": "https://www.claudeusercontent.com/x", "reason": BLOCKED_TOP_FRAME }));
         assert_eq!(got[1], (EVENT_URL.to_string(), "\"https://claude.ai/artifact/a\"".to_string()));
+    }
+
+    /// N1: a new window (`window.open` runs without a user gesture in
+    /// WKWebView) is refused and offered in the bar, never opened. The mock
+    /// app has no opener plugin, so opening anything would panic here.
+    #[test]
+    fn av_new_window_offered_not_opened() {
+        let app = mock_app();
+        let got = recorder(&app);
+        let r = on_new_window_event(app.handle(), &u("https://evil.com/pop"));
+        assert!(matches!(r, tauri::webview::NewWindowResponse::Deny));
+        let r = on_new_window_event(app.handle(), &u("javascript:alert(1)"));
+        assert!(matches!(r, tauri::webview::NewWindowResponse::Deny));
+        let got = got.lock().unwrap().clone();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].0, EVENT_BLOCKED);
+        let p: serde_json::Value = serde_json::from_str(&got[0].1).unwrap();
+        assert_eq!(p, serde_json::json!({ "url": "https://evil.com/pop", "reason": BLOCKED_NEW_WINDOW }));
+    }
+
+    /// N1 (mutation guard): nothing in the Rust side opens a URL by itself.
+    /// The only way out to the browser is the panel's "Open in browser"
+    /// click, in the front end (`openInBrowser`).
+    #[test]
+    fn av_no_automatic_open() {
+        let src = include_str!("artifact.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]\nmod tests").unwrap()];
+        for never in ["open_url", "opener", "OpenerExt", "open_path", "hand_off", "handed-off", "shell("] {
+            assert!(!code.contains(never), "artifact.rs has {never}: an automatic way to open a URL");
+        }
+    }
+
+    /// M1: a refused top frame is really navigated to `about:blank`; an
+    /// allowed one is left alone.
+    #[test]
+    fn av_top_frame_navigated_to_blank() {
+        let app = mock_app();
+        let main = tauri::WebviewWindowBuilder::new(&app, HOST_WINDOW, Default::default()).build().unwrap();
+        let wv = main.as_ref().clone();
+        let marker = u("https://claude.ai/marker");
+        wv.navigate(marker.clone()).unwrap();
+        assert!(on_page_load_event(app.handle(), &wv, &u("https://claude.ai/artifact/a")));
+        assert_eq!(wv.url().unwrap(), marker, "an allowed top frame stays");
+        for refused in ["https://www.claudeusercontent.com/x", "https://evil.com/", "https://claude.site/a"] {
+            wv.navigate(marker.clone()).unwrap();
+            assert!(!on_page_load_event(app.handle(), &wv, &u(refused)));
+            assert_eq!(wv.url().unwrap().as_str(), "about:blank", "{refused} was not replaced");
+        }
+    }
+
+    /// N4: a page cannot flood the bar: at most one offer per
+    /// `OFFER_GAP`, the rest dropped.
+    #[test]
+    fn av_offer_throttled() {
+        let app = mock_app();
+        let got = recorder(&app);
+        let h = app.handle();
+        assert!(!on_navigation_event(h, &u("https://evil.com/1")));
+        assert!(!on_navigation_event(h, &u("https://evil.com/2")));
+        on_new_window_event(h, &u("https://evil.com/3"));
+        let got = got.lock().unwrap().clone();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].1.contains("https://evil.com/1"));
     }
 
     /// M4 (macOS): the media deny moves one delegate object to a denying
@@ -1026,9 +1094,38 @@ mod tests {
         let at = |needle: &str| out.find(needle).unwrap_or_else(|| panic!("sign out lacks {needle}"));
         assert!(at("BUILD.lock().await") < at("wv.close()"));
         assert!(at("wv.close()") < at("wipe_data_dir(&base)"));
-        assert!(at("wipe_data_dir(&base)") < at("remove_data_store(id).await"));
-        assert!(at("remove_data_store(id).await") < at("build(&app, login, bounds)"));
+        assert!(at("wipe_data_dir(&base)") < at("remove_data_store(id), WIPE_TRIES, WIPE_PAUSE).await?"));
+        assert!(at("remove_data_store(id), WIPE_TRIES, WIPE_PAUSE).await?") < at("build(&app, login, bounds)"));
         assert!(!out.contains(".navigate("), "sign out navigates a view whose store is going");
+        // N3: with no viewer open, a failed store removal is still retried
+        // and, if it never succeeds, an error (never a quiet success).
+        assert!(!out.contains("reopen.is_none() => break"), "a failed removal counts as signed out");
+        assert!(out.contains("retry_removal("), "the store removal is not retried");
+    }
+
+    /// N3: a removal is retried; one that never succeeds is an error that
+    /// says the session is still there, never a quiet success.
+    #[test]
+    fn av_sign_out_retries_then_fails() {
+        use std::cell::Cell;
+        let calls = Cell::new(0u32);
+        let always_fails = || {
+            calls.set(calls.get() + 1);
+            std::future::ready(Err::<(), _>("in use"))
+        };
+        let r = tauri::async_runtime::block_on(retry_removal(always_fails, 3, Duration::ZERO));
+        assert_eq!(calls.get(), 4, "one try and three retries");
+        let e = r.unwrap_err();
+        assert!(e.starts_with(SIGN_OUT_FAILED), "{e}");
+        assert_eq!(SIGN_OUT_FAILED, "sign-out could not clear the session; quit the app and try again");
+
+        let calls = Cell::new(0u32);
+        let third_time = || {
+            calls.set(calls.get() + 1);
+            std::future::ready(if calls.get() < 3 { Err("in use") } else { Ok(()) })
+        };
+        assert_eq!(tauri::async_runtime::block_on(retry_removal(third_time, 20, Duration::ZERO)), Ok(()));
+        assert_eq!(calls.get(), 3);
     }
 
     #[cfg(unix)]

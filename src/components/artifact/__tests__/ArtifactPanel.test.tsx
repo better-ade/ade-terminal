@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { render, screen, act, fireEvent, cleanup, within } from "@testing-library/react";
 
 const h = vi.hoisted(() => ({
@@ -152,7 +154,7 @@ describe("ArtifactPanel", () => {
     act(() => h.listeners["artifact-blocked"]?.({ payload: { url: "https://evil.com/x", reason: "navigation" } }));
     await tick();
     const bar = screen.getByRole("group", { name: "Blocked in the viewer" });
-    expect(bar.textContent).toContain("Blocked evil.com");
+    expect(bar.textContent).toContain("Blocked https://evil.com/x");
     expect(h.opened).toEqual([]);
     fireEvent.click(within(bar).getByRole("button", { name: "Open in browser" }));
     await flush();
@@ -170,6 +172,68 @@ describe("ArtifactPanel", () => {
     await flush();
     expect(screen.queryByRole("group", { name: "Blocked in the viewer" })).toBeNull();
     expect(h.opened).toEqual([]);
+  });
+
+  it("N1: a new window from the viewer is offered, and only the bar's click opens it", async () => {
+    render(<ArtifactPanel request={{ url: A, seq: 1 }} onClose={() => {}} />);
+    await tick();
+    expect(h.listeners["artifact-handed-off"]).toBeUndefined();
+    act(() => h.listeners["artifact-blocked"]?.({ payload: { url: "https://evil.com/pop", reason: "new-window" } }));
+    await tick();
+    expect(h.opened).toEqual([]);
+    const bar = screen.getByRole("group", { name: "Blocked in the viewer" });
+    expect(bar.textContent).toContain("https://evil.com/pop");
+    fireEvent.click(within(bar).getByRole("button", { name: "Open in browser" }));
+    await flush();
+    expect(h.opened).toEqual(["https://evil.com/pop"]);
+  });
+
+  it("N4: a URL swapped in just before the click is ignored; the one shown when the pointer went down opens", async () => {
+    const X = "https://x.example/shown";
+    const Y = "https://y.example/swapped";
+    const Z = "https://z.example/later";
+    render(<ArtifactPanel request={{ url: A, seq: 1 }} onClose={() => {}} />);
+    await tick();
+    const send = (url: string) => act(() => h.listeners["artifact-blocked"]?.({ payload: { url, reason: "navigation" } }));
+    const open = () => within(screen.getByRole("group", { name: "Blocked in the viewer" })).getByRole("button", { name: "Open in browser" });
+
+    // Swapped 100 ms before the pointer went down: the earlier URL opens.
+    send(X);
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    send(Y);
+    await act(async () => { vi.advanceTimersByTime(100); });
+    fireEvent.pointerDown(open());
+    fireEvent.click(open());
+    await flush();
+    expect(h.opened).toEqual([X]);
+
+    // Swapped between the pointer going down and the click: the shown one opens.
+    send(Y);
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    fireEvent.pointerDown(open());
+    send(Z);
+    await act(async () => { vi.advanceTimersByTime(50); });
+    fireEvent.click(open());
+    await flush();
+    expect(h.opened).toEqual([X, Y]);
+
+    // Shown long enough: it is what opens, keyboard or pointer.
+    send(Z);
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    fireEvent.click(open());
+    await flush();
+    expect(h.opened).toEqual([X, Y, Z]);
+  });
+
+  it("N1 (mutation guard): the panel opens a URL only from a click", () => {
+    const src = readFileSync(resolve(__dirname, "../ArtifactPanel.tsx"), "utf8");
+    // The opener is reached only through `browse`, and `browse` only from onClick.
+    expect(src.match(/openUrl/g)?.length).toBe(2); // the import and `browse`
+    expect(src).toMatch(/const browse = \(url: string\) => openInBrowser\(openUrl, url\);/);
+    const lines = src.split("\n").filter((l) => /\bbrowse\(/.test(l) && !l.includes("const browse"));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const l of lines) expect(l, l).toMatch(/^\s*(onClick=|<button .*onClick=)/);
+    expect(src).not.toMatch(/artifact-handed-off/);
   });
 
   it("av_download_offer (M3): a refused download offers the browser; a blob link offers the artifact", async () => {
