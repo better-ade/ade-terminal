@@ -20,7 +20,7 @@ link opens in a native child web view laid over the Artifact panel, signed in to
   and microphone (the app has a microphone usage description). The viewer is made on `about:blank`, the deny is
   awaited, and only then is the artifact loaded; if the deny fails the viewer is closed and nothing loads. Test
   `av_native_webview_builder` allows exactly that one `with_webview`; `av_media_capture_denied` checks the deny.
-- **The channel-fetch residual, said plainly (owner acceptance pending).** Tauri injects its IPC bridge into every
+- **The channel-fetch residual, said plainly (accepted by the owner, 2026-11-30).** Tauri injects its IPC bridge into every
   web view's **top** frame (not subframes). Capabilities and `gate_ipc` refuse app and plugin commands, but Tauri 2.10
   exempts `plugin:__TAURI_CHANNEL__|fetch` from the ACL, and channel payloads (PTY output among them) wait in one
   app-wide queue under sequential ids. Any script in the viewer's top frame could poll for them. So the **top frame**
@@ -36,7 +36,7 @@ link opens in a native child web view laid over the Artifact panel, signed in to
     navigation lands, and the page decides when that is. In one test a refused page kept running for about 2 s,
     and every channel-fetch message it sent in that time reached the native side.
   - That test did **not** show the responses being readable in that window; it is not shown either way.
-  - The owner has not yet accepted this residual.
+  - The owner accepted this residual on 2026-11-30, with residuals 1-3 from the final review.
 - **Navigation** (`navigation()`, every frame on macOS): https on the default port, no user info, on a whole
   allowlisted host (the host or a subdomain of it): `claude.ai`, `claudeusercontent.com`, `claude.site`,
   `accounts.google.com`, `appleid.apple.com`, `challenges.cloudflare.com`. `about:blank` and `about:srcdoc` are

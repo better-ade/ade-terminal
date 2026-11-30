@@ -13,7 +13,7 @@
 //!   output included) waits there under sequential ids. So only hosts we trust
 //!   may be the TOP frame (`top_frame_allowed`: claude.ai and its two sign-in
 //!   hosts); artifact content hosts load only as subframes, which get no
-//!   bridge. The residual (owner acceptance pending): script served in an
+//!   bridge. The residual (accepted by the owner, 2026-11-30): script served in an
 //!   allowed top frame (claude.ai, accounts.google.com, appleid.apple.com),
 //!   and a refused top frame, which runs until its script yields and the
 //!   `about:blank` navigation lands (see `.ade/context/artifact-viewer.md`).
