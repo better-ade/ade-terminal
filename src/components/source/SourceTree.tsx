@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import ContextMenu from "../ContextMenu";
+import { revealLabel, revealPath } from "../../lib/reveal";
 
 /** One entry of `source_list_dir` (`.ade/context/source-tab.md`). */
 export interface SourceEntry {
@@ -29,6 +31,8 @@ export default function SourceTree({
 }) {
   const [listings, setListings] = useState<Record<string, Listing>>({});
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [menu, setMenu] = useState<{ x: number; y: number; path: string } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
 
   const list = useCallback((dir: string) => {
     invoke<SourceEntry[]>("source_list_dir", { path: dir })
@@ -74,6 +78,7 @@ export default function SourceTree({
           className="source-tree__row"
           style={{ paddingLeft: `${(level - 1) * 12 + 8}px` }}
           onClick={() => (e.isDir ? toggle(e.path) : onOpenFile(e.path))}
+          onContextMenu={(ev) => { ev.preventDefault(); setMenu({ x: ev.clientX, y: ev.clientY, path: e.path }); }}
         >
           <span aria-hidden="true" className="source-tree__mark">{e.isDir ? (open ? "▾" : "▸") : ""}</span>
           {e.name}
@@ -85,8 +90,14 @@ export default function SourceTree({
   walk(root, 1);
 
   return (
-    <ul role="tree" aria-label={`Files in ${baseName(root)}`} className="source-tree">
-      {rows}
-    </ul>
+    <>
+      <ul role="tree" aria-label={`Files in ${baseName(root)}`} className="source-tree">
+        {rows}
+      </ul>
+      {menu && (
+        <ContextMenu x={menu.x} y={menu.y} onClose={closeMenu}
+          items={[{ label: revealLabel(), action: () => { void revealPath(menu.path); } }]} />
+      )}
+    </>
   );
 }

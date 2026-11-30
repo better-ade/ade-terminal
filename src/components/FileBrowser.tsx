@@ -1,4 +1,6 @@
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
+import ContextMenu from "./ContextMenu";
+import { revealLabel, revealPath } from "../lib/reveal";
 import { shortcutLabel } from "../lib/shortcuts";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { useFileBrowserStore, type TreeNode, type FileEntry } from "../stores/fileBrowserStore";
@@ -63,7 +65,9 @@ function Chevron({ expanded }: { expanded: boolean }) {
   );
 }
 
-function FileTreeNode({ node, depth, showHidden }: { node: TreeNode; depth: number; showHidden: boolean }) {
+type OnMenu = (e: React.MouseEvent, path: string) => void;
+
+function FileTreeNode({ node, depth, showHidden, onMenu }: { node: TreeNode; depth: number; showHidden: boolean; onMenu: OnMenu }) {
   const { expandNode, collapseNode } = useFileBrowserStore();
 
   if (!showHidden && node.entry.isHidden) return null;
@@ -86,6 +90,7 @@ function FileTreeNode({ node, depth, showHidden }: { node: TreeNode; depth: numb
     <>
       <div
         onClick={handleClick}
+        onContextMenu={(e) => onMenu(e, node.entry.path)}
         style={{
           display: "flex",
           alignItems: "center",
@@ -129,7 +134,7 @@ function FileTreeNode({ node, depth, showHidden }: { node: TreeNode; depth: numb
           </div>
         ) : (
           node.children.map((child) => (
-            <FileTreeNode key={child.entry.path} node={child} depth={depth + 1} showHidden={showHidden} />
+            <FileTreeNode key={child.entry.path} node={child} depth={depth + 1} showHidden={showHidden} onMenu={onMenu} />
           ))
         )
       )}
@@ -150,6 +155,9 @@ export default function FileBrowser() {
 
   const { tabs, activeTabId } = useTabStore();
   const activeTab = tabs.find((t) => t.id === activeTabId);
+  const [menu, setMenu] = useState<{ x: number; y: number; path: string } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const onMenu = useCallback<OnMenu>((e, path) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, path }); }, []);
   const activePaneId = activeTab ? ownView(activeTab).activePaneId : undefined;
 
   // CWD sync: poll active terminal's CWD every 3s
@@ -405,10 +413,14 @@ export default function FileBrowser() {
           </div>
         ) : (
           tree.map((node) => (
-            <FileTreeNode key={node.entry.path} node={node} depth={0} showHidden={showHidden} />
+            <FileTreeNode key={node.entry.path} node={node} depth={0} showHidden={showHidden} onMenu={onMenu} />
           ))
         )}
       </div>
+      {menu && (
+        <ContextMenu x={menu.x} y={menu.y} onClose={closeMenu}
+          items={[{ label: revealLabel(), action: () => { void revealPath(menu.path); } }]} />
+      )}
     </div>
   );
 }
