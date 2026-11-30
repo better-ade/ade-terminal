@@ -1,0 +1,74 @@
+import { useEffect, useRef } from "react";
+import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
+import type { editor as monacoEditor } from "monaco-editor";
+import "../editor/monacoSetup";
+import { detectLanguage } from "../editor/MonacoWrapper";
+
+/**
+ * One file's diff against HEAD in Monaco's read-only diff editor (story CV1).
+ * Loaded with React.lazy from ChangesPanel, so Monaco stays out of the startup
+ * graph. Mount it with `key={path}`: a new file is a new editor.
+ *
+ * Uncontrolled, like MonacoWrapper's read-only mode: the editor starts from
+ * the first `original`/`modified`, and a later pair is applied here with the
+ * view state kept around it, because the library's own update is a
+ * `setValue` that jumps to the top.
+ */
+interface ChangesDiffProps {
+  path: string;
+  original: string;
+  modified: string;
+  sideBySide: boolean;
+}
+
+type Sides = { original: string; modified: string };
+
+function apply(ed: monacoEditor.IStandaloneDiffEditor, next: Sides) {
+  const left = ed.getOriginalEditor();
+  const right = ed.getModifiedEditor();
+  if (left.getValue() === next.original && right.getValue() === next.modified) return;
+  const view = right.saveViewState();
+  if (left.getValue() !== next.original) left.setValue(next.original);
+  if (right.getValue() !== next.modified) right.setValue(next.modified);
+  if (view) right.restoreViewState(view);
+}
+
+export default function ChangesDiff({ path, original, modified, sideBySide }: ChangesDiffProps) {
+  const editorRef = useRef<monacoEditor.IStandaloneDiffEditor | null>(null);
+  const initial = useRef<Sides>({ original, modified }).current;
+  const latest = useRef<Sides>({ original, modified });
+  latest.current = { original, modified };
+
+  const onMount: DiffOnMount = (ed) => {
+    editorRef.current = ed;
+    // Monaco mounts late: a refresh that landed meanwhile is applied now.
+    apply(ed, latest.current);
+  };
+
+  useEffect(() => {
+    if (editorRef.current) apply(editorRef.current, { original, modified });
+  }, [original, modified]);
+
+  return (
+    <DiffEditor
+      height="100%"
+      language={detectLanguage(path)}
+      original={initial.original}
+      modified={initial.modified}
+      theme="vs-dark"
+      onMount={onMount}
+      options={{
+        readOnly: true,
+        domReadOnly: true,
+        originalEditable: false,
+        renderSideBySide: sideBySide,
+        automaticLayout: true,
+        scrollBeyondLastLine: false,
+        minimap: { enabled: false },
+        renderValidationDecorations: "off",
+        fontFamily: '"JetBrains Mono", "Fira Code", monospace',
+        ariaLabel: `Changes to ${path}`,
+      }}
+    />
+  );
+}

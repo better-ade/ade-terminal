@@ -391,6 +391,17 @@ export default function TabBar() {
 
       <button
         className="tabbar-icon-btn"
+        onClick={() => window.dispatchEvent(new CustomEvent("toggle-changes"))}
+        title={`Changes (${shortcutLabel("changes")})`}
+        aria-label="Changes"
+      >
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M4.5 2.5v11M2 5h5M11.5 9.5v4M9 11.5h5M9 4.5h5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+        </svg>
+      </button>
+
+      <button
+        className="tabbar-icon-btn"
         onClick={() => window.dispatchEvent(new CustomEvent("toggle-shortcuts"))}
         title={`Keyboard shortcuts (${shortcutLabel("shortcuts")})`}
         aria-label="Keyboard shortcuts"

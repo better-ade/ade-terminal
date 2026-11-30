@@ -31,6 +31,7 @@ const PERSISTED_KEYS = new Set([
   "ade-fleet-panel", // the Fleet panel's size, per window (story FV1)
   "ade-recordings-index",
   "ade-recent-projects", // the New tab dialog's recent list
+  "ade-changes-view", // the Changes panel's Inline / Side by side (story CV1)
 ]);
 
 /** Key prefixes that are persisted (one key per recording). */

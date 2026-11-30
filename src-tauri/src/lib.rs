@@ -1,6 +1,7 @@
 mod ade_cli;
 mod agent_status;
 mod antislop;
+mod changes;
 mod claude_settings;
 mod cli_guard;
 mod cli_rules;
@@ -588,6 +589,9 @@ pub fn run() {
             mcp::mcp_remove,
             claude_settings::launch_rules,
             antislop::slop_diff,
+            changes::changes_status,
+            changes::changes_ignored,
+            changes::changes_diff,
             antislop::ade_plugin_marketplace,
             git::project_git_init,
             crashlog::log_error,

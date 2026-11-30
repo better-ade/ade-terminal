@@ -21,6 +21,7 @@ const Tour = lazy(() => import("./components/Tour"));
 const CommandPalette = lazy(() => import("./components/CommandPalette"));
 const AgentPicker = lazy(() => import("./components/AgentPicker"));
 const PreviewPanel = lazy(() => import("./components/PreviewPanel"));
+const ChangesPanel = lazy(() => import("./components/changes/ChangesPanel"));
 const FileBrowser = lazy(() => import("./components/FileBrowser"));
 const EditorTab = lazy(() => import("./components/EditorTab"));
 const BrowserTab = lazy(() => import("./components/BrowserTab"));
@@ -199,6 +200,8 @@ export default function App() {
   const toggleShortcuts = useCallback(() => setShortcutsOpen((prev) => !prev), []);
   const toggleTabSwitcher = useCallback(() => setSwitcherOpen((prev) => !prev), []);
   const toggleContracts = useCallback(() => setContractsOpen((prev) => !prev), []);
+  const [changesOpen, setChangesOpen] = useState(false);
+  const toggleChanges = useCallback(() => setChangesOpen((prev) => !prev), []);
 
   // Panel toggles dispatched as window events (command palette, other panels).
   useEffect(() => {
@@ -214,10 +217,11 @@ export default function App() {
       ["toggle-shortcuts", toggleShortcuts],
       ["toggle-tab-switcher", toggleTabSwitcher],
       ["toggle-contracts", toggleContracts],
+      ["toggle-changes", toggleChanges],
     ];
     for (const [name, fn] of toggles) window.addEventListener(name, fn);
     return () => { for (const [name, fn] of toggles) window.removeEventListener(name, fn); };
-  }, [toggleFleet, toggleTokens, toggleIntegrations, toggleShortcuts, toggleTabSwitcher, toggleContracts]);
+  }, [toggleFleet, toggleTokens, toggleIntegrations, toggleShortcuts, toggleTabSwitcher, toggleContracts, toggleChanges]);
 
   // Contract quick actions from the command palette.
   useEffect(() => {
@@ -298,6 +302,7 @@ export default function App() {
     toggleCommandPalette,
     toggleAgentPicker,
     togglePreview,
+    toggleChanges,
     toggleFleet,
     toggleFileBrowser,
     toggleContracts,
@@ -363,6 +368,11 @@ export default function App() {
               onClose={closePreview}
               focusRequest={previewFocusRequest}
             />
+          </Suspense>
+        )}
+        {changesOpen && (
+          <Suspense fallback={null}>
+            <ChangesPanel cwd={activeCwd} onClose={() => setChangesOpen(false)} />
           </Suspense>
         )}
       </div>
