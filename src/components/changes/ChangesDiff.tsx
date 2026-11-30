@@ -3,6 +3,7 @@ import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
 import type { editor as monacoEditor } from "monaco-editor";
 import "../editor/monacoSetup";
 import { detectLanguage } from "../editor/MonacoWrapper";
+import { addTraceAction, type PickedSymbol } from "../../lib/traceAction";
 
 /**
  * One file's diff against HEAD in Monaco's read-only diff editor (story CV1).
@@ -19,6 +20,8 @@ interface ChangesDiffProps {
   original: string;
   modified: string;
   sideBySide: boolean;
+  /** Story CV2: ⌥⇧H or the context menu's Trace on the modified side. */
+  onTrace?: (symbol: PickedSymbol) => void;
 }
 
 type Sides = { original: string; modified: string };
@@ -33,14 +36,17 @@ function apply(ed: monacoEditor.IStandaloneDiffEditor, next: Sides) {
   if (view) right.restoreViewState(view);
 }
 
-export default function ChangesDiff({ path, original, modified, sideBySide }: ChangesDiffProps) {
+export default function ChangesDiff({ path, original, modified, sideBySide, onTrace }: ChangesDiffProps) {
   const editorRef = useRef<monacoEditor.IStandaloneDiffEditor | null>(null);
   const initial = useRef<Sides>({ original, modified }).current;
   const latest = useRef<Sides>({ original, modified });
   latest.current = { original, modified };
+  const traceRef = useRef(onTrace);
+  traceRef.current = onTrace;
 
-  const onMount: DiffOnMount = (ed) => {
+  const onMount: DiffOnMount = (ed, monaco) => {
     editorRef.current = ed;
+    addTraceAction(ed.getModifiedEditor(), monaco, (s) => traceRef.current?.(s));
     // Monaco mounts late: a refresh that landed meanwhile is applied now.
     apply(ed, latest.current);
   };

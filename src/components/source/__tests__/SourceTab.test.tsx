@@ -351,6 +351,44 @@ describe("sv_follow", () => {
   });
 });
 
+describe("tr_entry_points (the source tab, story CV2)", () => {
+  it("Trace on the cursor's word opens the pane for that symbol, relative to the root; a row opens its line", async () => {
+    disk["/r/src/lib.rs"] = head("pub fn lib() {}\n\nfn other() {\n    lib();\n}\n");
+    h.handlers.trace_grep = async ({ root, name }) => {
+      expect([root, name]).toEqual(["/r", "lib"]);
+      return { hits: [
+        { path: "src/lib.rs", line: 1, text: "pub fn lib() {}", enclosing: null, definition: true },
+        { path: "main.rs", line: 2, text: "    lib();", enclosing: { name: "main", line: 1 }, definition: false },
+      ], truncated: false };
+    };
+    h.handlers.changes_status = async () => ({ root: "/r", name: "r", branch: "main", files: [{ path: "main.rs" }] });
+    render(<SourceTab root="/r" />);
+    fireEvent.click(await treeItem("src"));
+    fireEvent.click(await treeItem("lib.rs"));
+    await screen.findByTestId("monaco-stub");
+    const ed = lastEditor() as unknown as {
+      actions: { id: string; label: string; keybindings: number[]; contextMenuGroupId: string; run(): void }[];
+      getSelection(): unknown; getModel(): unknown; getPosition(): unknown;
+    };
+    const trace = ed.actions.find((a) => a.label === "Trace")!;
+    expect(trace.keybindings).toEqual([512 | 1024 | 38]);
+    expect(trace.contextMenuGroupId).toBe("navigation");
+    // The cursor on "lib" in line 4, nothing selected.
+    ed.getSelection = () => ({ startLineNumber: 4, startColumn: 6, endLineNumber: 4, endColumn: 6, isEmpty: () => true });
+    ed.getPosition = () => ({ lineNumber: 4, column: 6 });
+    ed.getModel = () => ({ getValueInRange: () => "", getWordAtPosition: () => ({ word: "lib", startColumn: 5, endColumn: 8 }) });
+    act(() => trace.run());
+
+    const pane = await screen.findByRole("region", { name: "Trace" });
+    expect(within(pane).getByText("lib", { selector: "code" })).toBeTruthy();
+    await within(pane).findByText("main()");
+    await within(pane).findByText("changed");
+    fireEvent.click(within(pane).getByText("main()"));
+    await waitFor(() => expect(lastEditor().getValue()).toBe("fn main() {}\n"));
+    expect(lastEditor().revealed).toContain(2);
+  });
+});
+
 describe("sv_budget", () => {
   it("sv_budget: App loads the source tab lazily, and the tab loads Monaco lazily", () => {
     const app = readFileSync(resolve(REPO, "src/App.tsx"), "utf8");

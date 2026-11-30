@@ -1,0 +1,163 @@
+/* The Trace pane (story CV2). Theme tokens only. */
+.tr-pane {
+  height: 330px;
+  max-height: 55%;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 2px solid var(--accent);
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+}
+
+.tr-header,
+.tr-trail {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-3);
+  flex-shrink: 0;
+}
+.tr-header { border-bottom: 1px solid var(--border); }
+.tr-trail {
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+}
+
+.tr-title { font-size: var(--text-sm); font-weight: 600; }
+.tr-symbol {
+  font-family: var(--font-mono);
+  color: var(--accent);
+  background-color: var(--accent-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-1);
+}
+.tr-spacer { flex: 1; }
+
+.tr-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.tr-toggle button {
+  background: none;
+  border: none;
+  padding: var(--space-0-5) var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.tr-toggle button:hover { color: var(--text-primary); }
+.tr-toggle button[aria-pressed="true"] { background-color: var(--accent-subtle); color: var(--accent); }
+
+.tr-precision,
+.tr-text-match,
+.tr-changed {
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-micro);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.tr-changed {
+  color: var(--yellow);
+  background-color: var(--yellow-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-1);
+  flex-shrink: 0;
+}
+.tr-text-match { flex-shrink: 0; }
+
+.tr-close,
+.tr-copy,
+.tr-step button {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font: inherit;
+  padding: var(--space-0-5);
+  border-radius: var(--radius-sm);
+}
+.tr-close:hover,
+.tr-copy:hover,
+.tr-step button:hover { color: var(--text-primary); }
+.tr-copy { font-family: var(--font-ui); font-size: var(--text-xs); }
+.tr-step { display: inline-flex; align-items: center; gap: var(--space-1); }
+.tr-step button[aria-current="step"] { color: var(--accent); }
+.tr-arrow { color: var(--text-muted); }
+
+.tr-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: var(--space-2); }
+
+.tr-section {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-micro);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.tr-tree { list-style: none; margin: 0; padding: 0; }
+
+.tr-row { display: flex; align-items: center; gap: var(--space-1); padding-right: var(--space-3); }
+.tr-row:hover { background-color: var(--bg-tertiary); }
+
+.tr-twisty {
+  width: 16px;
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0;
+}
+.tr-twisty:disabled { cursor: default; }
+
+.tr-open,
+.tr-def {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+  padding: var(--space-0-5) 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-primary);
+}
+.tr-def { width: 100%; padding: var(--space-0-5) var(--space-3); }
+.tr-def:hover { background-color: var(--bg-tertiary); }
+
+.tr-label { flex-shrink: 0; }
+.tr-loc { color: var(--accent); flex-shrink: 0; }
+.tr-line {
+  color: var(--text-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tr-muted { color: var(--text-muted); }
+.tr-pad { padding: var(--space-0-5) var(--space-3); }
+
+.tr-notice {
+  padding: var(--space-1) var(--space-3);
+  color: var(--yellow);
+  background-color: var(--yellow-subtle);
+}
+
+.tr-footer {
+  padding: var(--space-1) var(--space-3);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}

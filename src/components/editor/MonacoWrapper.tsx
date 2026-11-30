@@ -2,6 +2,7 @@ import { useRef, useCallback, useEffect } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type { editor as monacoEditor } from "monaco-editor";
 import "./monacoSetup";
+import { addTraceAction, type PickedSymbol } from "../../lib/traceAction";
 
 const EXT_TO_LANGUAGE: Record<string, string> = {
   ts: "typescript", tsx: "typescript",
@@ -63,6 +64,8 @@ interface MonacoWrapperProps {
   reveal?: { line: number; col?: number; nonce: number };
   /** Called with the nonce once a reveal has been applied. */
   onRevealed?: (nonce: number) => void;
+  /** Story CV2: given at mount, the editor gets the Trace action (⌥⇧H, context menu). */
+  onTrace?: (symbol: PickedSymbol) => void;
 }
 
 const BASE_OPTIONS = {
@@ -110,6 +113,7 @@ export default function MonacoWrapper({
   onFocused,
   reveal,
   onRevealed,
+  onTrace,
 }: MonacoWrapperProps) {
   const editorRef = useRef<monacoEditor.IStandaloneCodeEditor | null>(null);
   const language = detectLanguage(filePath);
@@ -134,6 +138,8 @@ export default function MonacoWrapper({
   revealRef.current = reveal;
   const onRevealedRef = useRef(onRevealed);
   onRevealedRef.current = onRevealed;
+  const onTraceRef = useRef(onTrace);
+  onTraceRef.current = onTrace;
   // The nonce last applied: a reveal is applied once, never again on a reload.
   const appliedNonce = useRef<number | null>(null);
 
@@ -168,6 +174,7 @@ export default function MonacoWrapper({
         run: () => onSaveRef.current?.(),
       });
     }
+    if (onTraceRef.current) addTraceAction(editor, monaco, (sym) => onTraceRef.current?.(sym));
     applyReveal();
     if (autoFocusRef.current) {
       editor.focus();

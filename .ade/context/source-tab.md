@@ -49,3 +49,5 @@ type SearchResult = { hits: SearchHit[]; truncated: boolean; cancelled: boolean 
   them writes. "Open in tab" hands the file to the editor tab (`addEditorTab`), as the side panel does.
 - Lazy: App loads `components/source/SourceTab` with `lazy()`, and the tab loads CodeView (Monaco) with `lazy()`.
 - Live follow is the side panel's, from `src/lib/followFile.ts` (moved from PreviewPanel unchanged).
+- Trace (story CV2, `.ade/context/trace.md`): the file's editor has the Trace action, and the pane opens under the
+  file. Its IPC (`trace_*`, `changes_status`) is made by `components/trace/TracePane.tsx`, not by the tab's own files.

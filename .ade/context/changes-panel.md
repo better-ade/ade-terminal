@@ -34,4 +34,4 @@ nothing in it writes to the repository, the index or the working tree.
   - A file is marked when its `signature` differs from the one recorded when it was last opened or in sight.
 - Opening the panel: the toolbar button, the palette entry, `⌘⇧C` (`SHORTCUTS.changes`), or the window event
   `toggle-changes`.
-- `.cv-body` holds the diff. Story CV2's Trace pane goes under `.cv-diff`.
+- `.cv-body` holds the diff, with story CV2's Trace pane under `.cv-diff` (`.ade/context/trace.md`).
