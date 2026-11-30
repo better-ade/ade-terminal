@@ -23,6 +23,11 @@ const GENERATED: &[&str] = &["node_modules", "target", "dist", ".git"];
 const SOURCES_MAX_FILES: usize = 4000;
 const SOURCES_MAX_FILE_BYTES: u64 = 1024 * 1024;
 const SOURCES_MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+/// `git grep` stops after this many lines per file: one more than a level
+/// shows, so a level still knows it was cut.
+const GREP_MAX_PER_FILE: usize = TRACE_MAX_ROWS + 1;
+/// At most this much of what `git grep` printed is read.
+const GREP_MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 const TS_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"];
 
 #[derive(serde::Serialize, Debug, PartialEq, Clone)]
@@ -108,6 +113,34 @@ fn inside(root: &Path, rel: &str) -> Result<std::path::PathBuf, String> {
         return Err(format!("Not a path inside the repository: {rel}"));
     }
     Ok(root.join(p))
+}
+
+/// Why a file in the root was not read.
+#[derive(Debug, PartialEq)]
+enum Unread {
+    /// It resolves (through a symlink) to somewhere outside the root.
+    Outside,
+    /// Over `SOURCES_MAX_FILE_BYTES`.
+    TooLarge,
+    Failed(String),
+}
+
+/// Reads `file`, a path under `root` (canonical), if what it resolves to is
+/// inside `root` and no larger than `SOURCES_MAX_FILE_BYTES`.
+fn read_inside(root: &Path, file: &Path) -> Result<String, Unread> {
+    let real = std::fs::canonicalize(file).map_err(|e| Unread::Failed(e.to_string()))?;
+    if !real.starts_with(root) {
+        return Err(Unread::Outside);
+    }
+    let meta = std::fs::metadata(&real).map_err(|e| Unread::Failed(e.to_string()))?;
+    if meta.len() > SOURCES_MAX_FILE_BYTES {
+        return Err(Unread::TooLarge);
+    }
+    std::fs::read_to_string(&real).map_err(|e| Unread::Failed(e.to_string()))
+}
+
+fn canonical_root(dir: &Path) -> Result<std::path::PathBuf, String> {
+    std::fs::canonicalize(dir).map_err(|e| format!("Failed to resolve {}: {e}", dir.display()))
 }
 
 fn is_generated(rel: &str) -> bool {
@@ -243,25 +276,43 @@ pub fn trace_grep(root: String, name: String) -> Result<TextHits, String> {
     if !is_ident(&name) {
         return Err(format!("Not a name: {name}"));
     }
-    let mut args = vec!["grep", "-w", "-n", "-I", "-z", "--no-color", "-F", "-e", name.as_str()];
-    if in_repo(dir) {
-        args.push("--untracked");
-    } else {
-        args.extend(["--no-index", "--exclude-standard"]);
-    }
-    args.extend([
-        "--",
-        ".",
-        ":(exclude,glob)**/node_modules/**",
-        ":(exclude,glob)**/target/**",
-        ":(exclude,glob)**/dist/**",
-    ]);
+    let args = grep_args(&name, in_repo(dir));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     // No match is an exit code of 1, which run() answers as None.
     let out = git::run(GIT, dir, &args).unwrap_or_default();
+    Ok(hits_from(&canonical_root(dir)?, &name, &out, GREP_MAX_OUTPUT_BYTES))
+}
 
+/// The `git grep` arguments for `name`.
+fn grep_args(name: &str, in_repo: bool) -> Vec<String> {
+    let mut args: Vec<String> = ["grep", "-w", "-n", "-I", "-z", "--no-color", "-F", "-e", name].map(String::from).to_vec();
+    args.push(format!("--max-count={GREP_MAX_PER_FILE}"));
+    if in_repo {
+        args.push("--untracked".into());
+    } else {
+        args.extend(["--no-index", "--exclude-standard"].map(String::from));
+    }
+    args.extend(
+        ["--", ".", ":(exclude,glob)**/node_modules/**", ":(exclude,glob)**/target/**", ":(exclude,glob)**/dist/**"]
+            .map(String::from),
+    );
+    args
+}
+
+/// The hits in what `git grep -z -n` printed, reading at most `cap` bytes of
+/// it. `root` is canonical. A hit in a file that resolves outside it is left
+/// out; a file too large to read is listed without its enclosing definition.
+fn hits_from(root: &Path, name: &str, out: &str, cap: usize) -> TextHits {
     let mut result = TextHits::default();
-    let mut files: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
-    for record in out.split('\n') {
+    let mut files: std::collections::HashMap<String, Result<String, Unread>> = std::collections::HashMap::new();
+    let mut read = 0usize;
+    for record in out.split_inclusive('\n') {
+        read += record.len();
+        if read > cap {
+            result.truncated = true;
+            break;
+        }
+        let record = record.strip_suffix('\n').unwrap_or(record);
         let mut parts = record.splitn(3, '\0');
         let (Some(path), Some(line), Some(text)) = (parts.next(), parts.next(), parts.next()) else { continue };
         let Ok(line) = line.parse::<usize>() else { continue };
@@ -274,13 +325,16 @@ pub fn trace_grep(root: String, name: String) -> Result<TextHits, String> {
             break;
         }
         let ext = extension(&path).to_ascii_lowercase();
-        let body = files.entry(path.clone()).or_insert_with(|| std::fs::read_to_string(dir.join(&path)).ok());
+        let body = files.entry(path.clone()).or_insert_with(|| read_inside(root, &root.join(&path)));
+        if body.as_ref().err() == Some(&Unread::Outside) {
+            continue;
+        }
         let lines: Vec<&str> = body.as_deref().map(|b| b.lines().collect()).unwrap_or_default();
         let defines = definition(&ext, text).is_some_and(|(n, _)| n == name);
         let around = if lines.is_empty() { None } else { enclosing(&ext, &lines, line - 1) };
         result.hits.push(TextHit { path, line, text: cut(text), enclosing: around, definition: defines });
     }
-    Ok(result)
+    result
 }
 
 const NOT_CALLS: &[&str] = &[
@@ -294,8 +348,13 @@ const NOT_CALLS: &[&str] = &[
 #[tauri::command(async)]
 pub fn trace_calls_text(root: String, path: String, line: usize) -> Result<TextCalls, String> {
     let dir = root_dir(&root)?;
-    let file = inside(dir, &path)?;
-    let text = std::fs::read_to_string(&file).map_err(|e| format!("Failed to read {path}: {e}"))?;
+    let root = canonical_root(dir)?;
+    let file = inside(&root, &path)?;
+    let text = read_inside(&root, &file).map_err(|e| match e {
+        Unread::Outside => format!("{path} resolves outside the repository"),
+        Unread::TooLarge => format!("{path} is too large to trace"),
+        Unread::Failed(e) => format!("Failed to read {path}: {e}"),
+    })?;
     let lines: Vec<&str> = text.lines().collect();
     let Some(head) = line.checked_sub(1).and_then(|i| lines.get(i)) else {
         return Ok(TextCalls::default());
@@ -609,5 +668,94 @@ mod tests {
         assert_eq!(paths, vec!["web/app.ts"]);
         assert!(!sources.truncated);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn tr_limits_grep_output() {
+        // git grep stops after one more line than a level shows, per file.
+        let args = grep_args("hot", true);
+        assert!(args.iter().any(|a| *a == format!("--max-count={}", TRACE_MAX_ROWS + 1)), "{args:?}");
+        assert_eq!(grep_args("hot", false).iter().filter(|a| a.starts_with("--max-count=")).count(), 1);
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        // One file with more hits than a level shows is still marked truncated.
+        let dir = temp("grep-output");
+        sh_git(&dir, &["init", "-q"]);
+        let many: String = (0..250).map(|i| format!("fn f{i}() {{\n    hot();\n}}\n")).collect();
+        write(&dir, "src/many.rs", &many);
+        let hits = trace_grep(dir.to_string_lossy().into_owned(), "hot".into()).unwrap();
+        assert_eq!(hits.hits.len(), TRACE_MAX_ROWS);
+        assert!(hits.truncated);
+
+        // Only the first GREP_MAX_OUTPUT_BYTES of what git printed are kept.
+        write(&dir, "a.rs", "fn a() {\n    hot();\n}\n");
+        let record = "a.rs\u{0}2\u{0}    hot();\n";
+        let out = record.repeat(10);
+        let canon = std::fs::canonicalize(&dir).unwrap();
+        let all = hits_from(&canon, "hot", &out, out.len());
+        assert_eq!(all.hits.len(), 10);
+        assert!(!all.truncated);
+        let cut_short = hits_from(&canon, "hot", &out, record.len() * 3 + 1);
+        assert_eq!(cut_short.hits.len(), 3, "{cut_short:?}");
+        assert!(cut_short.truncated);
+        assert_eq!(cut_short.hits[0].enclosing, Some(Enclosing { name: "a".into(), line: 1 }));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn tr_limits_large_files() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = temp("large-files");
+        sh_git(&dir, &["init", "-q"]);
+        let mut big = String::from("fn big() {\n    hot();\n}\n");
+        while big.len() as u64 <= SOURCES_MAX_FILE_BYTES {
+            big.push_str("// padding padding padding padding padding padding padding padding\n");
+        }
+        write(&dir, "src/big.rs", &big);
+        write(&dir, "src/small.rs", "fn small() {\n    hot();\n}\n");
+        let root = dir.to_string_lossy().into_owned();
+        let hits = trace_grep(root.clone(), "hot".into()).unwrap();
+        // The hit in the big file is listed, but the file is not read for its enclosing definition.
+        assert_eq!(hit(&hits, "src/big.rs", 2).enclosing, None);
+        assert_eq!(hit(&hits, "src/small.rs", 2).enclosing, Some(Enclosing { name: "small".into(), line: 1 }));
+        let err = trace_calls_text(root.clone(), "src/big.rs".into(), 1).unwrap_err();
+        assert!(err.contains("too large"), "{err}");
+        assert_eq!(trace_calls_text(root, "src/small.rs".into(), 1).unwrap().calls.len(), 1);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tr_read_only_symlinks() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let outside = temp("symlink-outside");
+        write(&outside, "hot.rs", "fn secret() {\n    hot();\n}\n");
+        let dir = temp("symlink-repo");
+        sh_git(&dir, &["init", "-q"]);
+        write(&dir, "src/own.rs", "fn own() {\n    hot();\n}\n");
+        write(&dir, "src/inner/ok.rs", "fn inner() {\n    hot();\n}\n");
+        // A link that leaves the repository, and one that stays inside it.
+        std::os::unix::fs::symlink(outside.join("hot.rs"), dir.join("src/link.rs")).unwrap();
+        std::os::unix::fs::symlink(dir.join("src/inner/ok.rs"), dir.join("src/near.rs")).unwrap();
+        let root = dir.to_string_lossy().into_owned();
+
+        let hits = trace_grep(root.clone(), "hot".into()).unwrap();
+        assert!(hits.hits.iter().all(|h| h.path != "src/link.rs"), "read outside the repository: {hits:?}");
+        assert!(hits.hits.iter().all(|h| h.enclosing.as_ref().is_none_or(|e| e.name != "secret")), "{hits:?}");
+        hit(&hits, "src/own.rs", 2);
+
+        let err = trace_calls_text(root.clone(), "src/link.rs".into(), 1).unwrap_err();
+        assert!(err.contains("outside the repository"), "{err}");
+        assert_eq!(trace_calls_text(root, "src/near.rs".into(), 1).unwrap().calls.len(), 1);
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(outside).ok();
     }
 }

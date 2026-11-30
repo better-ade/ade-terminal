@@ -15,10 +15,14 @@ repository's files and runs `git grep`. It never runs the project's own code or 
     language: Rust `fn` (and `struct`, `enum`, `trait`, `type`, `mod`…), Python `def`/`class`, Go `func`, shell `name()` and
     `function name`, and a generic `function`/`class`/`interface`. `definition` is true when the hit's own line
     defines `name`.
-  - At most `TRACE_MAX_ROWS` (200) hits; `truncated` means there were more.
+  - At most `TRACE_MAX_ROWS` (200) hits; `truncated` means there were more. `git grep` stops at 201 lines per file
+    (`--max-count`), and only the first 4 MB of its output are read.
+  - A hit file over 1 MB is listed without `enclosing` (it is not read). A hit in a file that resolves outside the
+    root (a symlink) is left out.
 - `trace_calls_text({ root, path, line })` gives `{ calls: { name, line, text }[], truncated }`: the `name(` calls in
   the body of the definition at `path:line` (the lines below it that are indented deeper). It drops keywords and
-  repeats, and rejects an absolute path or one containing `..`.
+  repeats, and rejects an absolute path or one containing `..`, a file that resolves outside the root, and a file
+  over 1 MB.
 - `trace_sources({ root })` gives `{ files: { path, text }[], truncated }`.
   - The files are `.ts/.tsx/.js/.jsx/.mts/.cts/.mjs/.cjs`, walked with the `ignore` crate, so git-ignored files are
     left out. `node_modules`, `target`, `dist` and `.git` are also skipped.
@@ -39,7 +43,7 @@ repository's files and runs `git grep`. It never runs the project's own code or 
   - The worker is the app's `ts.worker`, started through `MonacoEnvironment.getWorker`, so there is no second worker
     bundle.
   - One worker is shared. A new trace refreshes its files with `updateExtraLibs`, and `disposeTsProject()` (the pane
-    closing) ends it.
+    closing) ends it. A load still reading `trace_sources` when the pane closes rejects and starts no worker.
 - `src/lib/traceAction.ts`: `addTraceAction(editor, monaco, onTrace)` adds the Monaco action `ade.trace`, labelled
   "Trace", with ⌥⇧H and the context menu (`navigation`). It traces the selection when that is a name, else the word
   at the cursor or at the selection's start.

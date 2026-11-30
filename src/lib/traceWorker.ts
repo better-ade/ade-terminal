@@ -25,6 +25,8 @@ interface TraceWorker extends TsService {
 }
 
 let worker: monaco.editor.MonacoWebWorker<TraceWorker> | null = null;
+/** Bumped by every dispose: a load begun before one starts no worker after it. */
+let generation = 0;
 
 /** A 32-bit FNV-1a hash: the version TypeScript sees, so unchanged files stay cached. */
 function version(text: string): number {
@@ -47,7 +49,10 @@ function start(extraLibs: ExtraLibs): monaco.editor.MonacoWebWorker<TraceWorker>
 
 /** Loads (or refreshes) the project for `root`. */
 export async function loadTsProject(root: string): Promise<TsProject> {
+  const begun = generation;
   const sources = await invoke<Sources>("trace_sources", { root });
+  // The pane closed while the files were read: start nothing.
+  if (begun !== generation) throw new Error("The trace was closed");
   const files: Record<string, string> = {};
   const extraLibs: ExtraLibs = {};
   for (const f of sources.files) {
@@ -67,6 +72,7 @@ export async function loadTsProject(root: string): Promise<TsProject> {
 
 /** Ends the worker; the next trace starts a fresh one. */
 export function disposeTsProject(): void {
+  generation++;
   worker?.dispose();
   worker = null;
 }
