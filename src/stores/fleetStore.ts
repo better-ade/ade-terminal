@@ -11,7 +11,18 @@ export type SubagentEvent =
   /** `id` is empty when the line names no call; `agent_id` is set when it names the agent. */
   | { kind: "Complete"; id: string; agent_id?: string | null; finished_at: string | null }
   /** A sub-agent that had reported was sent a follow-up and runs again. */
-  | { kind: "Resumed"; agent_id: string; resumed_at: string };
+  | { kind: "Resumed"; agent_id: string; resumed_at: string }
+  /** The sub-agent's latest tool call (story FV1); matched by `id`, else by `agent_id`. */
+  | { kind: "Step"; id: string; agent_id?: string | null; step: LaneStep };
+
+/**
+ * What a sub-agent is doing now: a tool and a short summary of its argument
+ * (at most 80 characters), built by the watcher. Never a tool's full input.
+ */
+export interface LaneStep {
+  tool: string;
+  summary: string;
+}
 
 export interface SubagentRecord {
   id: string;
@@ -25,6 +36,8 @@ export interface SubagentRecord {
   agentId?: string;
   /** When a follow-up last started it again after it had reported. */
   resumedAt?: number;
+  /** Its latest tool call, once its own transcript shows one. */
+  step?: LaneStep;
 }
 
 export interface PaneMeta {
@@ -92,6 +105,8 @@ export interface FleetLane {
   status: "running" | "completed" | "cancelled";
   costCents: number | null;
   tokens: { input: number; output: number } | null;
+  /** A sub-agent's latest tool call; null when none is known (and for agent lanes). */
+  step?: LaneStep | null;
 }
 
 function agentLaneId(s: AgentSession): string {
@@ -150,6 +165,7 @@ export function buildLanes(
       status: s.status,
       costCents: null,
       tokens: null,
+      step: null,
     };
   });
 
@@ -182,6 +198,7 @@ export function buildLanes(
       status: s.endTime === null ? "running" : "completed",
       costCents: null,
       tokens: null,
+      step: s.step ?? null,
     };
   });
 
@@ -354,6 +371,12 @@ export const useFleetStore = create<FleetStore>((set) => ({
         return {
           subagents: state.subagents.map((s) => (s.id === ev.id ? { ...s, agentId: ev.agent_id } : s)),
         };
+      }
+      if (ev.kind === "Step") {
+        const mine = (s: SubagentRecord) =>
+          (ev.id !== "" && s.id === ev.id) || (!!ev.agent_id && s.agentId === ev.agent_id);
+        if (!state.subagents.some(mine)) return state;
+        return { subagents: state.subagents.map((s) => (mine(s) ? { ...s, step: ev.step } : s)) };
       }
       if (ev.kind === "Resumed") {
         const at = Date.parse(ev.resumed_at);

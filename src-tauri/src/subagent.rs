@@ -39,6 +39,208 @@ pub enum SubagentEvent {
         agent_id: String,
         resumed_at: String,
     },
+    /// The sub-agent's latest tool call, read from its own transcript
+    /// (`<session>/subagents/agent-<agent_id>.jsonl`). `id` is the call that
+    /// spawned it (from the transcript's `.meta.json`), empty when unknown.
+    Step {
+        id: String,
+        agent_id: Option<String>,
+        step: CurrentStep,
+    },
+}
+
+/// What a sub-agent is doing now: a tool's name and a short summary of its
+/// argument. Never a tool's full input or any of its output.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct CurrentStep {
+    pub tool: String,
+    pub summary: String,
+}
+
+/// The longest summary a step carries, in characters.
+pub const SUMMARY_MAX: usize = 80;
+const TOOL_MAX: usize = 48;
+/// A command shows at most its program and this many more words.
+const COMMAND_WORDS: usize = 3;
+const WORD_MAX: usize = 32;
+
+/// `s` cut to `max` characters, keeping its start.
+fn cut_end(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max - 1).collect();
+    out.push('…');
+    out
+}
+
+/// `s` cut to `max` characters, keeping its end (a path's file name).
+fn cut_start(s: &str, max: usize) -> String {
+    let n = s.chars().count();
+    if n <= max {
+        return s.to_string();
+    }
+    let tail: String = s.chars().skip(n - (max - 1)).collect();
+    format!("…{tail}")
+}
+
+fn first_line(s: &str) -> &str {
+    s.lines().next().unwrap_or("").trim()
+}
+
+/// A path relative to the watched folder when it is inside it.
+fn short_path(path: &str, cwd: &str) -> String {
+    let path = first_line(path);
+    let cwd = cwd.trim_end_matches('/');
+    let rel = if path == cwd {
+        "."
+    } else {
+        path.strip_prefix(cwd).and_then(|r| r.strip_prefix('/')).unwrap_or(path)
+    };
+    cut_start(rel, SUMMARY_MAX)
+}
+
+/// A word that can be shown: plain characters, short, not key-shaped.
+fn plain_word(w: &str) -> bool {
+    let chars_ok = w.bytes().all(|b| b.is_ascii_alphanumeric() || b"._/-+,".contains(&b));
+    let letters = w.bytes().any(|b| b.is_ascii_alphabetic());
+    let digits = w.bytes().filter(|b| b.is_ascii_digit()).count();
+    // A long run mixing letters and digits reads like a key or a token.
+    let key_shaped = w.len() >= 16 && letters && digits >= 4;
+    !w.is_empty() && w.len() <= WORD_MAX && chars_ok && !key_shaped
+}
+
+/// A command's first words: its first line, without leading `NAME=value`
+/// assignments, up to the first word that is not plain (a quote, `=`, `:`,
+/// `@`, `&&`, a redirect...), at most `COMMAND_WORDS` words.
+fn command_head(cmd: &str) -> String {
+    let words = first_line(cmd).split_whitespace().skip_while(|w| w.contains('='));
+    let head: Vec<&str> = words.take_while(|w| plain_word(w)).take(COMMAND_WORDS).collect();
+    cut_end(&head.join(" "), SUMMARY_MAX)
+}
+
+/// A URL's host only: no credentials, path or query.
+fn url_host(url: &str) -> String {
+    let rest = first_line(url).split_once("://").map_or(first_line(url), |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    if host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b)) {
+        cut_end(host, SUMMARY_MAX)
+    } else {
+        String::new()
+    }
+}
+
+/// The step a `tool_use` block shows. Only a named field that holds a path, a
+/// command, a URL or a name is read; free text (contents, edits, prompts,
+/// patterns, queries, an MCP tool's arguments) never is.
+fn step_of(block: &serde_json::Value, cwd: &str) -> Option<CurrentStep> {
+    if block.get("type")?.as_str()? != "tool_use" {
+        return None;
+    }
+    let name = block.get("name")?.as_str()?;
+    let tool = cut_end(first_line(name), TOOL_MAX);
+    let input = block.get("input");
+    let field = |k: &str| input.and_then(|i| i.get(k)).and_then(|v| v.as_str());
+    let summary = match name {
+        "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "NotebookRead" => {
+            field("file_path").or_else(|| field("notebook_path")).map(|p| short_path(p, cwd))
+        }
+        "Grep" | "Glob" | "LS" => field("path").map(|p| short_path(p, cwd)),
+        "Bash" => field("command").map(command_head),
+        "WebFetch" => field("url").map(url_host),
+        "Agent" | "Task" => field("subagent_type").filter(|w| plain_word(w)).map(str::to_string),
+        "Skill" => field("skill").filter(|w| plain_word(w)).map(str::to_string),
+        _ => None,
+    };
+    Some(CurrentStep { tool, summary: summary.unwrap_or_default() })
+}
+
+/// The last tool call on one transcript line, if it has any.
+fn last_step_in_line(line: &str, cwd: &str) -> Option<CurrentStep> {
+    let v = serde_json::from_str::<serde_json::Value>(line).ok()?;
+    let content = v.get("message")?.get("content")?.as_array()?;
+    content.iter().filter_map(|b| step_of(b, cwd)).last()
+}
+
+/// The latest tool call in `path` from byte `from`, and the offset after the
+/// last complete line read.
+fn read_steps(path: &Path, from: u64, cwd: &str) -> (Option<CurrentStep>, u64) {
+    let Ok(mut file) = std::fs::File::open(path) else { return (None, from) };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    if len < from {
+        return read_steps(path, 0, cwd);
+    }
+    if file.seek(SeekFrom::Start(from)).is_err() {
+        return (None, from);
+    }
+    let mut buf = Vec::new();
+    if file.read_to_end(&mut buf).is_err() {
+        return (None, from);
+    }
+    let mut last = None;
+    let mut consumed = from;
+    for line in buf.split_inclusive(|b| *b == b'\n') {
+        if line.last() != Some(&b'\n') {
+            break; // partial trailing line
+        }
+        consumed += line.len() as u64;
+        if let Some(step) = last_step_in_line(String::from_utf8_lossy(line).trim_end(), cwd) {
+            last = Some(step);
+        }
+    }
+    (last, consumed)
+}
+
+/// The latest tool call in a whole transcript, read from its end.
+fn last_step(file: &Path, cwd: &str) -> Option<CurrentStep> {
+    let mut f = std::fs::File::open(file).ok()?;
+    let len = f.metadata().ok()?.len();
+    let mut tail: u64 = 256 * 1024;
+    loop {
+        f.seek(SeekFrom::Start(len.saturating_sub(tail))).ok()?;
+        let mut bytes = Vec::new();
+        f.read_to_end(&mut bytes).ok()?;
+        let found = String::from_utf8_lossy(&bytes).lines().rev().find_map(|l| last_step_in_line(l, cwd));
+        if found.is_some() || tail >= len {
+            return found;
+        }
+        tail = tail.saturating_mul(8);
+    }
+}
+
+/// Whether `path` is a sub-agent's own transcript: `subagents/agent-<id>.jsonl`.
+fn is_subagent_transcript(path: &Path) -> bool {
+    let in_subagents = path.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "subagents");
+    in_subagents && subagent_id_of(path).is_some()
+}
+
+fn subagent_id_of(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    name.strip_prefix("agent-")?.strip_suffix(".jsonl").filter(|id| is_agent_id(id))
+}
+
+/// The `Step` event for a sub-agent transcript: tied to the call that spawned
+/// it by the `toolUseId` in its `.meta.json`, and to the agent by its id.
+fn step_event(file: &Path, step: CurrentStep) -> Option<SubagentEvent> {
+    let agent_id = subagent_id_of(file).map(str::to_string);
+    let id = agent_id
+        .as_ref()
+        .and_then(|a| std::fs::read_to_string(file.with_file_name(format!("agent-{a}.meta.json"))).ok())
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|m| m.get("toolUseId")?.as_str().map(str::to_string))
+        .unwrap_or_default();
+    if id.is_empty() && agent_id.is_none() {
+        return None;
+    }
+    Some(SubagentEvent::Step { id, agent_id, step })
+}
+
+/// The sub-agent transcripts of a session transcript (`<session>.jsonl`).
+fn subagent_transcripts(transcript: &Path) -> Vec<PathBuf> {
+    let dir = transcript.with_extension("").join("subagents");
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    rd.flatten().map(|e| e.path()).filter(|p| is_subagent_transcript(p)).collect()
 }
 
 pub fn parse_line(line: &str) -> Vec<SubagentEvent> {
@@ -210,7 +412,7 @@ fn stale_background(transcript: &Path, events: &[SubagentEvent], now: SystemTime
                     open.push(*pair);
                 }
             }
-            SubagentEvent::Spawn { .. } => {}
+            SubagentEvent::Spawn { .. } | SubagentEvent::Step { .. } => {}
         }
     }
     let session_dir = transcript.with_extension("");
@@ -356,6 +558,7 @@ pub fn watch_subagents(
     // Replay the 3 most recent transcripts oldest-first, then tail the newest:
     // the cursor ends at the end of the last (newest) one replayed.
     let mut offset: u64 = 0;
+    let mut agent_files: Vec<PathBuf> = Vec::new();
     for path in recent_transcripts(&project_dir, 3) {
         let (events, end) = read_events(&path, 0);
         let stale = stale_background(&path, &events, SystemTime::now());
@@ -363,14 +566,34 @@ pub fn watch_subagents(
             let _ = on_event.send(ev);
         }
         offset = end;
+        agent_files.extend(subagent_transcripts(&path));
+    }
+    // Each sub-agent's latest step, after every spawn it can belong to; then
+    // only what is appended is read.
+    let mut step_cursors: HashMap<PathBuf, u64> = HashMap::new();
+    for file in agent_files {
+        let len = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+        if let Some(ev) = last_step(&file, &cwd).and_then(|s| step_event(&file, s)) {
+            let _ = on_event.send(ev);
+        }
+        step_cursors.insert(file, len);
     }
     let watch_dir = project_dir.clone();
+    let watch_cwd = cwd.clone();
     let cursor = Arc::new(Mutex::new(offset));
 
     let mut watcher = RecommendedWatcher::new(
         move |res: Result<notify::Event, notify::Error>| {
             if let Ok(event) = res {
                 if matches!(event.kind, EventKind::Modify(_) | EventKind::Create(_)) {
+                    for file in event.paths.iter().filter(|p| is_subagent_transcript(p)) {
+                        let from = step_cursors.get(file).copied().unwrap_or(0);
+                        let (step, end) = read_steps(file, from, &watch_cwd);
+                        step_cursors.insert(file.clone(), end);
+                        if let Some(ev) = step.and_then(|s| step_event(file, s)) {
+                            let _ = on_event.send(ev);
+                        }
+                    }
                     if let Some(path) = newest_transcript(&watch_dir) {
                         let mut cur = cursor.lock().unwrap();
                         *cur = emit_from_offset(&path, *cur, &on_event);
@@ -384,8 +607,9 @@ pub fn watch_subagents(
 
     // Directory may not exist yet; create so the watch succeeds and future sessions appear.
     let _ = std::fs::create_dir_all(&project_dir);
+    // Recursive: sub-agents write their own transcripts in `<session>/subagents/`.
     watcher
-        .watch(&project_dir, RecursiveMode::NonRecursive)
+        .watch(&project_dir, RecursiveMode::Recursive)
         .map_err(|e| e.to_string())?;
 
     let id = state.next_id.fetch_add(1, Ordering::Relaxed);
@@ -835,6 +1059,134 @@ mod tests {
         assert_eq!(names, vec!["b.jsonl", "c.jsonl", "d.jsonl"]);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Story FV1: the fixture is a sub-agent's own transcript. Every tool call
+    /// in it carries a secret somewhere: in the prompt, a file's content, an
+    /// edit, an env assignment, a header, a URL, a grep pattern, a tool's output.
+    const FV1_TRANSCRIPT: &str = include_str!("fixtures/fv1-subagent/agent-a0fv1.jsonl");
+    const FV1_CWD: &str = "/work/proj";
+
+    /// The step each fixture line would show on its own, in order.
+    fn fv1_steps() -> Vec<CurrentStep> {
+        FV1_TRANSCRIPT.lines().filter_map(|l| last_step_in_line(l, FV1_CWD)).collect()
+    }
+
+    fn step(tool: &str, summary: &str) -> CurrentStep {
+        CurrentStep { tool: tool.into(), summary: summary.into() }
+    }
+
+    #[test]
+    fn fv_step_from_watcher_names_the_tool_and_a_short_argument() {
+        let long = fv1_steps()[2].summary.clone();
+        assert_eq!(
+            fv1_steps(),
+            vec![
+                step("Read", "src/App.tsx"),
+                step("Write", ".env"),
+                step("Edit", &long),
+                step("Bash", "npm test --"),
+                step("Bash", "curl -H"),
+                step("WebFetch", "docs.example.com"),
+                step("Grep", "src"),
+                step("mcp__mail__send", ""),
+                step("Bash", "cargo test --lib"),
+            ]
+        );
+        // A long path keeps its end, the part that names the file.
+        assert!(long.ends_with("/in/total/config.ts"), "{long}");
+        assert!(long.starts_with('…'), "{long}");
+    }
+
+    #[test]
+    fn fv_step_from_watcher_never_carries_a_secret_or_more_than_80_characters() {
+        let steps = fv1_steps();
+        assert!(!steps.is_empty());
+        for s in &steps {
+            assert!(s.summary.chars().count() <= SUMMARY_MAX, "{s:?}");
+            assert!(!s.summary.contains('\n'), "{s:?}");
+            let json = serde_json::to_string(s).unwrap();
+            assert!(!json.contains("sk-live"), "a secret leaked: {json}");
+            for content in ["const KEY", "PASS 42", "API_KEY", "Authorization", "token="] {
+                assert!(!json.contains(content), "{content} leaked: {json}");
+            }
+        }
+    }
+
+    #[test]
+    fn fv_step_from_watcher_reports_the_latest_tool_call() {
+        let (last, end) = read_steps(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/fixtures/fv1-subagent/agent-a0fv1.jsonl"),
+            0,
+            FV1_CWD,
+        );
+        assert_eq!(last, Some(step("Bash", "cargo test --lib")));
+        assert_eq!(end, FV1_TRANSCRIPT.len() as u64);
+        // From the end, nothing new: no step is sent again.
+        let (again, _) = read_steps(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/fixtures/fv1-subagent/agent-a0fv1.jsonl"),
+            end,
+            FV1_CWD,
+        );
+        assert_eq!(again, None);
+    }
+
+    #[test]
+    fn fv_step_from_watcher_ties_the_step_to_the_call_that_spawned_it() {
+        let dir = std::env::temp_dir().join(format!("ade_fv1_step_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let subagents = dir.join("sess").join("subagents");
+        std::fs::create_dir_all(&subagents).unwrap();
+        let file = subagents.join("agent-a0fv1.jsonl");
+        std::fs::write(&file, FV1_TRANSCRIPT).unwrap();
+        std::fs::write(
+            subagents.join("agent-a0fv1.meta.json"),
+            include_str!("fixtures/fv1-subagent/agent-a0fv1.meta.json"),
+        )
+        .unwrap();
+        // A file the session writes that is not a sub-agent transcript.
+        let other = dir.join("sess").join("tool-results").join("x.jsonl");
+
+        let ev = step_event(&file, step("Bash", "cargo test --lib"));
+        let tail = last_step(&file, FV1_CWD);
+        let no_meta = {
+            std::fs::remove_file(subagents.join("agent-a0fv1.meta.json")).unwrap();
+            step_event(&file, step("Read", "x"))
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(is_subagent_transcript(&file));
+        assert!(!is_subagent_transcript(&other));
+        assert!(!is_subagent_transcript(&dir.join("sess.jsonl")));
+        assert_eq!(
+            ev,
+            Some(SubagentEvent::Step {
+                id: "toolu_fv1spawn".into(),
+                agent_id: Some("a0fv1".into()),
+                step: step("Bash", "cargo test --lib"),
+            })
+        );
+        assert_eq!(tail, Some(step("Bash", "cargo test --lib")));
+        // Without its meta file the step is still tied to the agent by its id.
+        assert_eq!(
+            no_meta,
+            Some(SubagentEvent::Step { id: "".into(), agent_id: Some("a0fv1".into()), step: step("Read", "x") })
+        );
+        // The event's shape on the wire.
+        let wire = serde_json::to_value(ev.unwrap()).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({"kind": "Step", "id": "toolu_fv1spawn", "agent_id": "a0fv1",
+                               "step": {"tool": "Bash", "summary": "cargo test --lib"}})
+        );
+    }
+
+    #[test]
+    fn fv_step_from_watcher_leaves_the_session_events_unchanged() {
+        // The session's own transcript still yields only spawn and completion events.
+        for line in FV1_TRANSCRIPT.lines() {
+            assert!(!parse_line(line).iter().any(|e| matches!(e, SubagentEvent::Step { .. })));
+        }
     }
 
     #[test]

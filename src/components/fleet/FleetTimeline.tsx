@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import type { FleetLane } from "../../stores/fleetStore";
 import { roleColor, roleColorHex } from "../../data/agentColors";
 import { roleTitle } from "../../data/roleTitles";
+import { fmtTokens } from "../../lib/tokenUsage";
 
 interface FleetTimelineProps {
   lanes: FleetLane[];
@@ -15,6 +16,53 @@ interface FleetTimelineProps {
    * and without naming the folder that is indistinguishable from a bug.
    */
   cwd?: string | null;
+  /**
+   * Show a line of detail under each lane: role, model, elapsed time, tokens,
+   * cost and, while it runs, its current step (story FV1, the Fleet panel).
+   */
+  detailed?: boolean;
+}
+
+/** "5s", "2m 05s", "1h 01m". */
+export function formatElapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${pad(s % 60)}s`;
+  return `${Math.floor(s / 3600)}h ${pad(Math.floor((s % 3600) / 60))}m`;
+}
+
+/** The step as one line: the tool, then its summary when it has one. */
+function stepText(step: { tool: string; summary: string }): string {
+  return step.summary ? `${step.tool} ${step.summary}` : step.tool;
+}
+
+/** What is known about a lane, each part only when it is known. */
+function LaneDetail({ lane, now }: { lane: FleetLane; now: number }) {
+  const role = lane.roleId ? roleTitle(lane.roleId) : undefined;
+  const step = lane.status === "running" && lane.step ? stepText(lane.step) : null;
+  return (
+    <div
+      data-testid="lane-detail"
+      className="fleet-lane-detail"
+      style={{ paddingLeft: lane.kind === "subagent" ? "28px" : "14px" }}
+    >
+      {role && <span data-testid="lane-role">{role}</span>}
+      {lane.model && <span data-testid="lane-model">{lane.model}</span>}
+      <span data-testid="lane-elapsed">{formatElapsed((lane.endTime ?? now) - lane.startTime)}</span>
+      {lane.tokens && (
+        <span data-testid="lane-tokens">
+          {`${fmtTokens(lane.tokens.input)} in · ${fmtTokens(lane.tokens.output)} out`}
+        </span>
+      )}
+      {lane.costCents !== null && (
+        <span data-testid="lane-cost">{`$${(lane.costCents / 100).toFixed(2)}`}</span>
+      )}
+      {step && (
+        <span data-testid="lane-step" className="fleet-lane-step" title={step}>{step}</span>
+      )}
+    </div>
+  );
 }
 
 function pct(n: number): string {
@@ -103,7 +151,7 @@ function projectName(cwd: string | null): string {
   return cwd.split("/").filter(Boolean).pop() ?? cwd;
 }
 
-export default function FleetTimeline({ lanes, from, to, onSelect, cwd }: FleetTimelineProps) {
+export default function FleetTimeline({ lanes, from, to, onSelect, cwd, detailed = false }: FleetTimelineProps) {
   if (lanes.length === 0) {
     return (
       <div style={{
@@ -168,7 +216,7 @@ export default function FleetTimeline({ lanes, from, to, onSelect, cwd }: FleetT
                 }}
               />
             );
-            return (
+            const row = (
               <div
                 key={lane.id}
                 data-testid="lane-row"
@@ -226,6 +274,13 @@ export default function FleetTimeline({ lanes, from, to, onSelect, cwd }: FleetT
                     </div>
                   )}
                 </div>
+              </div>
+            );
+            if (!detailed) return row;
+            return (
+              <div key={lane.id} className="fleet-lane-with-detail">
+                {row}
+                <LaneDetail lane={lane} now={to} />
               </div>
             );
           })}
