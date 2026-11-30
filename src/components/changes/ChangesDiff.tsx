@@ -4,6 +4,7 @@ import type { editor as monacoEditor } from "monaco-editor";
 import "../editor/monacoSetup";
 import { detectLanguage } from "../editor/MonacoWrapper";
 import { addTraceAction, type PickedSymbol } from "../../lib/traceAction";
+import { revealTarget, type DiffReveal } from "../../lib/changes";
 
 /**
  * One file's diff against HEAD in Monaco's read-only diff editor (story CV1).
@@ -22,6 +23,8 @@ interface ChangesDiffProps {
   sideBySide: boolean;
   /** Story CV2: ⌥⇧H or the context menu's Trace on the modified side. */
   onTrace?: (symbol: PickedSymbol) => void;
+  /** Story CV3: a search match to scroll to and select. */
+  reveal?: DiffReveal | null;
 }
 
 type Sides = { original: string; modified: string };
@@ -36,24 +39,54 @@ function apply(ed: monacoEditor.IStandaloneDiffEditor, next: Sides) {
   if (view) right.restoreViewState(view);
 }
 
-export default function ChangesDiff({ path, original, modified, sideBySide, onTrace }: ChangesDiffProps) {
+/**
+ * Scrolls to a search match and selects it. Inline, a removed line has no
+ * editor of its own (it sits in a zone under a modified line), so that line
+ * is scrolled to instead; it waits for the first diff to know where.
+ */
+function showMatch(ed: monacoEditor.IStandaloneDiffEditor, r: DiffReveal, sideBySide: boolean) {
+  const changes = ed.getLineChanges();
+  if (r.side === "-" && !sideBySide && !changes) {
+    const once = ed.onDidUpdateDiff(() => { once.dispose(); showMatch(ed, r, sideBySide); });
+    return;
+  }
+  const at = revealTarget(changes, r.side, r.line, sideBySide);
+  const target = at.editor === "original" ? ed.getOriginalEditor() : ed.getModifiedEditor();
+  target.revealLineInCenter(at.line);
+  // The match's own line is on screen: select it. (Not for an inline removed line.)
+  if (at.editor === (r.side === "+" ? "modified" : "original")) {
+    target.setSelection({ startLineNumber: r.line, startColumn: r.column, endLineNumber: r.line, endColumn: r.endColumn });
+  }
+}
+
+export default function ChangesDiff({ path, original, modified, sideBySide, onTrace, reveal }: ChangesDiffProps) {
   const editorRef = useRef<monacoEditor.IStandaloneDiffEditor | null>(null);
   const initial = useRef<Sides>({ original, modified }).current;
   const latest = useRef<Sides>({ original, modified });
   latest.current = { original, modified };
   const traceRef = useRef(onTrace);
   traceRef.current = onTrace;
+  const revealRef = useRef({ reveal, sideBySide });
+  revealRef.current = { reveal, sideBySide };
 
   const onMount: DiffOnMount = (ed, monaco) => {
     editorRef.current = ed;
     addTraceAction(ed.getModifiedEditor(), monaco, (s) => traceRef.current?.(s));
     // Monaco mounts late: a refresh that landed meanwhile is applied now.
     apply(ed, latest.current);
+    const r = revealRef.current;
+    if (r.reveal) showMatch(ed, r.reveal, r.sideBySide);
   };
 
   useEffect(() => {
     if (editorRef.current) apply(editorRef.current, { original, modified });
   }, [original, modified]);
+
+  useEffect(() => {
+    if (editorRef.current && reveal) showMatch(editorRef.current, reveal, sideBySide);
+    // A new match (or the same one asked again) only: not every layout change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reveal?.seq]);
 
   return (
     <DiffEditor

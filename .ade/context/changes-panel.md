@@ -23,6 +23,36 @@ nothing in it writes to the repository, the index or the working tree.
 - Git runs through `git::run`, so `--no-optional-locks` applies. The only subcommands are `status`, `diff`, `show`,
   `rev-parse` and `ls-files`; test `cv_git_read_only` enforces this list.
 
+## Search (story CV3, `src-tauri/src/changes_search.rs`)
+
+- `changes_search({ root, query, case, regex })` gives `{ matches: SearchMatch[], truncated }`.
+  - `SearchMatch`: `{ path, side, line, text, ranges, column, endColumn }`.
+    - `side` is `+` (an added line, numbered in the working tree) or `-` (a removed line, numbered in HEAD).
+    - `text` is the line, cut at 300 chars. `ranges` are the matches in it, as UTF-16 `[start, end)`.
+    - `column`/`endColumn` are the first match in the whole line, as 1-based UTF-16 columns (Monaco's).
+  - A match is a line, not each hit in it. Empty matches don't count.
+  - It searches only changed lines: the `+` and `-` lines of `git diff HEAD -U0 -M --no-color --no-ext-diff
+    --no-textconv --submodule=short --src-prefix=a/ --dst-prefix=b/`, and every line of the untracked files
+    (`ls-files --others --exclude-standard`, regular files only, read with CV1's 8 MB limit).
+    - With no commit yet, every file in the index (`ls-files --cached`) counts as untracked.
+  - Binary files, and files whose working-tree or HEAD side is over `DIFF_MAX_LINES`, are searched by path only.
+  - At most `SEARCH_MAX_MATCHES` (500) matches; `truncated` means there were more.
+  - Diff header paths: git ends a bare path that has a space with a tab, which is dropped. Quoted paths are
+    unescaped.
+  - `case` false is case-insensitive. `regex` false is a literal.
+    - Patterns use the Rust `regex` engine (through `grep::regex`), which is linear time.
+    - The compiled pattern is limited to 1 MB, and the query to 1000 chars.
+  - An invalid pattern is an error starting with `invalid pattern`, and no git runs for it. An empty query gives
+    no matches and runs no git.
+  - The query is never a git argument. The subcommands are `diff`, `ls-files` and `rev-parse`, through `git::run`;
+    test `cs_read_only_and_limits` enforces this.
+- Front end: the panel's search field (⌘F with the panel focused, `SHORTCUTS.find`; Esc clears it).
+  - Paths are filtered as you type, with `pathMatches` and the same options.
+  - `changes_search` runs once per `SEARCH_DEBOUNCE_MS` (150) pause, and again on every list refresh.
+  - A pattern that JavaScript's `RegExp` rejects shows "invalid pattern" without a call.
+  - A match opens the diff with a `DiffReveal` (`{ side, line, column, endColumn, seq }`).
+    - `revealTarget` maps an inline removed line to the modified line its change starts at.
+
 ## Front end (`src/lib/changes.ts`)
 
 - The watch is `watch_directory` on the root, with `withContent: false`. It leaves out `.git`, `node_modules` and the

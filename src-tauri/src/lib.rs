@@ -2,6 +2,7 @@ mod ade_cli;
 mod agent_status;
 mod antislop;
 mod changes;
+mod changes_search;
 mod claude_settings;
 mod cli_guard;
 mod cli_rules;
@@ -593,6 +594,7 @@ pub fn run() {
             changes::changes_status,
             changes::changes_ignored,
             changes::changes_diff,
+            changes_search::changes_search,
             trace::trace_grep,
             trace::trace_calls_text,
             trace::trace_sources,
