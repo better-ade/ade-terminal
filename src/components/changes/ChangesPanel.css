@@ -1,0 +1,218 @@
+/* The Changes panel (story CV1). Theme tokens only. */
+.cv-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-secondary);
+  border-left: 1px solid var(--border);
+  position: relative;
+  /* Gives way, down to its minimum, before the terminal area does. */
+  flex-shrink: 1;
+  min-width: 360px;
+  color: var(--text-primary);
+}
+
+.cv-resize {
+  position: absolute;
+  top: 0;
+  left: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 10;
+}
+
+.cv-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  flex-shrink: 0;
+}
+
+.cv-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.cv-live {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-micro);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.cv-live::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--text-muted);
+}
+.cv-live[data-live="true"] { color: var(--green); }
+.cv-live[data-live="true"]::before { background-color: var(--green); }
+
+.cv-spacer { flex: 1; }
+
+.cv-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.cv-toggle button {
+  background: none;
+  border: none;
+  padding: var(--space-0-5) var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.cv-toggle button:hover { color: var(--text-primary); }
+.cv-toggle button[aria-pressed="true"] {
+  background-color: var(--accent-subtle);
+  color: var(--accent);
+}
+
+.cv-icon-btn {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: var(--space-0-5);
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+}
+.cv-icon-btn:hover { color: var(--text-primary); }
+
+.cv-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  padding: 0 var(--space-3) var(--space-2);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.cv-sep { color: var(--text-muted); }
+.cv-muted { color: var(--text-muted); }
+.cv-add { color: var(--green); }
+.cv-del { color: var(--red); }
+
+.cv-list {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-1) 0;
+  max-height: 40%;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.cv-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1) var(--space-3);
+  background: none;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: var(--text-xs);
+  color: var(--text-primary);
+}
+.cv-row:hover { background-color: var(--bg-tertiary); }
+.cv-row[aria-current="true"] { background-color: var(--accent-subtle); }
+
+.cv-badge {
+  width: 16px;
+  flex-shrink: 0;
+  text-align: center;
+  font-weight: 700;
+  border-radius: var(--radius-sm);
+}
+.cv-badge[data-status="M"] { color: var(--yellow); background-color: var(--yellow-subtle); }
+.cv-badge[data-status="A"] { color: var(--green); background-color: var(--green-subtle); }
+.cv-badge[data-status="D"] { color: var(--red); background-color: var(--red-subtle); }
+.cv-badge[data-status="R"] { color: var(--accent); background-color: var(--accent-subtle); }
+
+.cv-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-dir { color: var(--text-muted); }
+
+.cv-unseen {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--accent);
+  flex-shrink: 0;
+}
+
+.cv-time {
+  color: var(--text-muted);
+  min-width: 28px;
+  text-align: right;
+}
+
+.cv-pathbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: var(--text-xs);
+  flex-shrink: 0;
+}
+.cv-pathbar-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-readonly {
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-micro);
+  text-transform: uppercase;
+  color: var(--text-muted);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-1);
+}
+
+/* The diff and, below it, where story CV2's Trace pane will go. */
+.cv-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.cv-diff {
+  flex: 1;
+  min-height: 0;
+}
+
+.cv-notice {
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--yellow);
+  background-color: var(--yellow-subtle);
+  flex-shrink: 0;
+}
+
+.cv-message {
+  padding: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}

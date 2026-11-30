@@ -25,7 +25,7 @@ const EXT_TO_LANGUAGE: Record<string, string> = {
   sol: "sol", vy: "python", move: "rust", cairo: "rust",
 };
 
-function detectLanguage(filePath: string): string {
+export function detectLanguage(filePath: string): string {
   const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
   const basename = filePath.split("/").pop()?.toLowerCase() ?? "";
   if (basename === "dockerfile") return "dockerfile";
