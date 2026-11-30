@@ -314,7 +314,8 @@ mod tests {
         sh_git(&dir, &["mv", "old.txt", "renamed.txt"]);
 
         let c = changes_status(dir.to_string_lossy().into_owned()).unwrap().expect("a repository");
-        assert_eq!(Path::new(&c.root), dir);
+        // Git prints C:/… on Windows, canonicalize gives \\?\C:\…: compare the resolved paths.
+        assert_eq!(std::fs::canonicalize(&c.root).unwrap(), std::fs::canonicalize(&dir).unwrap());
         assert_eq!(c.name, dir.file_name().unwrap().to_string_lossy());
         assert_eq!(c.branch, "main");
         assert_eq!(c.files.len(), 4, "{:?}", c.files);
@@ -365,7 +366,8 @@ mod tests {
         }
         // Every call goes through git::run, which puts --no-optional-locks
         // first: this module spawns nothing of its own.
-        let src = include_str!("changes.rs");
+        // A Windows checkout may have CRLF line endings.
+        let src = include_str!("changes.rs").replace("\r\n", "\n");
         let body = &src[..src.find("#[cfg(test)]\nmod tests").expect("the tests module")];
         assert!(!body.contains(concat!("Command", "::new")), "changes.rs spawns a process itself");
         assert!(!body.contains("git::code("), "changes.rs uses only git::run");
