@@ -5,7 +5,7 @@
  * "text" is the fallback, so any unrecognised file still opens in Monaco.
  */
 
-export type ViewerKind = "pdf" | "docx" | "image" | "markdown" | "html" | "text";
+export type ViewerKind = "pdf" | "docx" | "image" | "video" | "markdown" | "html" | "text";
 
 const IMAGE_MIME: Record<string, string> = {
   png: "image/png",
@@ -16,6 +16,15 @@ const IMAGE_MIME: Record<string, string> = {
   webp: "image/webp",
   bmp: "image/bmp",
   ico: "image/x-icon",
+};
+
+// Formats a webview can usually play; one it can't shows a message (VideoView).
+const VIDEO_MIME: Record<string, string> = {
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  ogv: "video/ogg",
 };
 
 /** Lowercased extension of a path, or "" when there is none. */
@@ -33,6 +42,7 @@ export function viewerKind(path: string): ViewerKind {
   // Legacy binary .doc is not docx — mammoth can't read it, so it falls through.
   if (ext === "docx") return "docx";
   if (ext in IMAGE_MIME) return "image";
+  if (ext in VIDEO_MIME) return "video";
   if (ext === "md" || ext === "markdown") return "markdown";
   if (ext === "html" || ext === "htm") return "html";
   return "text";
@@ -40,7 +50,7 @@ export function viewerKind(path: string): ViewerKind {
 
 /** Kinds shown read-only from the file's bytes; there is no text source to edit. */
 export function isBinaryKind(kind: ViewerKind): boolean {
-  return kind === "pdf" || kind === "docx" || kind === "image";
+  return kind === "pdf" || kind === "docx" || kind === "image" || kind === "video";
 }
 
 /** Kinds with both a rendered view and an editable source view. */
@@ -51,4 +61,9 @@ export function hasRenderedView(kind: ViewerKind): boolean {
 /** MIME type for an image data: URL. */
 export function imageMime(path: string): string {
   return IMAGE_MIME[fileExt(path)] ?? "application/octet-stream";
+}
+
+/** MIME type for a video Blob. */
+export function videoMime(path: string): string {
+  return VIDEO_MIME[fileExt(path)] ?? "application/octet-stream";
 }

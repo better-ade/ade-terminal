@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fileExt, viewerKind, isBinaryKind, hasRenderedView, imageMime } from "../viewerKind";
+import { fileExt, viewerKind, isBinaryKind, hasRenderedView, imageMime, videoMime } from "../viewerKind";
 
 describe("fileExt", () => {
   it("lowercases the extension", () => {
@@ -45,5 +45,21 @@ describe("kind helpers", () => {
   it("maps image MIME types", () => {
     expect(imageMime("/a.JPG")).toBe("image/jpeg");
     expect(imageMime("/a.unknown")).toBe("application/octet-stream");
+  });
+});
+
+describe("video_kind (story MV1)", () => {
+  it.each(["mp4", "webm", "mov", "m4v", "ogv", "MP4", "Mov", "WebM"])(".%s is video, binary, with no rendered view", (ext) => {
+    const kind = viewerKind(`/x/clip.${ext}`);
+    expect(kind).toBe("video");
+    expect(isBinaryKind(kind)).toBe(true);
+    expect(hasRenderedView(kind)).toBe(false);
+  });
+  it("maps video MIME types", () => {
+    expect(videoMime("/a.mp4")).toBe("video/mp4");
+    expect(videoMime("/a.M4V")).toBe("video/mp4");
+    expect(videoMime("/a.webm")).toBe("video/webm");
+    expect(videoMime("/a.mov")).toBe("video/quicktime");
+    expect(videoMime("/a.ogv")).toBe("video/ogg");
   });
 });

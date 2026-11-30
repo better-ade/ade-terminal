@@ -448,6 +448,18 @@ fn read_text_head(path: String, max_bytes: u64) -> Result<TextHead, String> {
     read_text_head_in(&path, max_bytes, &home)
 }
 
+/// A regular file's size in bytes, and nothing else: the video viewer checks it
+/// before reading the bytes (story MV1).
+#[tauri::command(async)]
+fn file_size(path: String) -> Result<u64, String> {
+    let resolved = expand_home(&path);
+    let meta = std::fs::metadata(&resolved).map_err(|e| format!("Failed to read {}: {}", resolved, e))?;
+    if !meta.is_file() {
+        return Err(format!("Not a regular file: {}", resolved));
+    }
+    Ok(meta.len())
+}
+
 /// Whether a path exists (file or directory). The board's `Fs` needs this to
 /// tell "missing" from "unreadable"; read_file alone conflates the two.
 #[tauri::command(async)]
@@ -540,6 +552,7 @@ pub fn run() {
             path_exists,
             path_is_symlink,
             read_file_base64,
+            file_size,
             resolve_file_paths,
             project_root,
             source::source_list_dir,
@@ -910,5 +923,18 @@ mod tests {
         assert!(path_is_symlink(d.join("link").to_string_lossy().into()));
         assert!(!path_is_symlink(d.join("real").to_string_lossy().into()));
         assert!(!path_is_symlink(d.join("missing").to_string_lossy().into()));
+    }
+
+    /// Story MV1: the video viewer checks the size before it reads the bytes.
+    #[test]
+    fn file_size_returns_the_length_only() {
+        let d = std::env::temp_dir().join(format!("ade_file_size_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("clip.mp4"), vec![7u8; 1234]).unwrap();
+        assert_eq!(file_size(d.join("clip.mp4").to_string_lossy().into()), Ok(1234));
+        assert!(file_size(d.join("missing.mp4").to_string_lossy().into()).is_err());
+        assert!(file_size(d.to_string_lossy().into()).is_err(), "a directory has no file size");
+        std::fs::remove_dir_all(&d).ok();
     }
 }

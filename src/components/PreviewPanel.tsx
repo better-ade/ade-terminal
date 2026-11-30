@@ -20,6 +20,7 @@ const BADGE: Record<ViewerKind, [string, string, string]> = {
   image: ["IMAGE", "rgba(34,197,94,0.15)", "#22c55e"],
   pdf: ["PDF", "rgba(239,68,68,0.15)", "#ef4444"],
   docx: ["DOCX", "rgba(59,130,246,0.15)", "#3b82f6"],
+  video: ["VIDEO", "rgba(34,197,94,0.15)", "#22c55e"],
   markdown: ["MARKDOWN", "rgba(168,85,247,0.15)", "#a855f7"],
   text: ["CODE", "rgba(234,179,8,0.15)", "#eab308"],
 };
