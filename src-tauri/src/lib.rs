@@ -1,6 +1,7 @@
 mod ade_cli;
 mod agent_status;
 mod antislop;
+mod artifact;
 mod changes;
 mod changes_search;
 mod claude_settings;
@@ -526,7 +527,7 @@ pub fn run() {
             app.manage(open);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(artifact::gate_ipc(tauri::generate_handler![
             pty::create_pty,
             pty::write_pty,
             pty::pty_line_editor_ready,
@@ -602,7 +603,12 @@ pub fn run() {
             git::project_git_init,
             crashlog::log_error,
             crashlog::crash_log_path,
-        ])
+            artifact::artifact_open,
+            artifact::artifact_bounds,
+            artifact::artifact_reload,
+            artifact::artifact_close,
+            artifact::artifact_sign_out,
+        ]))
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

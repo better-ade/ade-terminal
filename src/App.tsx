@@ -22,6 +22,7 @@ const CommandPalette = lazy(() => import("./components/CommandPalette"));
 const AgentPicker = lazy(() => import("./components/AgentPicker"));
 const PreviewPanel = lazy(() => import("./components/PreviewPanel"));
 const ChangesPanel = lazy(() => import("./components/changes/ChangesPanel"));
+const ArtifactPanel = lazy(() => import("./components/artifact/ArtifactPanel"));
 const FileBrowser = lazy(() => import("./components/FileBrowser"));
 const EditorTab = lazy(() => import("./components/EditorTab"));
 const BrowserTab = lazy(() => import("./components/BrowserTab"));
@@ -55,6 +56,7 @@ import { startTerminalOpen } from "./lib/terminalOpen";
 import { useAgentStatusToasts } from "./hooks/useAgentStatusToasts";
 import { usePreviewPanel } from "./lib/previewFocus";
 import { openSourceView, OPEN_SOURCE_VIEW_EVENT } from "./lib/sourceTab";
+import { setArtifactHost, OPEN_ARTIFACT_EVENT } from "./lib/artifactLinks";
 
 /** Session auto-save: after a tab/pane change, and periodically. */
 const SESSION_SAVE_DEBOUNCE_MS = 2000;
@@ -202,6 +204,21 @@ export default function App() {
   const toggleContracts = useCallback(() => setContractsOpen((prev) => !prev), []);
   const [changesOpen, setChangesOpen] = useState(false);
   const toggleChanges = useCallback(() => setChangesOpen((prev) => !prev), []);
+  // Story AV1: the Artifact panel, opened by a claude.ai artifact link.
+  const [artifactOpen, setArtifactOpen] = useState(false);
+  const [artifactRequest, setArtifactRequest] = useState<{ url: string; seq: number } | null>(null);
+  const toggleArtifacts = useCallback(() => setArtifactOpen((prev) => !prev), []);
+  useEffect(() => {
+    setArtifactHost(true);
+    const onOpen = (e: Event) => {
+      const url = (e as CustomEvent<{ url?: string }>).detail?.url;
+      if (!url) return;
+      setArtifactRequest((prev) => ({ url, seq: (prev?.seq ?? 0) + 1 }));
+      setArtifactOpen(true);
+    };
+    window.addEventListener(OPEN_ARTIFACT_EVENT, onOpen);
+    return () => { setArtifactHost(false); window.removeEventListener(OPEN_ARTIFACT_EVENT, onOpen); };
+  }, []);
 
   // Panel toggles dispatched as window events (command palette, other panels).
   useEffect(() => {
@@ -218,10 +235,11 @@ export default function App() {
       ["toggle-tab-switcher", toggleTabSwitcher],
       ["toggle-contracts", toggleContracts],
       ["toggle-changes", toggleChanges],
+      ["toggle-artifacts", toggleArtifacts],
     ];
     for (const [name, fn] of toggles) window.addEventListener(name, fn);
     return () => { for (const [name, fn] of toggles) window.removeEventListener(name, fn); };
-  }, [toggleFleet, toggleTokens, toggleIntegrations, toggleShortcuts, toggleTabSwitcher, toggleContracts, toggleChanges]);
+  }, [toggleFleet, toggleTokens, toggleIntegrations, toggleShortcuts, toggleTabSwitcher, toggleContracts, toggleChanges, toggleArtifacts]);
 
   // Contract quick actions from the command palette.
   useEffect(() => {
@@ -373,6 +391,11 @@ export default function App() {
         {changesOpen && (
           <Suspense fallback={null}>
             <ChangesPanel cwd={activeCwd} onClose={() => setChangesOpen(false)} />
+          </Suspense>
+        )}
+        {artifactOpen && (
+          <Suspense fallback={null}>
+            <ArtifactPanel request={artifactRequest} onClose={() => setArtifactOpen(false)} />
           </Suspense>
         )}
       </div>

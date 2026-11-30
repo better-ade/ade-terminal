@@ -1,8 +1,9 @@
 {
   "identifier": "default",
   "description": "Default capabilities for Better Terminal",
-  "windows": [
-    "*"
+  "webviews": [
+    "main",
+    "detached-*"
   ],
   "permissions": [
     "core:default",

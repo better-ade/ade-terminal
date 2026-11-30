@@ -66,6 +66,20 @@ export interface StartupResult {
   problems: string[];
 }
 
+/**
+ * A `mustBeLazy` entry against one module id: a package name matches its
+ * folder under node_modules; an app path (starting `src/`, e.g. a lazy panel's
+ * folder `src/components/artifact/` or file `src/lib/artifactViewer.ts`)
+ * matches that path in the repository.
+ */
+export function lazyEntryMatches(entry: string, id: string): boolean {
+  if (entry.startsWith("src/")) {
+    const path = id.split("?")[0].replace(/\\/g, "/");
+    return entry.endsWith("/") ? path.includes(`/${entry}`) : path.endsWith(`/${entry}`);
+  }
+  return id.includes(`/node_modules/${entry}/`);
+}
+
 /** Startup JS against the budget, and the libraries that must stay lazy. */
 export function checkStartup(dist: string, budget: Budget): StartupResult {
   const manifest = readJson<Manifest>(join(dist, ".vite/manifest.json"));
@@ -81,7 +95,7 @@ export function checkStartup(dist: string, budget: Budget): StartupResult {
   if (bytes > limit) problems.push(`startup JS is over budget: ${bytes} bytes, budget ${limit} bytes`);
   for (const { file } of files) {
     for (const lib of budget.mustBeLazy) {
-      if ((modules[file] ?? []).some((id) => id.includes(`/node_modules/${lib}/`))) {
+      if ((modules[file] ?? []).some((id) => lazyEntryMatches(lib, id))) {
         problems.push(`${lib} is in the startup graph (${file}); load it lazily`);
       }
     }

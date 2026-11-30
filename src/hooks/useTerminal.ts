@@ -12,7 +12,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openLink } from "../lib/artifactLinks";
 import { useTabStore, allTabPanes, shownView } from "../stores/tabStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { isAnsweringKey, reportAnsweringKey } from "../stores/agentStatusStore";
@@ -374,7 +374,7 @@ function openTerminal(paneId: string) {
   term.loadAddon(searchAddon);
   term.loadAddon(serializeAddon);
   term.loadAddon(new WebLinksAddon((_event, uri) => {
-    openUrl(uri).catch(() => {});
+    openLink(uri); // story AV1: claude.ai artifact links open in the Artifact panel
   }));
 
   term.open(wrapper);
