@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { useDragWidth } from "../../hooks/useDragWidth";
-import { shortcutLabel } from "../../lib/shortcuts";
+import { SHORTCUTS, matches as isShortcut, shortcutLabel } from "../../lib/shortcuts";
 import { readJson } from "../../lib/storage";
 import {
-  ALWAYS_EXCLUDED, CHANGES_VIEW_KEY, DIFF_MAX_LINES, REFRESH_MS,
-  createThrottle, isWatchedChange, relativeTime, signature, splitPath,
-  type ChangedFile, type Changes, type FileDiff,
+  ALWAYS_EXCLUDED, CHANGES_VIEW_KEY, DIFF_MAX_LINES, REFRESH_MS, SEARCH_DEBOUNCE_MS, SEARCH_MAX_MATCHES,
+  createThrottle, isWatchedChange, pathMatches, queryPattern, relativeTime, signature, splitPath,
+  type ChangedFile, type Changes, type DiffReveal, type FileDiff, type SearchAnswer, type SearchMatch, type SearchOptions,
 } from "../../lib/changes";
 import { openFileFromTerminal } from "../../lib/openFile";
 import type { TraceTarget } from "../../lib/trace";
@@ -33,6 +33,25 @@ type Load =
   | { kind: "repo"; data: Changes };
 
 type OpenDiff = { path: string; sig: string; data?: FileDiff; error?: string };
+
+/** A `changes_search` answer, for the query, options and root it was asked with. */
+type Found = { key: string; matches: SearchMatch[]; truncated: boolean; error?: string };
+
+const plural = (n: number) => (n === 1 ? "1 match" : `${fmt(n)} matches`);
+
+/** A match's line, its matches marked. */
+function Marked({ text, ranges }: { text: string; ranges: [number, number][] }) {
+  const out: React.ReactNode[] = [];
+  let at = 0;
+  for (const [s, e] of ranges) {
+    if (s < at) continue;
+    if (s > at) out.push(text.slice(at, s));
+    out.push(<mark key={s}>{text.slice(s, e)}</mark>);
+    at = e;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return <span className="cv-mtext">{out}</span>;
+}
 
 interface ChangesPanelProps {
   /** The active pane's folder; the panel shows the repository it is in. */
@@ -64,6 +83,15 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
   const goneAt = useRef<Record<string, number>>({});
   const diffRef = useRef<OpenDiff | null>(null);
   diffRef.current = diff;
+
+  // Story CV3: the search.
+  const [query, setQuery] = useState("");
+  const [opts, setOpts] = useState<SearchOptions>({ case: false, regex: false });
+  const [found, setFound] = useState<Found | null>(null);
+  const [active, setActive] = useState<{ key: string; i: number } | null>(null);
+  const [reveal, setReveal] = useState<(DiffReveal & { path: string }) | null>(null);
+  const revealSeq = useRef(0);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   /** A status answer for the current (or a new) repository. */
   const apply = useCallback((data: Changes) => {
@@ -175,6 +203,25 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
   useEffect(() => setTrace(null), [root]);
   const selectedSig = selectedFile ? signature(selectedFile) : null;
 
+  // The search: one call per pause in typing, and again whenever the list is
+  // refreshed (the watcher). The query is matched in Rust; it never reaches git.
+  const repoData = load.kind === "repo" ? load.data : null;
+  const searchKey = `${root}\0${query}\0${opts.case}\0${opts.regex}`;
+  const badInJs = query !== "" && queryPattern(query, opts) === null;
+  useEffect(() => {
+    if (!root || !query || badInJs) return;
+    let stale = false;
+    const key = searchKey;
+    const t = setTimeout(() => {
+      invoke<SearchAnswer>("changes_search", { root, query, case: opts.case, regex: opts.regex }).then(
+        (a) => { if (!stale) setFound({ key, matches: a.matches, truncated: a.truncated }); },
+        (err) => { if (!stale) setFound({ key, matches: [], truncated: false, error: String(err) }); },
+      );
+    }, SEARCH_DEBOUNCE_MS);
+    return () => { stale = true; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchKey, badInJs, repoData]);
+
   // The open file's diff, fetched again whenever the file changes. The open
   // file is in sight, so it stays seen.
   useEffect(() => {
@@ -206,8 +253,56 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
   const removed = files.reduce((n, f) => n + f.removed, 0);
   const shownDiff = diff && selectedFile && diff.path === selectedFile.path ? diff : null;
 
+  const searching = query !== "";
+  const answer = searching && found?.key === searchKey ? found : null;
+  const invalid = badInJs || !!answer?.error?.startsWith("invalid pattern");
+  const byPath = new Map<string, SearchMatch[]>();
+  for (const m of answer?.error ? [] : answer?.matches ?? []) {
+    const list = byPath.get(m.path);
+    if (list) list.push(m);
+    else byPath.set(m.path, [m]);
+  }
+  const shown = !searching ? sorted : invalid ? [] : sorted.filter((f) => byPath.has(f.path) || pathMatches(f.path, query, opts));
+  // Every shown match, in the list's order: what Enter steps through.
+  const flat = shown.flatMap((f) => byPath.get(f.path) ?? []);
+  const activeIndex = active && active.key === searchKey && active.i < flat.length ? active.i : null;
+
+  const openMatch = (m: SearchMatch, i: number) => {
+    const file = files.find((x) => x.path === m.path);
+    if (!file) return;
+    open(file);
+    setActive({ key: searchKey, i });
+    setReveal({ path: m.path, side: m.side, line: m.line, column: m.column, endColumn: m.endColumn, seq: ++revealSeq.current });
+  };
+  const step = (dir: 1 | -1) => {
+    const n = flat.length;
+    if (n === 0) return;
+    const i = activeIndex === null ? (dir > 0 ? 0 : n - 1) : (activeIndex + dir + n) % n;
+    openMatch(flat[i], i);
+  };
+  const onSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape" && query) {
+      e.preventDefault();
+      e.stopPropagation();
+      setQuery("");
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      step(e.shiftKey ? -1 : 1);
+    }
+  };
+  // ⌘F with the panel focused: the search. Inside the diff, Monaco's own find.
+  const onPanelKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!isShortcut(e.nativeEvent, SHORTCUTS.find)) return;
+    if (e.target instanceof Element && e.target.closest(".cv-diff")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    searchRef.current?.focus();
+    searchRef.current?.select();
+  };
+  const toggle = (k: keyof SearchOptions) => setOpts((o) => ({ ...o, [k]: !o[k] }));
+
   return (
-    <div role="complementary" aria-label="Changes" className="cv-panel" style={{ width: `${width}px` }}>
+    <div role="complementary" aria-label="Changes" className="cv-panel" style={{ width: `${width}px` }} onKeyDown={onPanelKey}>
       <div className="cv-resize" onMouseDown={onDragStart} />
 
       <div className="cv-header">
@@ -246,6 +341,40 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
         </div>
       )}
 
+      {load.kind === "repo" && (
+        <div className="cv-search">
+          <input
+            ref={searchRef}
+            type="search"
+            className="cv-search-input"
+            aria-label="Search the changes"
+            placeholder="Search the changes"
+            spellCheck={false}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={onSearchKey}
+          />
+          <button type="button" className="cv-opt" aria-label="Match case" title="Match case" aria-pressed={opts.case} onClick={() => toggle("case")}>Aa</button>
+          <button type="button" className="cv-opt" aria-label="Regular expression" title="Regular expression" aria-pressed={opts.regex} onClick={() => toggle("regex")}>.*</button>
+          {searching && (
+            <span className="cv-search-status" role="status">
+              {invalid
+                ? "invalid pattern"
+                : answer?.error
+                  ? `Couldn't search: ${answer.error}`
+                  : activeIndex !== null
+                    ? `${activeIndex + 1} of ${fmt(flat.length)}`
+                    : answer
+                      ? plural(flat.length)
+                      : ""}
+            </span>
+          )}
+        </div>
+      )}
+      {answer?.truncated && !invalid && (
+        <div className="cv-notice" role="status">Showing the first {fmt(SEARCH_MAX_MATCHES)} matches.</div>
+      )}
+
       {load.kind === "noFolder" && <div className="cv-message" role="status">No folder for this pane.</div>}
       {load.kind === "loading" && <div className="cv-message" role="status">Loading…</div>}
       {load.kind === "notRepo" && <div className="cv-message" role="status">Not a git repository</div>}
@@ -254,11 +383,16 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
         <div className="cv-message" role="status">No changes against HEAD.</div>
       )}
 
-      {sorted.length > 0 && (
+      {searching && !invalid && answer && !answer.error && shown.length === 0 && files.length > 0 && (
+        <div className="cv-message" role="status">No matches.</div>
+      )}
+
+      {shown.length > 0 && (
         <ul className="cv-list" aria-label="Changed files">
-          {sorted.map((f) => {
+          {shown.map((f) => {
             const [dir, name] = splitPath(f.path);
             const marked = seen[f.path] !== signature(f);
+            const hits = byPath.get(f.path);
             return (
               <li key={f.path}>
                 <button
@@ -281,8 +415,30 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
                         <span className="cv-add">+{fmt(f.added)}</span>
                         <span className="cv-del">−{fmt(f.removed)}</span>
                       </>}
+                  {hits && <span className="cv-count">{plural(hits.length)}</span>}
                   <span className="cv-time">{relativeTime(timeOf(f), now)}</span>
                 </button>
+                {hits && (
+                  <ul className="cv-matches" aria-label={`Matches in ${f.path}`}>
+                    {hits.map((m) => {
+                      const i = flat.indexOf(m);
+                      return (
+                        <li key={`${m.side}${m.line}`}>
+                          <button
+                            type="button"
+                            className="cv-match"
+                            aria-current={i === activeIndex ? "true" : undefined}
+                            onClick={() => openMatch(m, i)}
+                          >
+                            <span className="cv-side" data-side={m.side}>{m.side === "+" ? "+" : "−"}</span>
+                            <span className="cv-lineno">{m.line}</span>
+                            <Marked text={m.text} ranges={m.ranges} />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </li>
             );
           })}
@@ -320,6 +476,7 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
                   modified={shownDiff.data.modified}
                   sideBySide={view === "split"}
                   onTrace={(s) => setTrace({ ...s, path: selectedFile.path })}
+                  reveal={reveal && reveal.path === selectedFile.path ? reveal : null}
                 />
               </Suspense>
             </div>

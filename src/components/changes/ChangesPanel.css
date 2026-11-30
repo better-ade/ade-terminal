@@ -216,3 +216,87 @@
   font-size: var(--text-sm);
   color: var(--text-muted);
 }
+
+/* Story CV3: the search. */
+.cv-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-3) var(--space-2);
+  flex-shrink: 0;
+}
+.cv-search-input {
+  flex: 1;
+  min-width: 0;
+  background-color: var(--bg-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: var(--space-0-5) var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-primary);
+}
+.cv-search-input:focus { outline: none; border-color: var(--accent); }
+.cv-opt {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: var(--space-0-5) var(--space-1);
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.cv-opt:hover { color: var(--text-primary); }
+.cv-opt[aria-pressed="true"] {
+  background-color: var(--accent-subtle);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.cv-search-status {
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.cv-count {
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.cv-matches {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.cv-match {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  width: 100%;
+  background: none;
+  border: none;
+  padding: var(--space-0-5) var(--space-3) var(--space-0-5) var(--space-6);
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+  text-align: left;
+  cursor: pointer;
+}
+.cv-match:hover { background-color: var(--bg-tertiary); }
+.cv-match[aria-current="true"] { background-color: var(--accent-subtle); }
+.cv-side[data-side="+"] { color: var(--green); }
+.cv-side[data-side="-"] { color: var(--red); }
+.cv-lineno {
+  min-width: 3ch;
+  text-align: right;
+  color: var(--text-muted);
+}
+.cv-mtext {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.cv-mtext mark {
+  background-color: var(--accent-subtle);
+  color: var(--accent);
+  border-radius: 2px;
+}

@@ -55,19 +55,19 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
     git::run(GIT, dir, args)
 }
 
-fn is_binary(bytes: &[u8]) -> bool {
+pub(crate) fn is_binary(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(BINARY_SNIFF_BYTES)].contains(&0)
 }
 
 /// The start of a working-tree file, or None when it can't be read.
-fn read_head(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn read_head(path: &Path) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut bytes = Vec::new();
     std::fs::File::open(path).ok()?.take(READ_MAX_BYTES).read_to_end(&mut bytes).ok()?;
     Some(bytes)
 }
 
-fn count_lines(text: &[u8]) -> u64 {
+pub(crate) fn count_lines(text: &[u8]) -> u64 {
     let newlines = text.iter().filter(|&&b| b == b'\n').count() as u64;
     newlines + u64::from(!text.is_empty() && text.last() != Some(&b'\n'))
 }
@@ -78,7 +78,7 @@ fn mtime_ms(path: &Path) -> Option<u64> {
 }
 
 /// A repository-relative path that stays inside the repository.
-fn inside(root: &Path, rel: &str) -> Result<std::path::PathBuf, String> {
+pub(crate) fn inside(root: &Path, rel: &str) -> Result<std::path::PathBuf, String> {
     let p = Path::new(rel);
     if rel.is_empty() || !p.components().all(|c| matches!(c, Component::Normal(_))) {
         return Err(format!("Not a path in the repository: {rel}"));

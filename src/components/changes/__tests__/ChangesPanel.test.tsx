@@ -223,9 +223,9 @@ describe("cv_budget (the static half; npm run perf:check is the gate)", () => {
     expect(panel).not.toMatch(/from "monaco-editor"|from "@monaco-editor\/react"|editor\/monacoSetup/);
   });
 
-  it("the panel invokes only the CV1 commands and the watch", () => {
+  it("the panel invokes only the CV1 commands, CV3's search and the watch", () => {
     const panel = read("components/changes/ChangesPanel.tsx");
     const invoked = [...panel.matchAll(/invoke(?:<[^>]*>)?\("([a-z_]+)"/g)].map((m) => m[1]);
-    expect(new Set(invoked)).toEqual(new Set(["changes_status", "changes_ignored", "changes_diff", "watch_directory", "unwatch_directory"]));
+    expect(new Set(invoked)).toEqual(new Set(["changes_status", "changes_ignored", "changes_diff", "changes_search", "watch_directory", "unwatch_directory"]));
   });
 });

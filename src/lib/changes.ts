@@ -103,3 +103,89 @@ export function relativeTime(at: number, now: number): string {
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   return `${Math.floor(s / 86400)}d`;
 }
+
+// Story CV3: searching the changes (`.ade/context/changes-panel.md`).
+
+/** One matching changed line, as `changes_search` reports it. */
+export interface SearchMatch {
+  path: string;
+  /** "+" an added line (working-tree numbering), "-" a removed one (HEAD's). */
+  side: "+" | "-";
+  line: number;
+  /** The line, cut at 300 chars. */
+  text: string;
+  /** The matches in `text`, as [start, end) offsets. */
+  ranges: [number, number][];
+  /** The first match in the whole line, as 1-based columns. */
+  column: number;
+  endColumn: number;
+}
+
+/** `changes_search`: at most SEARCH_MAX_MATCHES matches; `truncated` says there were more. */
+export interface SearchAnswer {
+  matches: SearchMatch[];
+  truncated: boolean;
+}
+
+export interface SearchOptions {
+  /** Match case (off: case-insensitive). */
+  case: boolean;
+  /** The query is a regular expression (off: a literal). */
+  regex: boolean;
+}
+
+/** One search per pause of this long in typing. */
+export const SEARCH_DEBOUNCE_MS = 150;
+/** Matches `SEARCH_MAX_MATCHES` in `src-tauri/src/changes_search.rs`. */
+export const SEARCH_MAX_MATCHES = 500;
+
+/** The query as a JavaScript RegExp, or null when it is not a valid one. */
+export function queryPattern(query: string, opts: SearchOptions): RegExp | null {
+  const source = opts.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  try {
+    return new RegExp(source, opts.case ? "" : "i");
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `path` matches the query (an invalid pattern matches nothing). */
+export function pathMatches(path: string, query: string, opts: SearchOptions): boolean {
+  if (!opts.regex) return opts.case ? path.includes(query) : path.toLowerCase().includes(query.toLowerCase());
+  return queryPattern(query, opts)?.test(path) ?? false;
+}
+
+/** Monaco's `ILineChange`, the fields used here. */
+export interface LineChange {
+  originalStartLineNumber: number;
+  originalEndLineNumber: number;
+  modifiedStartLineNumber: number;
+  modifiedEndLineNumber: number;
+}
+
+/**
+ * Where a match is shown: an added line on the modified side; a removed line
+ * on the original side when side by side. Inline, the original editor is
+ * hidden and removed lines sit under a modified line, so a removed line maps
+ * to the modified line its change starts at.
+ */
+export function revealTarget(
+  changes: LineChange[] | null,
+  side: "+" | "-",
+  line: number,
+  sideBySide: boolean,
+): { editor: "original" | "modified"; line: number } {
+  if (side === "+") return { editor: "modified", line };
+  if (sideBySide) return { editor: "original", line };
+  const c = changes?.find((x) => x.originalStartLineNumber <= line && line <= x.originalEndLineNumber);
+  return { editor: "modified", line: c ? Math.max(1, c.modifiedStartLineNumber) : line };
+}
+
+/** A match for the diff to scroll to and select; a new `seq` reveals it again. */
+export interface DiffReveal {
+  side: "+" | "-";
+  line: number;
+  column: number;
+  endColumn: number;
+  seq: number;
+}
