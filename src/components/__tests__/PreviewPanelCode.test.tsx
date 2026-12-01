@@ -23,7 +23,7 @@ vi.mock("../viewer/BinaryView", () => ({
 }));
 
 import { invoke } from "@tauri-apps/api/core";
-import { stub } from "../editor/__tests__/monacoStub";
+import { stub, findMountedEditor } from "../editor/__tests__/monacoStub";
 import PreviewPanel from "../PreviewPanel";
 import CodeView from "../viewer/CodeView";
 import { useTabStore } from "../../stores/tabStore";
@@ -81,7 +81,7 @@ describe("code in the side panel", () => {
     h.handlers.read_text_head = async () => head("export const a = 1;\n");
     openInPanel("/r/src/App.tsx");
     const { container } = render(<PreviewPanel onClose={vi.fn()} />);
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     // The open, and the re-read once the watch is armed (3-AC8d).
     const call = ["read_text_head", { path: "/r/src/App.tsx", maxBytes: 2097152 }];
     await waitFor(() => expect(calls("read_text_head")).toEqual([call, call]));
@@ -108,7 +108,7 @@ describe("code in the side panel", () => {
     h.handlers.read_text_head = async () => head("x".repeat(100), { size: Math.round(48.3 * MiB), truncated: true });
     openInPanel("/r/big.log");
     const { unmount } = render(<PreviewPanel onClose={vi.fn()} />);
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     statusWith("Showing the first 2.0 MB of 48.3 MB.");
     statusWith("Too large to open in a tab");
     expect(screen.queryByRole("button", { name: "Open in tab" })).toBeNull();
@@ -118,7 +118,7 @@ describe("code in the side panel", () => {
     h.handlers.read_text_head = async () => head("caf�", { lossy: true });
     openInPanel("/r/latin1.txt");
     const second = render(<PreviewPanel onClose={vi.fn()} />);
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     statusWith("Not UTF-8 text, can't be edited in a tab");
     expect(screen.queryByRole("button", { name: "Open in tab" })).toBeNull();
     second.unmount();
@@ -137,7 +137,7 @@ describe("code in the side panel", () => {
     h.handlers.read_text_head = async () => head("fn main() {}\n");
     openInPanel("/r/src/main.rs");
     render(<PreviewPanel onClose={vi.fn()} />);
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     fireEvent.click(screen.getByRole("button", { name: "Open in tab" }));
     const tabs = useTabStore.getState().tabs;
     const editor = tabs.find((t) => t.type === "editor");
@@ -182,7 +182,7 @@ describe("code in the side panel", () => {
     render(<PreviewPanel onClose={vi.fn()} />);
     openInPanel("/r/B.ts");
     await act(async () => { b.resolve(head("B text")); });
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     await act(async () => { a.resolve(head("A text")); });
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     // B is still on screen: the late result for A neither shows nor blanks it.
@@ -210,7 +210,7 @@ describe("code in the side panel", () => {
     openInPanel("/r/A.ts");
     expect(reads.map((r) => r.path)).toEqual(["/r/A.ts", "/r/B.ts", "/r/A.ts"]);
     await act(async () => { reads[2].d.resolve(head("A new")); });
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     await act(async () => { reads[0].d.resolve(head("A old")); });
     await act(async () => { reads[1].d.resolve(head("B text")); });
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
@@ -313,7 +313,7 @@ describe("go to line from path:line", () => {
     h.handlers.read_text_head = async () => head(lines(1000), { size: 48 * MiB, truncated: true });
     openAt("/r/big.log", 5000);
     render(<PreviewPanel onClose={vi.fn()} />);
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     statusWith("Line 5000 is past the part shown (first 2.0 MB)");
     const ed = stub.editors[0];
     expect(ed.positions).toEqual([{ lineNumber: 1000, column: 1 }]);
@@ -332,7 +332,7 @@ describe("go to line from path:line", () => {
     h.handlers.read_text_head = async () => head(lines(1000), { size: 48 * MiB, truncated: true });
     openAt("/r/big.log", 1000);
     render(<PreviewPanel onClose={vi.fn()} />);
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     expect(stub.editors[0].revealed).toEqual([1000]);
     expect(screen.queryByText("is past the part shown", { exact: false })).toBeNull();
     openAt("/r/big.log", 1001);
@@ -346,7 +346,7 @@ describe("go to line from path:line", () => {
     h.handlers.watch_file = async () => 7;
     openAt("/r/app.log", 5000);
     render(<PreviewPanel onClose={vi.fn()} />);
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     expect(stub.editors[0].positions).toEqual([{ lineNumber: 1000, column: 1 }]);
     big = true;
     const watch = h.channels[h.channels.length - 1];
@@ -359,7 +359,7 @@ describe("go to line from path:line", () => {
     h.handlers.read_text_head = async () => head(lines(20));
     openAt("/r/small.ts", 999);
     render(<PreviewPanel onClose={vi.fn()} />);
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     expect(stub.editors[0].positions).toEqual([{ lineNumber: 20, column: 1 }]);
     expect(screen.queryByText("is past the part shown", { exact: false })).toBeNull();
   });
@@ -835,7 +835,7 @@ describe("re-clicking path:line on the file shown", () => {
     h.handlers.watch_file = () => new Promise<number>(() => {});
     openInPanel("/r/grow.log");
     render(<PreviewPanel onClose={vi.fn()} />);
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     expect(calls("read_text_head")).toHaveLength(1);
     // Inside the text the editor holds: no read.
     openAt("/r/grow.log", 10);
@@ -858,7 +858,7 @@ describe("re-clicking path:line on the file shown", () => {
     h.handlers.watch_file = () => new Promise<number>(() => {});
     openInPanel("/r/grow.log");
     render(<PreviewPanel onClose={vi.fn()} />);
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     const ed = stub.editors[0];
     openAt("/r/grow.log", 30);
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
