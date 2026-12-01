@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { render, screen, act, fireEvent, waitFor, within } from "@testing-library/react";
 
 /**
@@ -37,7 +37,7 @@ vi.mock("../../../hooks/useTerminal", () => ({
 Element.prototype.scrollIntoView = vi.fn();
 
 import { invoke } from "@tauri-apps/api/core";
-import { stub } from "../../editor/__tests__/monacoStub";
+import { stub, findMountedEditor } from "../../editor/__tests__/monacoStub";
 import SourceTab from "../SourceTab";
 import { useTabStore } from "../../../stores/tabStore";
 
@@ -70,6 +70,15 @@ const RELATED = {
 const NONE = { own: repo("/hub"), repos: [], skipped: [], overflow: [] };
 let related: unknown;
 let disk: Record<string, ReturnType<typeof head>>;
+
+// The tab loads CodeView and TracePane lazily (sv_budget). The first load in
+// a test process pulls in their modules: about 1 s alone, more in a loaded
+// full `npm test`, past findBy's 1 s wait for the editor or the pane. Loading
+// them here leaves each test the work it is about.
+beforeAll(async () => {
+  await import("../../viewer/CodeView");
+  await import("../../trace/TracePane");
+});
 
 beforeEach(() => {
   stub.reset();
@@ -249,7 +258,7 @@ describe("sr_open_hit", () => {
     await treeItem("shop · dev");
     search("line");
     fireEvent.click(await screen.findByRole("button", { name: "src/app.ts:3: line 3" }));
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     await waitFor(() => expect(lastEditor().revealed).toEqual([3]));
     expect(calls("read_text_head").map((c) => (c[1] as { path: string }).path)).toContain("/code/shop/src/app.ts");
     // The footer names it within its own repository.
@@ -274,7 +283,7 @@ describe("sr_open_hit", () => {
     fireEvent.click(await treeItem("shop · dev"));
     fireEvent.click(await treeItem("src"));
     fireEvent.click(await treeItem("lib.rs"));
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     const ed = lastEditor() as unknown as {
       actions: { label: string; run(): void }[];
       getSelection(): unknown; getModel(): unknown; getPosition(): unknown;

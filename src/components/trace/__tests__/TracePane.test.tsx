@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within, cleanup, act } from "@testing-library/react";
 
 /**
@@ -61,6 +61,16 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("tr_follow_up", () => {
+  // The first TypeScript project in a test process loads Monaco's
+  // TypeScriptWorker and its lib files: about 0.25 s alone, past findBy's
+  // 1 s wait for the first callers in a loaded full `npm test`. Answering
+  // one query here leaves each test the work it is about.
+  beforeAll(async () => {
+    const { loadTsProject } = await import("../../../lib/traceWorker");
+    const { createTsSource } = await import("../../../lib/trace");
+    await createTsSource(await loadTsProject(ROOT), ROOT).callers(VIEWER_KIND());
+  });
+
   it("expanding a caller lists that caller's callers; the trail shows the path and a step goes back to it", async () => {
     render(<TracePane root={ROOT} target={VIEWER_KIND()} changed={new Set()} onOpen={vi.fn()} onClose={vi.fn()} />);
     await screen.findByText("BinaryView()");
