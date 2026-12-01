@@ -102,14 +102,43 @@
 .cv-add { color: var(--green); }
 .cv-del { color: var(--red); }
 
+/* Story CV6: the list, the divider and the diff share this space. */
+.cv-split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .cv-list {
   list-style: none;
   margin: 0;
   padding: var(--space-1) 0;
+  /* Until the space is measured; then the divider sets the height. */
   max-height: 40%;
   overflow-y: auto;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
+}
+/* No diff yet: the list may use the whole space. */
+.cv-list-full {
+  max-height: none;
+  flex-shrink: 1;
+  min-height: 0;
+}
+
+.cv-split-divider {
+  height: 6px;
+  margin: -3px 0;
+  position: relative;
+  z-index: 5;
+  flex-shrink: 0;
+  cursor: row-resize;
+}
+.cv-split-divider:hover,
+.cv-split-divider:focus-visible {
+  outline: none;
+  background-color: var(--accent-subtle);
 }
 
 .cv-row {

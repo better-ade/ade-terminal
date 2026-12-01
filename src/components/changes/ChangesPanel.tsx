@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { useDragWidth } from "../../hooks/useDragWidth";
 import { SHORTCUTS, matches as isShortcut, shortcutLabel } from "../../lib/shortcuts";
 import { readJson } from "../../lib/storage";
 import {
-  ALWAYS_EXCLUDED, CHANGES_VIEW_KEY, DIFF_MAX_LINES, REFRESH_MS, SEARCH_DEBOUNCE_MS, SEARCH_MAX_MATCHES,
-  createThrottle, isWatchedChange, pathMatches, queryPattern, relativeTime, signature, splitPath,
+  ALWAYS_EXCLUDED, CHANGES_SPLIT_KEY, CHANGES_VIEW_KEY, DIFF_MAX_LINES, LIST_MIN_PX, LIST_SPLIT_DEFAULT, SPLIT_STEP_PX, REFRESH_MS, SEARCH_DEBOUNCE_MS, SEARCH_MAX_MATCHES,
+  clampListPx, createThrottle, isWatchedChange, pathMatches, queryPattern, readSplit, relativeTime, signature, splitPath,
   type ChangedFile, type Changes, type DiffReveal, type FileDiff, type SearchAnswer, type SearchMatch, type SearchOptions,
 } from "../../lib/changes";
 import { openFileFromTerminal } from "../../lib/openFile";
@@ -249,6 +249,73 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
     try { localStorage.setItem(CHANGES_VIEW_KEY, JSON.stringify(v)); } catch { /* not remembered */ }
   };
 
+  // Story CV6: the divider between the list and the diff. The list's share of the space is kept as a fraction.
+  const splitRef = useRef<HTMLDivElement>(null);
+  const [split, setSplit] = useState(() => readSplit(readJson<unknown>(CHANGES_SPLIT_KEY, null)));
+  const [space, setSpace] = useState(0);
+  const hasDiff = !!selectedFile;
+  useLayoutEffect(() => {
+    const el = splitRef.current;
+    if (!el || !hasDiff) return;
+    const measure = () => setSpace(el.getBoundingClientRect().height);
+    measure();
+    window.addEventListener("resize", measure);
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    ro?.observe(el);
+    return () => { window.removeEventListener("resize", measure); ro?.disconnect(); };
+  }, [hasDiff]);
+  const listPx = space > 0 ? Math.round(clampListPx(split * space, space)) : null;
+  const saveSplit = (fraction: number) => {
+    try { localStorage.setItem(CHANGES_SPLIT_KEY, JSON.stringify(fraction)); } catch { /* not remembered */ }
+  };
+  // The drag follows Scratchpad's: blur/visibilitychange also end it so an interrupted one doesn't stick.
+  const onSplitDragStart = (e: React.MouseEvent) => {
+    if (listPx === null) return;
+    e.preventDefault();
+    const startY = e.clientY;
+    const startPx = listPx;
+    const total = space;
+    let fraction = split;
+
+    const cleanup = () => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", cleanup);
+      window.removeEventListener("blur", cleanup);
+      document.removeEventListener("visibilitychange", cleanup);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      saveSplit(fraction);
+    };
+    const onMove = (ev: MouseEvent) => {
+      fraction = clampListPx(startPx + ev.clientY - startY, total) / total;
+      setSplit(fraction);
+    };
+
+    document.body.style.cursor = "row-resize";
+    document.body.style.userSelect = "none";
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", cleanup);
+    window.addEventListener("blur", cleanup);
+    document.addEventListener("visibilitychange", cleanup);
+  };
+  const onSplitKey = (e: React.KeyboardEvent) => {
+    if (listPx === null) return;
+    const to = e.key === "ArrowUp" ? listPx - SPLIT_STEP_PX
+      : e.key === "ArrowDown" ? listPx + SPLIT_STEP_PX
+      : e.key === "Home" ? LIST_MIN_PX
+      : e.key === "End" ? space
+      : null;
+    if (to === null) return;
+    e.preventDefault();
+    const fraction = clampListPx(to, space) / space;
+    setSplit(fraction);
+    saveSplit(fraction);
+  };
+  const resetSplit = () => {
+    setSplit(LIST_SPLIT_DEFAULT);
+    saveSplit(LIST_SPLIT_DEFAULT);
+  };
+
   const added = files.reduce((n, f) => n + f.added, 0);
   const removed = files.reduce((n, f) => n + f.removed, 0);
   const shownDiff = diff && selectedFile && diff.path === selectedFile.path ? diff : null;
@@ -387,8 +454,13 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
         <div className="cv-message" role="status">No matches.</div>
       )}
 
+      <div className="cv-split" ref={splitRef}>
       {shown.length > 0 && (
-        <ul className="cv-list" aria-label="Changed files">
+        <ul
+          className={hasDiff ? "cv-list" : "cv-list cv-list-full"}
+          aria-label="Changed files"
+          style={hasDiff && listPx !== null ? { height: `${listPx}px`, maxHeight: "none" } : undefined}
+        >
           {shown.map((f) => {
             const [dir, name] = splitPath(f.path);
             const marked = seen[f.path] !== signature(f);
@@ -444,6 +516,21 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
           })}
         </ul>
       )}
+      {shown.length > 0 && hasDiff && (
+        <div
+          className="cv-split-divider"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize the file list"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={listPx !== null ? Math.round((listPx / space) * 100) : Math.round(split * 100)}
+          tabIndex={0}
+          onMouseDown={onSplitDragStart}
+          onDoubleClick={resetSplit}
+          onKeyDown={onSplitKey}
+        />
+      )}
 
       {selectedFile && (
         <div className="cv-pathbar">
@@ -496,6 +583,7 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
             />
           </Suspense>
         )}
+      </div>
       </div>
     </div>
   );
