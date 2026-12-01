@@ -629,20 +629,100 @@ mod tests {
         }
     }
 
+    /// How long a real watch test waits for the OS. On macOS FSEvents delivered
+    /// writes up to about 12 s late on a loaded 12-core Mac and 24 s late under
+    /// a burst of disk writes (story FT1's probes), so a fixed 2 s failed
+    /// `cargo test` now and then. Only a failing run waits this long: every
+    /// wait below ends as soon as its event arrives.
+    const OS_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
+
+    /// After a fence, how long the watch under test gets to catch up with the
+    /// witness. Both watch the same folder and get each batch from the OS
+    /// together (within about 2 ms in FT1's probe).
+    const CATCH_UP: std::time::Duration = std::time::Duration::from_millis(250);
+
+    /// An unfiltered watch on a folder that tells when the OS has delivered
+    /// everything done in it so far. The OS delivers a folder's events in
+    /// order, so once the witness sees a fresh fence file, every earlier event
+    /// in that folder has been handed out: a watch started after `fence` never
+    /// sees them (FSEvents can deliver a write made just before a watch starts
+    /// to that watch, and late), and one already running has had them.
+    struct Witness {
+        dir: PathBuf,
+        seen: std::sync::mpsc::Receiver<PathBuf>,
+        fences: std::cell::Cell<u32>,
+        _watch: RecommendedWatcher,
+    }
+
+    impl Witness {
+        fn new(dir: &Path) -> Witness {
+            let dir = std::fs::canonicalize(dir).unwrap();
+            let (tx, seen) = std::sync::mpsc::channel();
+            let mut watch = RecommendedWatcher::new(
+                move |res: Result<notify::Event, notify::Error>| {
+                    if let Ok(event) = res {
+                        event.paths.into_iter().for_each(|p| {
+                            let _ = tx.send(p);
+                        });
+                    }
+                },
+                Config::default(),
+            )
+            .unwrap();
+            watch.watch(&dir, RecursiveMode::NonRecursive).unwrap();
+            Witness { dir, seen, fences: std::cell::Cell::new(0), _watch: watch }
+        }
+
+        /// Writes a new fence file next to the watched one (a sibling, so the
+        /// watch under test must stay silent about it) and waits until the
+        /// witness has seen it. FSEvents can lose an event for good, under a
+        /// burst of disk writes (FT1's probe lost one fence of five) or when it
+        /// lands while a new stream is still starting, so a fence not seen
+        /// within `RESEND` is followed by a fresh one. Any of them coming back
+        /// means everything written before the first was handed out or lost,
+        /// to both watches alike.
+        fn fence(&self) {
+            const RESEND: std::time::Duration = std::time::Duration::from_secs(2);
+            let deadline = std::time::Instant::now() + OS_DEADLINE;
+            let mut sent = Vec::new();
+            loop {
+                let n = self.fences.get() + 1;
+                self.fences.set(n);
+                let fence = self.dir.join(format!("fence-{n}"));
+                std::fs::write(&fence, "").unwrap();
+                sent.push(fence);
+                let resend = std::time::Instant::now() + RESEND;
+                loop {
+                    let now = std::time::Instant::now();
+                    if now >= deadline {
+                        panic!("the OS never reported any of {sent:?}");
+                    }
+                    if now >= resend {
+                        break;
+                    }
+                    match self.seen.recv_timeout(resend.min(deadline) - now) {
+                        Ok(p) if sent.contains(&p) => return,
+                        Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(e) => panic!("the witness stopped: {e}"),
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn watch_file_reports_only_its_file() {
-        use std::time::Duration;
         let d = file_dir("only");
+        let witness = Witness::new(&d);
         std::fs::write(d.join("f.ts"), "one").unwrap();
         std::fs::write(d.join("sibling.ts"), "one").unwrap();
-        std::thread::sleep(Duration::from_millis(200));
+        witness.fence();
         let (send, rx) = sink();
         let _watcher = file_watcher(&d.join("f.ts").to_string_lossy(), watch_file_mode(), send).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
-        collect(&rx, Duration::from_millis(100));
 
         std::fs::write(d.join("sibling.ts"), "two").unwrap();
-        let noise = collect(&rx, Duration::from_millis(500));
+        witness.fence();
+        let noise = collect(&rx, CATCH_UP);
         assert!(noise.is_empty(), "a sibling's write leaked: {:?}", noise.iter().map(event_path).collect::<Vec<_>>());
 
         // Reading the file and listing its folder must stay silent, or the
@@ -651,11 +731,12 @@ mod tests {
         // Linux (CI's ubuntu run); `file_events_drop_reads` pins it everywhere.
         let _ = std::fs::read(d.join("f.ts")).unwrap();
         let _ = std::fs::read_dir(&d).unwrap().count();
-        let noise = collect(&rx, Duration::from_millis(500));
+        witness.fence();
+        let noise = collect(&rx, CATCH_UP);
         assert!(noise.is_empty(), "a read leaked: {:?}", noise.iter().map(event_path).collect::<Vec<_>>());
 
         std::fs::write(d.join("f.ts"), "two").unwrap();
-        let first = rx.recv_timeout(Duration::from_secs(2)).expect("no event for the watched file within 2 s");
+        let first = rx.recv_timeout(OS_DEADLINE).expect("no event for the watched file within 60 s");
         let want = std::fs::canonicalize(d.join("f.ts")).unwrap().to_string_lossy().into_owned();
         assert_eq!(event_path(&first), Some(want.as_str()));
         if let WatchEvent::Changed { content, .. } = &first {
@@ -673,20 +754,20 @@ mod tests {
     /// only from reporting folder events as the file's removal.
     #[test]
     fn watch_file_reports_the_folder_going() {
-        use std::time::Duration;
         let base = file_dir("going");
         let d = base.join("dist");
         std::fs::create_dir_all(&d).unwrap();
+        // The fence keeps the folder's own creation, delivered late, from
+        // passing for its removal (any event on the folder is `removed`).
+        let witness = Witness::new(&d);
         std::fs::write(d.join("f.js"), "x").unwrap();
         let want = std::fs::canonicalize(d.join("f.js")).unwrap().to_string_lossy().into_owned();
-        std::thread::sleep(Duration::from_millis(200));
+        witness.fence();
         let (send, rx) = sink();
         let _watcher = file_watcher(&d.join("f.js").to_string_lossy(), watch_file_mode(), send).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
-        collect(&rx, Duration::from_millis(100));
 
         std::fs::remove_dir_all(&d).unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let deadline = std::time::Instant::now() + OS_DEADLINE;
         let mut seen = Vec::new();
         let removed = loop {
             let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else { break false };
@@ -696,7 +777,7 @@ mod tests {
                 Err(_) => break false,
             }
         };
-        assert!(removed, "no `removed` for {want} within 2 s; saw {seen:?}");
+        assert!(removed, "no `removed` for {want} within 60 s; saw {seen:?}");
         std::fs::remove_dir_all(base).ok();
     }
 
