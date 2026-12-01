@@ -257,14 +257,16 @@ mod tests {
         let hub = git_init(&base.join("hub"));
         let a = git_init(&base.join("a"));
         let b = git_init(&base.join("b"));
-        std::fs::create_dir_all(b.join("sub/deeper")).unwrap();
+        // Built with `join`: on Windows `b` is a verbatim `\\?\` path, which takes no `/`.
+        let deeper = b.join("sub").join("deeper");
+        std::fs::create_dir_all(&deeper).unwrap();
         let c = git_init(&base.join("c"));
         let d = git_init(&home.join("d"));
         let z = git_init(&base.join("z"));
         std::fs::create_dir_all(base.join("plain")).unwrap();
         let cells = [
             format!("`{}`", s(&a)),
-            format!("{}/sub/deeper", s(&b)),
+            s(&deeper),
             "../c".to_string(),
             "`~/d`".to_string(),
             "(fill in)".to_string(),
