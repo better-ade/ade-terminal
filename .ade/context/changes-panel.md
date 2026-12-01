@@ -59,6 +59,10 @@ nothing in it writes to the repository, the index or the working tree.
   ignored list.
 - `isWatchedChange` filters events the same way. Refreshes are throttled to one per `REFRESH_MS` (500).
 - `CHANGES_VIEW_KEY` (`ade-changes-view`) stores `"inline"` or `"split"`.
+- `CHANGES_SPLIT_KEY` (`ade-changes-list-split`, story CV6) stores the file list's share of the space it splits with
+  the diff, a number in (0, 1); anything else reads as `LIST_SPLIT_DEFAULT` (0.4). The divider (`.cv-split-divider`,
+  `role="separator"`) shows only while a file is selected; the list stays at least `LIST_MIN_PX` (96) and the diff at
+  least `DIFF_MIN_PX` (160), the diff's minimum winning (`clampListPx`).
 - Unseen marks:
   - The first load of a repository is the baseline.
   - A file is marked when its `signature` differs from the one recorded when it was last opened or in sight.
