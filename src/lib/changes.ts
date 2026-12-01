@@ -42,6 +42,26 @@ export const REFRESH_MS = 500;
 export const DIFF_MAX_LINES = 5000;
 /** "inline" or "split", remembered. */
 export const CHANGES_VIEW_KEY = "ade-changes-view";
+/** Story CV6: the file list's share of the space it splits with the diff, remembered. */
+export const CHANGES_SPLIT_KEY = "ade-changes-list-split";
+/** The list's share the first time, and after a double-click on the divider. */
+export const LIST_SPLIT_DEFAULT = 0.4;
+/** About three rows. */
+export const LIST_MIN_PX = 96;
+export const DIFF_MIN_PX = 160;
+/** What one arrow key moves the divider. */
+export const SPLIT_STEP_PX = 16;
+
+/** The list's height for `px` in a `space` it shares with the diff; the diff's minimum wins over the list's. */
+export function clampListPx(px: number, space: number): number {
+  return Math.max(0, Math.min(Math.max(px, LIST_MIN_PX), space - DIFF_MIN_PX));
+}
+
+/** A stored split, or the default when it is missing or not a fraction. */
+export function readSplit(raw: unknown): number {
+  return typeof raw === "number" && raw > 0 && raw < 1 ? raw : LIST_SPLIT_DEFAULT;
+}
+
 /** Left out of the watch, whatever .gitignore says. */
 export const ALWAYS_EXCLUDED = [".git", "node_modules"];
 

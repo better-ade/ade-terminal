@@ -417,6 +417,17 @@ function ptyChannel(paneId: string, term: Terminal): Channel<PtyEvent> {
 const BRACKETED_PASTE = "\x1b[200~";
 
 /**
+ * An SGR mouse report whose coordinates are NaN, such as `ESC[<0;NaN;NaNm`.
+ * xterm 6 builds one when it measures the pointer against an element whose
+ * computed padding is "" (`parseInt("")` is NaN). The app would read it as
+ * typed text ("aN;NaNm"), so it is dropped. The legacy `ESC[M` form never
+ * carries "NaN" text and goes through onBinary, which ADE doesn't forward.
+ */
+export function isMalformedMouseReport(data: string): boolean {
+  return data.startsWith("\x1b[<") && data.includes("NaN");
+}
+
+/**
  * Keys and resizes go to the PTY; app shortcuts pass through to the window's
  * handler. A real key press that answers an agent's prompt is reported to
  * Agent status from here, never from onData: that also carries bytes xterm
@@ -442,6 +453,7 @@ export function wireInput(inst: TerminalInstance) {
     return !isAppShortcut(e);
   });
   inst.term.onData((data) => {
+    if (isMalformedMouseReport(data)) return;
     if (inst.inputHeld?.() && (!data.startsWith("\x1b") || data.startsWith(BRACKETED_PASTE))) return;
     if (inst.ptyId !== null) writePtyInput(inst.ptyId, data);
   });
