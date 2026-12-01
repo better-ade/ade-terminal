@@ -739,6 +739,9 @@ select.bench-input option { background: var(--bg-secondary); color: var(--text-p
 .source-search__list { list-style: none; margin: 4px 0 0; padding: 0; }
 .source-search__hit { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 2px 4px; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: var(--radius-sm); }
 .source-search__hit:hover { background: var(--bg-elevated); color: var(--text-primary); }
+.source-search__scope { margin: 6px 8px 0; padding: 3px 6px; font-size: 11px; background: var(--bg-primary); color: var(--text-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.source-search__repo { margin-top: 6px; padding: 0 4px; font-size: 10px; font-weight: 600; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-tree__repo { font-weight: 600; }
 
 /* The switch's confirm step: a list of what would move, tall enough to scroll. */
 .switch-confirm { width: min(620px, 94vw); }
