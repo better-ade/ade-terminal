@@ -45,7 +45,7 @@ pub struct FileDiff {
 }
 
 /// At most this much of a working-tree file is read, for counting or showing.
-const READ_MAX_BYTES: u64 = 8 * 1024 * 1024;
+pub(crate) const READ_MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// Git's own test for binary: a NUL in the first 8,000 bytes.
 const BINARY_SNIFF_BYTES: usize = 8000;
 /// The ignored entries handed to the watch, at most.

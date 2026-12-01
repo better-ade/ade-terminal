@@ -162,7 +162,7 @@ fn header_path(rest: &str, prefix: &str) -> Option<String> {
 }
 
 /// `@@ -a[,b] +c[,d] @@`: (a, b, c, d).
-fn hunk_header(line: &str) -> Option<(usize, usize, usize, usize)> {
+pub(crate) fn hunk_header(line: &str) -> Option<(usize, usize, usize, usize)> {
     let mut f = line.strip_prefix("@@ ")?.split(' ');
     let range = |s: Option<&str>, sign: char| -> Option<(usize, usize)> {
         let s = s?.strip_prefix(sign)?;

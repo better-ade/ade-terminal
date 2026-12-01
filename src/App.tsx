@@ -37,6 +37,8 @@ const ShortcutsOverlay = lazy(() => import("./components/ShortcutsOverlay"));
 const TabSwitcher = lazy(() => import("./components/TabSwitcher"));
 const ContractsWorkbench = lazy(() => import("./components/ContractsWorkbench"));
 const SourceTab = lazy(() => import("./components/source/SourceTab"));
+// Story CT1: the Code trail tab, and its Monaco, load only when it opens.
+const CodeTrailTab = lazy(() => import("./components/codetrail/CodeTrailTab"));
 
 import { useTabStore, saveSession, loadSession, shownView } from "./stores/tabStore";
 import { tabFolderPtyId } from "./lib/tabDisplay";
@@ -56,6 +58,7 @@ import { startTerminalOpen } from "./lib/terminalOpen";
 import { useAgentStatusToasts } from "./hooks/useAgentStatusToasts";
 import { usePreviewPanel } from "./lib/previewFocus";
 import { openSourceView, OPEN_SOURCE_VIEW_EVENT } from "./lib/sourceTab";
+import { OPEN_CODE_TRAIL_EVENT } from "./lib/codeTrailOpen";
 import { setArtifactHost, OPEN_ARTIFACT_EVENT } from "./lib/artifactLinks";
 
 /** Session auto-save: after a tab/pane change, and periodically. */
@@ -269,10 +272,18 @@ export default function App() {
     // The palette's and the new-tab dialog's "Open source view" (story SV1).
     const onSourceView = () => { void openSourceView(activeCwdRef.current); };
     window.addEventListener(OPEN_SOURCE_VIEW_EVENT, onSourceView);
+    // The palette's and the Changes panel's "Open Code trail" (story CT1): the
+    // active pane's own folder, not its project root.
+    const onCodeTrail = () => {
+      const cwd = activeCwdRef.current;
+      void import("./lib/codeTrail").then(({ openCodeTrail }) => openCodeTrail(cwd));
+    };
+    window.addEventListener(OPEN_CODE_TRAIL_EVENT, onCodeTrail);
     return () => {
       window.removeEventListener("contracts-run", onRun);
       window.removeEventListener("contracts-workbench", onWorkbench);
       window.removeEventListener(OPEN_SOURCE_VIEW_EVENT, onSourceView);
+      window.removeEventListener(OPEN_CODE_TRAIL_EVENT, onCodeTrail);
     };
   }, []);
 
@@ -364,6 +375,10 @@ export default function App() {
                     : activeTab.type === "source" && activeTab.sourceRoot
                     ? <Suspense fallback={null}>
                         <SourceTab key={activeTab.sourceRoot} root={activeTab.sourceRoot} />
+                      </Suspense>
+                    : activeTab.type === "codetrail" && activeTab.trailFolder
+                    ? <Suspense fallback={null}>
+                        <CodeTrailTab key={activeTab.id} tabId={activeTab.id} folder={activeTab.trailFolder} />
                       </Suspense>
                     : <div className="flex flex-col h-full">
                         {/* Shows only while the tab has a sub-terminal. */}

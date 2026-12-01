@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
-import { invoke, Channel } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import { useDragWidth } from "../../hooks/useDragWidth";
 import { SHORTCUTS, matches as isShortcut, shortcutLabel } from "../../lib/shortcuts";
 import { readJson } from "../../lib/storage";
 import {
-  ALWAYS_EXCLUDED, CHANGES_SPLIT_KEY, CHANGES_VIEW_KEY, DIFF_MAX_LINES, LIST_MIN_PX, LIST_SPLIT_DEFAULT, SPLIT_STEP_PX, REFRESH_MS, SEARCH_DEBOUNCE_MS, SEARCH_MAX_MATCHES,
-  clampListPx, createThrottle, isWatchedChange, pathMatches, queryPattern, readSplit, relativeTime, signature, splitPath,
+  CHANGES_SPLIT_KEY, CHANGES_VIEW_KEY, DIFF_MAX_LINES, LIST_MIN_PX, LIST_SPLIT_DEFAULT, SPLIT_STEP_PX, SEARCH_DEBOUNCE_MS, SEARCH_MAX_MATCHES,
+  clampListPx, pathMatches, queryPattern, readSplit, relativeTime, signature, splitPath,
   type ChangedFile, type Changes, type DiffReveal, type FileDiff, type SearchAnswer, type SearchMatch, type SearchOptions,
 } from "../../lib/changes";
 import { openFileFromTerminal } from "../../lib/openFile";
+import { watchRepo } from "../../lib/watchRepo";
+import { requestCodeTrail } from "../../lib/codeTrailOpen";
 import type { TraceTarget } from "../../lib/trace";
 import "./ChangesPanel.css";
 
@@ -16,12 +18,6 @@ import "./ChangesPanel.css";
 const ChangesDiff = lazy(() => import("./ChangesDiff"));
 // Story CV2's Trace pane, and the TypeScript worker it loads, likewise.
 const TracePane = lazy(() => import("../trace/TracePane"));
-
-/** What `watch_directory` sends; only the path matters here. */
-interface WatchEvent {
-  type: "changed" | "created" | "removed" | "error";
-  path?: string;
-}
 
 type ViewMode = "inline" | "split";
 
@@ -143,46 +139,16 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
   useEffect(() => {
     if (!root) return;
     let closed = false;
-    let id: number | null = null;
     const refresh = () => {
       invoke<Changes | null>("changes_status", { dir: root }).then(
         (data) => { if (!closed && data && data.root === rootRef.current) apply(data); },
         () => {},
       );
     };
-    const throttle = createThrottle(refresh, REFRESH_MS);
-    invoke<string[]>("changes_ignored", { root })
-      .catch(() => [] as string[])
-      .then((ignored) => {
-        if (closed) return;
-        const channel = new Channel<WatchEvent>();
-        channel.onmessage = (event) => {
-          if (closed) return;
-          if (event.type === "error") setLive(false);
-          else if (isWatchedChange(root, event.path, ignored)) throttle.poke();
-        };
-        return invoke<number>("watch_directory", {
-          dir: root,
-          extensions: [],
-          withContent: false,
-          exclude: [...ALWAYS_EXCLUDED, ...ignored],
-          onEvent: channel,
-        }).then((watchId) => {
-          if (closed) {
-            invoke("unwatch_directory", { id: watchId }).catch(() => {});
-            return;
-          }
-          id = watchId;
-          setLive(true);
-          // A change between the status and the watch is seen only by asking again.
-          throttle.poke();
-        });
-      })
-      .catch(() => { if (!closed) setLive(false); });
+    const stop = watchRepo(root, refresh, (on) => { if (!closed) setLive(on); });
     return () => {
       closed = true;
-      throttle.cancel();
-      if (id !== null) invoke("unwatch_directory", { id }).catch(() => {});
+      stop();
       setLive(false);
     };
   }, [root, apply]);
@@ -376,6 +342,9 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
         <span className="cv-title">Changes</span>
         <span className="cv-live" data-live={live} title={live ? "Live: follows the working tree" : "Not watching"}>Live</span>
         <div className="cv-spacer" />
+        <button type="button" className="cv-trail-btn" onClick={requestCodeTrail} title="Open Code trail: every repository's changes, each file whole">
+          Code trail
+        </button>
         <div className="cv-toggle" role="group" aria-label="Diff layout">
           <button type="button" aria-pressed={view === "inline"} onClick={() => chooseView("inline")}>Inline</button>
           <button type="button" aria-pressed={view === "split"} onClick={() => chooseView("split")}>Side by side</button>

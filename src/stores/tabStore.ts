@@ -54,11 +54,13 @@ export interface View {
 export interface Tab {
   id: string;
   name: string;
-  type?: "terminal" | "browser" | "editor" | "fleet" | "contracts" | "source";
+  type?: "terminal" | "browser" | "editor" | "fleet" | "contracts" | "source" | "codetrail";
   /** Project root of a contracts workbench tab. */
   contractsRoot?: string;
   /** Project root of a source view tab (story SV1). */
   sourceRoot?: string;
+  /** Folder of a Code trail tab (story CT1): the pane's cwd, canonical. */
+  trailFolder?: string;
   browserUrl?: string;
   editorFilePath?: string;
   /**
@@ -158,6 +160,8 @@ interface TabStore {
   addContractsTab: (root: string) => string;
   /** A read-only source view of a project, one tab per root (story SV1). */
   addSourceTab: (root: string) => string;
+  /** A Code trail of a folder, one tab per canonical folder (story CT1). */
+  addCodeTrailTab: (folder: string) => string;
   addEditorTab: (filePath: string) => string;
   closeTab: (id: string) => void;
   setActiveTab: (id: string) => void;
@@ -403,6 +407,9 @@ export const useTabStore = create<TabStore>((set, get) => {
     addSourceTab: (root) =>
       focusExisting((t) => t.type === "source" && t.sourceRoot === root) ??
       openTab({ name: `Source: ${root.split("/").pop() || root}`, type: "source", sourceRoot: root }),
+    addCodeTrailTab: (folder) =>
+      focusExisting((t) => t.type === "codetrail" && t.trailFolder === folder) ??
+      openTab({ name: `Trail: ${folder.split("/").pop() || folder}`, type: "codetrail", trailFolder: folder }),
 
     addEditorTab: (filePath) =>
       focusExisting((t) => t.type === "editor" && t.editorFilePath === filePath) ??
@@ -424,6 +431,8 @@ export const useTabStore = create<TabStore>((set, get) => {
         import("../hooks/useTerminal").then(({ destroyInstance }) => {
           for (const pane of allTabPanes(tab)) destroyInstance(pane.id, pane.ptyId);
         });
+        // Its readable roots go with it (lazily: Code trail's code loads with its tab).
+        if (tab.type === "codetrail") import("../lib/codeTrail").then(({ closeTrail }) => closeTrail(tab.id));
       }
       const idx = state.tabs.findIndex((t) => t.id === id);
       const newTabs = state.tabs.filter((t) => t.id !== id);
@@ -653,6 +662,7 @@ interface SavedTab {
   previewPath?: string | null;
   contractsRoot?: string;
   sourceRoot?: string;
+  trailFolder?: string;
   color?: string;
   /** Only for a tab with sub-terminals, in viewOrder; absent otherwise. */
   subViews?: SavedView[];
@@ -739,6 +749,7 @@ async function saveSession(): Promise<void> {
         browserUrl: tab.browserUrl,
         contractsRoot: tab.contractsRoot,
         sourceRoot: tab.sourceRoot,
+        trailFolder: tab.trailFolder,
         color: tab.color,
       });
       continue;
@@ -865,7 +876,7 @@ function restoreViews(saved: SavedTab, root: PaneNode): Pick<Tab, "views" | "vie
 }
 
 /** The tab types this release opens; a saved tab of any other type is not restored. */
-const KNOWN_TAB_TYPES = new Set<string | undefined>([undefined, "terminal", "browser", "editor", "fleet", "contracts", "source"]);
+const KNOWN_TAB_TYPES = new Set<string | undefined>([undefined, "terminal", "browser", "editor", "fleet", "contracts", "source", "codetrail"]);
 
 function loadSession(): boolean {
   try {
@@ -882,7 +893,8 @@ function loadSession(): boolean {
         KNOWN_TAB_TYPES.has(saved.type) &&
         (saved.type !== "editor" || saved.editorFilePath) &&
         (saved.type !== "contracts" || saved.contractsRoot) &&
-        (saved.type !== "source" || saved.sourceRoot),
+        (saved.type !== "source" || saved.sourceRoot) &&
+        (saved.type !== "codetrail" || saved.trailFolder),
     );
     const restoredTabs: Tab[] = kept.map((saved) => {
       const root = deserializePaneNode(saved.root);
@@ -896,6 +908,7 @@ function loadSession(): boolean {
         previewPath: saved.previewPath,
         contractsRoot: saved.contractsRoot,
         sourceRoot: saved.sourceRoot,
+        trailFolder: saved.trailFolder,
         color: saved.color,
       };
     });

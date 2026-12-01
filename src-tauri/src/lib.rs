@@ -5,6 +5,7 @@ mod artifact;
 mod changes;
 mod changes_search;
 mod claude_settings;
+mod code_trail;
 mod cli_guard;
 mod cli_rules;
 mod contracts;
@@ -515,6 +516,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(pty::PtyManager::new())
         .manage(watcher::WatcherManager::new())
+        .manage(code_trail::TrailRegistry::default())
         .manage(subagent::SubagentWatcherManager::new())
         // Agent status's endpoint is listening before the first terminal is
         // created, so every PTY gets its variables (or none, if it can't).
@@ -564,6 +566,11 @@ pub fn run() {
             source::source_search,
             source::source_search_roots,
             related_repos::related_repos,
+            code_trail::canonical_dir,
+            code_trail::trail_open,
+            code_trail::trail_close,
+            code_trail::trail_read,
+            code_trail::trail_diff_marks,
             contracts::contracts_detect,
             contracts::contracts_tools,
             contracts::contracts_exec,
