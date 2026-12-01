@@ -9,8 +9,15 @@
  *   vi.mock("@monaco-editor/react", () => import("<path>/monacoStub"));
  * and set `stub.asyncMount = true` to call onMount on a later tick, as the
  * real editor does after Monaco loads.
+ *
+ * The editor mounts in an effect, after its element is in the page, so
+ * `findByTestId("monaco-stub")` can return before `stub.editors` has it
+ * (React flushes the effect on a later task, and in a loaded run the test
+ * goes first). A test that uses the editor next awaits `findMountedEditor()`.
  */
 import { useEffect, useRef } from "react";
+import { expect } from "vitest";
+import { screen, waitFor } from "@testing-library/react";
 
 type Position = { lineNumber: number; column: number };
 type ViewState = { scrollTop: number; position: Position };
@@ -107,6 +114,7 @@ export default function Editor(props: Record<string, unknown>) {
   const editorRef = useRef<FakeEditor | null>(null);
   const propsRef = useRef(props);
   propsRef.current = props;
+  const elRef = useRef<HTMLDivElement | null>(null);
 
   // Mount: the model starts from `value`, else `defaultValue`.
   useEffect(() => {
@@ -118,6 +126,7 @@ export default function Editor(props: Record<string, unknown>) {
       const ed = makeFakeEditor(start);
       editorRef.current = ed;
       stub.editors.push(ed);
+      if (elRef.current) elRef.current.dataset.mounted = "true";
       (p.onMount as ((e: FakeEditor, m: typeof fakeMonaco) => void) | undefined)?.(ed, fakeMonaco);
     };
     if (stub.asyncMount) setTimeout(mount, 0);
@@ -134,5 +143,14 @@ export default function Editor(props: Record<string, unknown>) {
     if (value !== ed.getValue()) ed.setValue(value);
   }, [value]);
 
-  return <div data-testid="monaco-stub" data-language={String(props.language ?? "")} />;
+  return <div ref={elRef} data-testid="monaco-stub" data-language={String(props.language ?? "")} />;
+}
+
+/** The editor element, once every editor in the page has mounted. */
+export async function findMountedEditor(): Promise<HTMLElement> {
+  const el = await screen.findByTestId("monaco-stub");
+  await waitFor(() => {
+    for (const e of screen.getAllByTestId("monaco-stub")) expect(e.dataset.mounted).toBe("true");
+  });
+  return el;
 }

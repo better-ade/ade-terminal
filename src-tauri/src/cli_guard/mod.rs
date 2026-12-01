@@ -1590,37 +1590,79 @@ mod tests {
         s
     }
 
+    /// The unit `classify_is_fast` measures in: one trace of a 16 KB
+    /// generated script ending in a keychain read, timed in the same run.
+    /// Wall-clock limits failed under load (729 ms against 500 ms with the
+    /// rest of `cargo test` running, and on Windows CI); load slows the unit
+    /// as much as the work it measures, so a limit in units holds. About
+    /// 9.5 ms in a debug build on an idle M-series Mac.
+    fn speed_unit() -> Duration {
+        let no_env = |_: &str| None;
+        let tail = "\nsecurity find-generic-password -s x -w\n";
+        let fs = FakeFs::new().file("/w/unit.sh", &(generated_script(16 * 1024 - tail.len()) + tail));
+        let t = Instant::now();
+        let (v, _) = trace("bash unit.sh", &ctx(&fs, &no_env));
+        let took = t.elapsed();
+        assert!(matches!(&v, Verdict::Ask(r) if r.contains("keychain")), "the unit script: {v:?}");
+        took
+    }
+
+    /// Times `work` against the unit, three times each, interleaved, and
+    /// returns the best of each. Load comes in bursts (a test binary starting
+    /// next to this one), so a single unit taken in a quiet moment and a
+    /// single run taken in a burst disagree; the best of three interleaved
+    /// runs is each one's own time with the bursts left out.
+    fn time_in_units<T>(mut work: impl FnMut() -> T) -> (Duration, Duration, T) {
+        let (mut best, mut unit, mut out) = (Duration::MAX, Duration::MAX, None);
+        for _ in 0..3 {
+            unit = unit.min(speed_unit());
+            let t = Instant::now();
+            let got = work();
+            best = best.min(t.elapsed());
+            out = Some(got);
+        }
+        (best, unit, out.unwrap())
+    }
+
+    /// A 256 KB script is 16 units of text: parsing it in linear time takes
+    /// about 16 units, so 32 leaves room for noise and still fails anything
+    /// worse than linear (a quadratic parse takes about 256). In a debug
+    /// build that is about 300 ms, inside the plan's 500 ms, a tenth of the
+    /// 5 s hook timeout. A corpus command gets a tenth of it, the full 4 MB
+    /// read budget twice it, the plan's 50 ms and 1 s in the same ratios.
+    const SCRIPT_UNITS: u32 = 32;
+
     #[test]
     fn classify_is_fast() {
-        // The 200 longest corpus commands: each under 50 ms in a debug build.
+        // The 200 longest corpus commands: each under a tenth of a 256 KB script.
         let fs = gh_fs();
         let mut cmds: Vec<String> = generated().into_iter().map(|(c, _)| c).chain(GH_HAND.iter().map(|(c, _)| c.to_string())).collect();
         cmds.sort_by_key(|c| std::cmp::Reverse(c.len()));
+        let limit = time_in_units(|| ()).1 * SCRIPT_UNITS / 10;
         for c in cmds.iter().take(200) {
             let t = Instant::now();
             verdict(&fs, c);
-            assert!(t.elapsed() < Duration::from_millis(50), "{c:?} took {:?}", t.elapsed());
+            assert!(t.elapsed() < limit, "{c:?} took {:?}, over {limit:?}", t.elapsed());
         }
 
-        // A 256 KB generated script, and one in ltmain.sh's shape: under 500 ms each.
-        // Each ends in a keychain read, which asks without naming gh (so the
-        // disk-text rule stays gentle): the ask shows the whole file was parsed.
+        // A 256 KB generated script, and one in ltmain.sh's shape: under
+        // SCRIPT_UNITS each. Each ends in a keychain read, which asks without
+        // naming gh (so the disk-text rule stays gentle): the ask shows the
+        // whole file was parsed.
         let tail = "\nsecurity find-generic-password -s x -w\n";
         let big = generated_script(256 * 1024 - tail.len()) + tail;
         let lt = bounds::tests::ltmain_shaped(256 * 1024 - tail.len()) + tail;
         assert_eq!((big.len(), lt.len()), (256 * 1024, 256 * 1024));
         let fs = FakeFs::new().file("/w/big.sh", &big).file("/w/ltmain.sh", &lt);
         for cmd in ["bash big.sh", "sh ./ltmain.sh --mode=link"] {
-            let t = Instant::now();
-            let (v, seen) = trace(cmd, &ctx(&fs, &no_env));
-            let took = t.elapsed();
-            eprintln!("{cmd}: {took:?}");
+            let (took, unit, (v, seen)) = time_in_units(|| trace(cmd, &ctx(&fs, &no_env)));
+            eprintln!("{cmd}: {took:?} (unit {unit:?})");
             assert!(matches!(&v, Verdict::Ask(r) if r.contains("keychain")), "{cmd}: {v:?}");
             assert!(seen.is_empty(), "{cmd}: {seen:?}");
-            assert!(took < Duration::from_millis(500), "{cmd} took {took:?}");
+            assert!(took < unit * SCRIPT_UNITS, "{cmd} took {took:?}, over {SCRIPT_UNITS} units of {unit:?}");
         }
 
-        // The full 4 MB read budget, mostly name-scanned: under 1 s.
+        // The full 4 MB read budget, mostly name-scanned: under twice a 256 KB script.
         let head = generated_script(250 * 1024) + "\n. ./scan.sh\n";
         let scan = "# configure-style text naming no guarded bin\n".repeat((4 * 1024 * 1024 - head.len()) / 45);
         assert!(head.len() + scan.len() > 4 * 1024 * 1024 - 64, "{}", head.len() + scan.len());
@@ -1628,12 +1670,10 @@ mod tests {
         let named = format!("{} gh\n", &scan[..scan.len() - 4]);
         for (text, want) in [(&scan, Verdict::NoDecision), (&named, Verdict::Ask(String::new()))] {
             let fs = FakeFs::new().file("/w/head.sh", &head).file("/w/scan.sh", text);
-            let t = Instant::now();
-            let v = verdict(&fs, "source ./head.sh");
-            let took = t.elapsed();
-            eprintln!("4 MB budget: {took:?}");
+            let (took, unit, v) = time_in_units(|| verdict(&fs, "source ./head.sh"));
+            eprintln!("4 MB budget: {took:?} (unit {unit:?})");
             assert_eq!(std::mem::discriminant(&v), std::mem::discriminant(&want), "{v:?}");
-            assert!(took < Duration::from_secs(1), "the 4 MB budget took {took:?}");
+            assert!(took < unit * SCRIPT_UNITS * 2, "the 4 MB budget took {took:?}, over {} units of {unit:?}", SCRIPT_UNITS * 2);
         }
     }
 

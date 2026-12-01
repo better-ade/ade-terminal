@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { render, screen, act, fireEvent, waitFor, within } from "@testing-library/react";
@@ -39,7 +39,7 @@ vi.mock("../../../hooks/useTerminal", () => ({
 Element.prototype.scrollIntoView = vi.fn();
 
 import { invoke } from "@tauri-apps/api/core";
-import { stub } from "../../editor/__tests__/monacoStub";
+import { stub, findMountedEditor } from "../../editor/__tests__/monacoStub";
 import SourceTab from "../SourceTab";
 import CommandPalette from "../../CommandPalette";
 import NewTabDialog from "../../NewTabDialog";
@@ -72,6 +72,15 @@ const TREE: Record<string, unknown[]> = {
   "/r/src": [file("/r/src/lib.rs")],
 };
 let disk: Record<string, ReturnType<typeof head>>;
+
+// The tab loads CodeView and TracePane lazily (sv_budget). The first load in
+// a test process pulls in their modules: about 1 s alone, more in a loaded
+// full `npm test`, past findBy's 1 s wait for the editor or the pane. Loading
+// them here leaves each test the work it is about.
+beforeAll(async () => {
+  await import("../../viewer/CodeView");
+  await import("../../trace/TracePane");
+});
 
 beforeEach(() => {
   stub.reset();
@@ -211,7 +220,7 @@ describe("sv_open_file", () => {
   it("sv_open_file: a click shows the file read-only, highlighted by its language", async () => {
     render(<SourceTab root="/r" />);
     fireEvent.click(await treeItem("main.rs"));
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     expect(calls("read_text_head")[0]).toEqual(["read_text_head", { path: "/r/main.rs", maxBytes: 2097152 }]);
     const last = stub.renders[stub.renders.length - 1];
     expect(last.language).toBe("rust");
@@ -230,7 +239,7 @@ describe("sv_open_file", () => {
     disk["/r/README.md"] = head("", { size: Math.round(3.2 * MiB), binary: true });
     render(<SourceTab root="/r" />);
     fireEvent.click(await treeItem("main.rs"));
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     statusWith("Showing the first 2.0 MB of 48.3 MB.");
 
     fireEvent.click(await treeItem("README.md"));
@@ -267,7 +276,7 @@ describe("sv_search", () => {
     statusWith("2 matches");
 
     fireEvent.click(screen.getByRole("button", { name: "src/lib.rs:30: line 30" }));
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     await waitFor(() => expect(lastEditor().revealed).toEqual([30]));
     expect(lastEditor().positions).toEqual([{ lineNumber: 30, column: 1 }]);
     expect(calls("read_text_head").map((c) => (c[1] as { path: string }).path)).toContain("/r/src/lib.rs");
@@ -317,7 +326,7 @@ describe("sv_follow", () => {
   it("sv_follow: the open file follows live edits and keeps the reader's place", async () => {
     render(<SourceTab root="/r" />);
     fireEvent.click(await treeItem("main.rs"));
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     await waitFor(() => expect(calls("watch_file")).toHaveLength(1));
     expect((calls("watch_file")[0][1] as { path: string }).path).toBe("/r/main.rs");
     expect(calls("watch_directory")).toEqual([]);
@@ -337,7 +346,7 @@ describe("sv_follow", () => {
   it("sv_follow: a deleted file says so over its last content; another file drops the watch", async () => {
     render(<SourceTab root="/r" />);
     fireEvent.click(await treeItem("main.rs"));
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     await waitFor(() => expect(calls("watch_file")).toHaveLength(1));
     delete disk["/r/main.rs"];
     await act(async () => { h.channels[0].onmessage?.({ type: "removed", path: "/r/main.rs" }); });
@@ -365,7 +374,7 @@ describe("tr_entry_points (the source tab, story CV2)", () => {
     render(<SourceTab root="/r" />);
     fireEvent.click(await treeItem("src"));
     fireEvent.click(await treeItem("lib.rs"));
-    await screen.findByTestId("monaco-stub");
+    await findMountedEditor();
     const ed = lastEditor() as unknown as {
       actions: { id: string; label: string; keybindings: number[]; contextMenuGroupId: string; run(): void }[];
       getSelection(): unknown; getModel(): unknown; getPosition(): unknown;
