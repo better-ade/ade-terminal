@@ -76,3 +76,37 @@ describe("ct_fold_ranges", () => {
     expect(() => setHiddenAreas({ setHiddenAreas: () => { throw new Error("gone"); } }, areas)).not.toThrow();
   });
 });
+
+// Story CT2: Open path's parser (op_resolve_order is in
+// src/components/codetrail/__tests__/CodeTrailOpenPath.test.tsx).
+import { parseOpenPath, tailMatches } from "../codeTrail";
+
+describe("op_parse", () => {
+  it("op_parse: path, path:line, path:line:col and stack-trace shapes", () => {
+    expect(parseOpenPath("git.rs:15")).toEqual({ path: "git.rs", line: 15, col: null });
+    expect(parseOpenPath("at src/lib/git.ts:4:9")).toEqual({ path: "src/lib/git.ts", line: 4, col: 9 });
+    expect(parseOpenPath("(apps/api/src/x.ts:10)")).toEqual({ path: "apps/api/src/x.ts", line: 10, col: null });
+    expect(parseOpenPath("C:\\x\\y.ts:3")).toEqual({ path: "C:\\x\\y.ts", line: 3, col: null });
+    expect(parseOpenPath("  src/main.rs  ")).toEqual({ path: "src/main.rs", line: null, col: null });
+    expect(parseOpenPath("/abs/a.ts:7:1")).toEqual({ path: "/abs/a.ts", line: 7, col: 1 });
+  });
+
+  it("op_parse: nothing to open is null; a line of 0 is no line", () => {
+    expect(parseOpenPath("")).toBeNull();
+    expect(parseOpenPath("   ")).toBeNull();
+    expect(parseOpenPath("at ")).toBeNull();
+    expect(parseOpenPath("()")).toBeNull();
+    expect(parseOpenPath("a.ts:0")).toEqual({ path: "a.ts", line: null, col: null });
+  });
+
+  it("op_parse: the suffix match keeps the files sharing the longest tail of folders with the path", () => {
+    const files = ["src/lib/git.rs", "tools/git.rs", "apps/api/src/x.ts", "src/x.ts", "README.md"];
+    expect(tailMatches("git.rs", files)).toEqual(["src/lib/git.rs", "tools/git.rs"]);
+    expect(tailMatches("lib/git.rs", files)).toEqual(["src/lib/git.rs"]);
+    // A path from another checkout: the longest file it ends with wins.
+    expect(tailMatches("/ci/build/apps/api/src/x.ts", files)).toEqual(["apps/api/src/x.ts"]);
+    // Only whole names match: "it.rs" is not "git.rs".
+    expect(tailMatches("it.rs", files)).toEqual([]);
+    expect(tailMatches("C:\\w\\src\\lib\\git.rs", files)).toEqual(["src/lib/git.rs"]);
+  });
+});

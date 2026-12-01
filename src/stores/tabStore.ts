@@ -61,6 +61,8 @@ export interface Tab {
   sourceRoot?: string;
   /** Folder of a Code trail tab (story CT1): the pane's cwd, canonical. */
   trailFolder?: string;
+  /** Repositories added to a Code trail tab (story CT2), re-validated on restore. */
+  trailAdded?: string[];
   browserUrl?: string;
   editorFilePath?: string;
   /**
@@ -162,6 +164,8 @@ interface TabStore {
   addSourceTab: (root: string) => string;
   /** A Code trail of a folder, one tab per canonical folder (story CT1). */
   addCodeTrailTab: (folder: string) => string;
+  /** The roots added to a Code trail tab, saved with it (story CT2). */
+  setTrailAdded: (id: string, roots: string[]) => void;
   addEditorTab: (filePath: string) => string;
   closeTab: (id: string) => void;
   setActiveTab: (id: string) => void;
@@ -410,6 +414,8 @@ export const useTabStore = create<TabStore>((set, get) => {
     addCodeTrailTab: (folder) =>
       focusExisting((t) => t.type === "codetrail" && t.trailFolder === folder) ??
       openTab({ name: `Trail: ${folder.split("/").pop() || folder}`, type: "codetrail", trailFolder: folder }),
+    setTrailAdded: (id, roots) =>
+      set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, trailAdded: roots } : t)) })),
 
     addEditorTab: (filePath) =>
       focusExisting((t) => t.type === "editor" && t.editorFilePath === filePath) ??
@@ -663,6 +669,7 @@ interface SavedTab {
   contractsRoot?: string;
   sourceRoot?: string;
   trailFolder?: string;
+  trailAdded?: string[];
   color?: string;
   /** Only for a tab with sub-terminals, in viewOrder; absent otherwise. */
   subViews?: SavedView[];
@@ -750,6 +757,7 @@ async function saveSession(): Promise<void> {
         contractsRoot: tab.contractsRoot,
         sourceRoot: tab.sourceRoot,
         trailFolder: tab.trailFolder,
+        trailAdded: tab.trailAdded,
         color: tab.color,
       });
       continue;
@@ -909,6 +917,7 @@ function loadSession(): boolean {
         contractsRoot: saved.contractsRoot,
         sourceRoot: saved.sourceRoot,
         trailFolder: saved.trailFolder,
+        trailAdded: saved.trailAdded,
         color: saved.color,
       };
     });

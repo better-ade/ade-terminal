@@ -7,6 +7,80 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useTabStore } from "../stores/tabStore";
 import type { LineArea } from "./monacoHidden";
+import type { RelatedRepos, Repo } from "./relatedRepos";
+
+/**
+ * `trail_open` (story CT2): CT1's repositories, plus the added roots that
+ * passed re-validation and the ones that didn't (shown as "not found").
+ */
+export interface TrailRepos extends RelatedRepos {
+  added: Repo[];
+  addedMissing: string[];
+}
+
+/** `trail_files`: a root's tracked and untracked files, at most 50 000. */
+export interface TrailFiles {
+  files: string[];
+  capped: boolean;
+}
+
+/** What the Open path box was given: a path and, maybe, where in it. */
+export interface OpenPathQuery {
+  path: string;
+  line: number | null;
+  col: number | null;
+}
+
+/**
+ * Parses `path`, `path:line`, `path:line:col` and the stack-trace shapes
+ * `at path:line:col` and `(path:line)`. A Windows drive's colon stays in the
+ * path; a line of 0 is no line. Null when there is no path.
+ */
+export function parseOpenPath(text: string): OpenPathQuery | null {
+  let t = text.trimStart().replace(/^at\s+/, "").trim();
+  if (t.startsWith("(") && t.endsWith(")")) t = t.slice(1, -1).trim();
+  const m = /^(.+?)(?::(\d+)(?::(\d+))?)?$/.exec(t);
+  if (!m) return null;
+  const line = m[2] ? Number(m[2]) : 0;
+  return {
+    path: m[1],
+    line: line > 0 ? line : null,
+    col: line > 0 && m[3] ? Number(m[3]) || null : null,
+  };
+}
+
+const segments = (p: string) => p.replace(/\\/g, "/").split("/").filter((s) => s && s !== ".");
+
+/** How many trailing path segments `file` shares with the typed path's segments. */
+function tailScore(typed: string[], file: string): number {
+  const f = file.split("/");
+  let n = 0;
+  while (n < typed.length && n < f.length && typed[typed.length - 1 - n] === f[f.length - 1 - n]) n++;
+  return n;
+}
+
+/**
+ * The suffix match over several roots' file lists, in root order: the files
+ * sharing the longest tail of whole path segments with `path` (at least the
+ * file name). Several are a choice.
+ */
+export function bestTail(path: string, lists: readonly { root: string; files: readonly string[] }[]): { root: string; path: string }[] {
+  const typed = segments(path);
+  let best = 1;
+  let out: { root: string; path: string }[] = [];
+  for (const { root, files } of lists) {
+    for (const f of files) {
+      const n = tailScore(typed, f);
+      if (n > best) { best = n; out = [{ root, path: f }]; } else if (n === best) out.push({ root, path: f });
+    }
+  }
+  return out;
+}
+
+/** `bestTail` within one file list. */
+export function tailMatches(path: string, files: readonly string[]): string[] {
+  return bestTail(path, [{ root: "", files }]).map((m) => m.path);
+}
 
 /** `trail_diff_marks`: working-tree lines, 1-based inclusive ranges. */
 export interface Marks {

@@ -176,7 +176,7 @@ describe("ct_repo_sections", () => {
   it("ct_repo_sections: own repo + two ACCESS.md repos are three sections in order, with branch and totals", async () => {
     render(<CodeTrailTab tabId="t1" folder="/hub" />);
     await section("api");
-    expect(calls("trail_open")).toEqual([["trail_open", { tabId: "t1", dir: "/hub" }]]);
+    expect(calls("trail_open")).toEqual([["trail_open", { tabId: "t1", dir: "/hub", added: [] }]]);
     const regions = screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"));
     expect(regions).toEqual(["hub", "api", "web", "Opened"]);
     await waitFor(() => expect(header(screen.getByRole("region", { name: "api" }))).toBe("api · dev · 2 files · +6 −3"));

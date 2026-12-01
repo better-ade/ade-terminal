@@ -1,9 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ChangedFile } from "../../lib/changes";
-import { keepRanges, type TrailFile } from "../../lib/codeTrail";
-import type { RelatedRepos } from "../../lib/relatedRepos";
-import { useTabStore } from "../../stores/tabStore";
+import { bestTail, keepRanges, parseOpenPath, type TrailFile, type TrailFiles, type TrailRepos } from "../../lib/codeTrail";
+import { containingRoot, type Repo } from "../../lib/relatedRepos";
+import { matches, SHORTCUTS } from "../../lib/shortcuts";
+import { useTabStore, type PreviewReveal } from "../../stores/tabStore";
 import { Centered, Status } from "../viewer/shared";
 import RepoSections, { type TrailPick } from "./RepoSections";
 import "./CodeTrail.css";
@@ -13,12 +14,21 @@ const CodeView = lazy(() => import("../viewer/CodeView"));
 
 type Loaded = { pick: TrailPick; file: TrailFile } | { pick: TrailPick; error: string };
 type Mode = "changes" | "file";
+type Choice = TrailPick & { label: string; at: At };
+type At = { line: number; col?: number } | null;
 
 /** Files visited in each tab that aren't changed, for this session only. */
 const openedByTab = new Map<string, TrailPick[]>();
 
 const same = (a: TrailPick | null, b: TrailPick | null) => !!a && !!b && a.root === b.root && a.path === b.path;
 const baseName = (p: string) => p.split("/").pop() || p;
+
+/** Updates the tab's saved added roots (story CT2). */
+function saveAdded(tabId: string, change: (roots: string[]) => string[]) {
+  const store = useTabStore.getState();
+  const tab = store.tabs.find((t) => t.id === tabId);
+  if (tab) store.setTrailAdded(tabId, change(tab.trailAdded ?? []));
+}
 
 function lineCount(text: string): number {
   let n = 1;
@@ -31,9 +41,23 @@ function lineCount(text: string): number {
  * repositories (`trail_open`, which registers their roots for this tab id) and
  * their changed files on the left, the picked file whole in the middle with
  * its changes against HEAD marked. Read-only.
+ *
+ * Story CT2 adds the Open path box (⌘P in the tab), which resolves against
+ * the registered roots, and Add repository…, whose folder the backend picks.
  */
 export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder: string }) {
-  const [related, setRelated] = useState<RelatedRepos | null>(null);
+  const [related, setRelated] = useState<TrailRepos | null>(null);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [choices, setChoices] = useState<Choice[] | null>(null);
+  const [pathNote, setPathNote] = useState<string | null>(null);
+  const [reveal, setReveal] = useState<PreviewReveal | null>(null);
+  const box = useRef<HTMLInputElement>(null);
+  // Each root's file list, fetched on the first suffix match, dropped when the
+  // root's watcher reports a change.
+  const fileLists = useRef(new Map<string, TrailFiles>());
+  const resolving = useRef(0);
+  const nonce = useRef(0);
   const [openError, setOpenError] = useState<string | null>(null);
   const [selected, setSelected] = useState<TrailPick | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -48,7 +72,10 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
     let alive = true;
     setRelated(null);
     setOpenError(null);
-    invoke<RelatedRepos>("trail_open", { tabId, dir: folder }).then(
+    fileLists.current.clear();
+    // The roots added before, saved with the tab: the backend checks each again.
+    const added = useTabStore.getState().tabs.find((t) => t.id === tabId)?.trailAdded ?? [];
+    invoke<TrailRepos>("trail_open", { tabId, dir: folder, added }).then(
       (r) => { if (alive) setRelated(r); },
       (err) => { if (alive) setOpenError(String(err)); },
     );
@@ -63,9 +90,15 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
     );
   }, [tabId]);
 
-  const open = useCallback((pick: TrailPick) => {
+  /** Opens `pick`, with its text when it was already read. */
+  const open = useCallback((pick: TrailPick, file?: TrailFile) => {
     setSelected(pick);
-    read(pick);
+    if (file) {
+      ++asked.current;
+      setLoaded({ pick, file });
+    } else {
+      read(pick);
+    }
     setOpened((list) => {
       if (list.some((p) => same(p, pick))) return list;
       const next = [...list, pick];
@@ -78,16 +111,139 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
   // follow the working tree.
   const onStatus = useCallback((root: string, files: ChangedFile[]) => {
     setChangedByRoot((m) => ({ ...m, [root]: new Set(files.map((f) => f.path)) }));
+    // The root's file list may be stale now: here and in the backend.
+    if (fileLists.current.delete(root)) invoke("trail_files_drop", { tabId, root }).catch(() => {});
     const sel = selectedRef.current;
     if (sel && sel.root === root) read(sel);
-  }, [read]);
+  }, [read, tabId]);
 
   const notChanged = useMemo(
     () => opened.filter((p) => !changedByRoot[p.root]?.has(p.path)),
     [opened, changedByRoot],
   );
 
-  const repos = related ? [...(related.own ? [related.own] : []), ...related.repos] : [];
+  const linked = related ? [...(related.own ? [related.own] : []), ...related.repos] : [];
+  const added = related?.added ?? [];
+  const repos = [...linked, ...added];
+  const reposRef = useRef(repos);
+  reposRef.current = repos;
+
+  const filesOf = useCallback(async (root: string): Promise<TrailFiles> => {
+    const have = fileLists.current.get(root);
+    if (have) return have;
+    try {
+      const list = await invoke<TrailFiles>("trail_files", { tabId, root });
+      fileLists.current.set(root, list);
+      return list;
+    } catch {
+      return { files: [], capped: false };
+    }
+  }, [tabId]);
+
+  const go = useCallback((pick: TrailPick, at: At, file?: TrailFile) => {
+    setChoices(null);
+    open(pick, file);
+    if (at) setReveal({ path: `${pick.root}/${pick.path}`, line: at.line, col: at.col, nonce: ++nonce.current });
+  }, [open]);
+
+  /**
+   * Open path: absolute under a registered root, else relative from each
+   * root, else the longest suffix among the roots' files. Several matches at
+   * one step are a choice; none says so.
+   */
+  const resolve = useCallback(async (text: string) => {
+    const q = parseOpenPath(text);
+    if (!q) return;
+    const id = ++resolving.current;
+    const stale = () => id !== resolving.current;
+    setChoices(null);
+    setPathNote(null);
+    const roots = reposRef.current;
+    const label = (p: TrailPick) => `${roots.find((r) => r.root === p.root)?.name ?? p.root}/${p.path}`;
+    const offer = (picks: TrailPick[], files?: TrailFile[]) => {
+      if (picks.length === 1) go(picks[0], at, files?.[0]);
+      else setChoices(picks.map((p) => ({ ...p, label: label(p), at })));
+    };
+    const at: At = q.line ? { line: q.line, col: q.col ?? undefined } : null;
+    const path = q.path.replace(/\\/g, "/");
+    const absolute = path.startsWith("/") || /^[A-Za-z]:\//.test(path);
+    if (absolute) {
+      const root = containingRoot(path, roots.map((r) => r.root));
+      if (root && path.length > root.length + 1) return go({ root, path: path.slice(root.length + 1) }, at);
+    } else {
+      const rel = path.replace(/^(\.\/)+/, "");
+      const found = await Promise.all(roots.map((r) =>
+        invoke<TrailFile>("trail_read", { tabId, root: r.root, path: rel }).then((file) => ({ root: r.root, file }), () => null)));
+      if (stale()) return;
+      const hits = found.filter((h): h is { root: string; file: TrailFile } => h !== null);
+      if (hits.length > 0) return offer(hits.map((h) => ({ root: h.root, path: rel })), hits.map((h) => h.file));
+    }
+    const lists = await Promise.all(roots.map((r) => filesOf(r.root)));
+    if (stale()) return;
+    const picks = bestTail(path, roots.map((r, i) => ({ root: r.root, files: lists[i].files })));
+    if (picks.length > 0) return offer(picks);
+    const capped = roots.filter((_, i) => lists[i].capped).map((r) => r.name);
+    setPathNote(`No file matches ${q.path}${capped.length ? ` (only the first 50,000 files of ${capped.join(", ")} were searched)` : ""}`);
+  }, [tabId, go, filesOf]);
+
+  const onBoxKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void resolve(query);
+    } else if (e.key === "Escape") {
+      setChoices(null);
+      setPathNote(null);
+    }
+  };
+
+  // ⌘P inside the tab is Open path, not the app's palette.
+  const onTabKey = (e: React.KeyboardEvent) => {
+    if (!matches(e, SHORTCUTS.palette)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    box.current?.focus();
+    box.current?.select();
+  };
+
+  const add = () => {
+    setAddError(null);
+    invoke<Repo | null>("trail_add_repo", { tabId }).then(
+      (repo) => {
+        if (!repo) return;
+        setRelated((r) => (r ? { ...r, added: [...r.added, repo] } : r));
+        saveAdded(tabId, (roots) => (roots.includes(repo.root) ? roots : [...roots, repo.root]));
+      },
+      (err) => setAddError(String(err)),
+    );
+  };
+
+  const remove = (repo: Repo) => {
+    const { root } = repo;
+    invoke("trail_remove_repo", { tabId, root }).then(
+      () => {
+        setRelated((r) => (r ? { ...r, added: r.added.filter((a) => a.root !== root) } : r));
+        saveAdded(tabId, (roots) => roots.filter((x) => x !== root));
+        fileLists.current.delete(root);
+        setChoices(null);
+        setOpened((list) => {
+          const next = list.filter((p) => p.root !== root);
+          openedByTab.set(tabId, next);
+          return next;
+        });
+        if (selectedRef.current?.root === root) {
+          setSelected(null);
+          setLoaded(null);
+        }
+      },
+      (err) => setAddError(String(err)),
+    );
+  };
+
+  // A saved root that no longer passes: forgotten here, it was never registered.
+  const forget = (root: string) => {
+    setRelated((r) => (r ? { ...r, addedMissing: r.addedMissing.filter((x) => x !== root) } : r));
+    saveAdded(tabId, (roots) => roots.filter((x) => x !== root));
+  };
   const current = loaded && same(loaded.pick, selected) ? loaded : null;
   const file = current && "file" in current ? current.file : null;
   const foldTo = useMemo(
@@ -99,24 +255,63 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
   };
 
   return (
-    <div className="ct-tab">
+    <div className="ct-tab" onKeyDown={onTabKey}>
       <div className="ct-tab__side">
         <div className="ct-tab__folder" title={folder}>{folder}</div>
         {openError && <Status>Can't open this folder: {openError}</Status>}
-        {related && repos.length === 0 && <Centered>Not a git repository and no ACCESS.md</Centered>}
+        {addError && <div className="ct-sec__note ct-add-error" role="alert">{addError}</div>}
+        {related && repos.length === 0 && (
+          <Centered>
+            <div className="ct-empty">
+              <div>Not a git repository and no ACCESS.md</div>
+              <button type="button" className="ct-add-repo" onClick={add}>Add repository…</button>
+            </div>
+          </Centered>
+        )}
         {related && repos.length > 0 && (
           <RepoSections
-            repos={repos}
+            repos={linked}
+            added={added}
             skipped={related.skipped}
+            missing={related.addedMissing}
             overflow={related.overflow}
             opened={notChanged}
             selected={selected}
             onOpen={open}
             onStatus={onStatus}
+            onAdd={add}
+            onRemove={remove}
+            onForget={forget}
           />
         )}
       </div>
       <div className="ct-tab__main">
+        <div className="ct-tab__tools">
+          <input
+            ref={box}
+            className="ct-open"
+            role="combobox"
+            aria-label="Open path"
+            aria-expanded={!!choices}
+            aria-controls="ct-open-matches"
+            placeholder="Open path: file, file:line, a stack-trace line"
+            spellCheck={false}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={onBoxKey}
+          />
+          {pathNote && <span className="ct-open__note">{pathNote}</span>}
+          {choices && (
+            <ul className="ct-open__choices" id="ct-open-matches" role="listbox" aria-label="Matches">
+              {choices.map((c) => (
+                <li key={`${c.root}\0${c.path}`} role="option" aria-selected={false} tabIndex={-1}
+                  onClick={() => go({ root: c.root, path: c.path }, c.at)}>
+                  {c.label}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
         {selected && (
           <div className="ct-tab__bar">
             <span className="ct-tab__name" title={`${selected.root}/${selected.path}`}>{selected.path}</span>
@@ -140,6 +335,8 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
                 onOpenInTab={openInTab}
                 marks={file.marks}
                 foldTo={foldTo}
+                reveal={reveal}
+                onRevealed={(n) => setReveal((r) => (r && r.nonce === n ? null : r))}
               />
             </Suspense>
           )}

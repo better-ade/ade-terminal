@@ -23,7 +23,7 @@ changes against `HEAD` marked. CT2 to CT4 build on it.
 | Command | Args (JS) | Returns |
 |---|---|---|
 | `canonical_dir` | `{ dir }` | the folder resolved (`fs::canonicalize`); `Err` if missing or not a folder |
-| `trail_open` | `{ tabId, dir }` | `RelatedRepos` (`src/lib/relatedRepos.ts`, SV3's rules); registers `own` + `repos` roots for `tabId`, replacing any earlier list. `skipped` and `overflow` are not registered. Refused (error "Not opened: ...", nothing registered) when home is unknown (`env_home()` None), or `dir` is `~`, holds `~` (`/`, home's parent), or is in a `~/.claude*` folder; an `own` or linked root that is any of these comes back `null` / unlisted, unregistered (`is_home_or_claude`: folders by device+inode; `.claude` prefix any case, checked on the path as given with `.`/`..` folded and on the canonical path; also refused: anything inside where any `~/.claude*` entry leads, so a symlinked `~/.claude` is covered) |
+| `trail_open` | `{ tabId, dir, added }` (CT2; `added` optional) | `TrailRepos` (below); CT1: `RelatedRepos` (`src/lib/relatedRepos.ts`, SV3's rules); registers `own` + `repos` roots for `tabId`, replacing any earlier list. `skipped` and `overflow` are not registered. Refused (error "Not opened: ...", nothing registered) when home is unknown (`env_home()` None), or `dir` is `~`, holds `~` (`/`, home's parent), or is in a `~/.claude*` folder; an `own` or linked root that is any of these comes back `null` / unlisted, unregistered (`is_home_or_claude`: folders by device+inode; `.claude` prefix any case, checked on the path as given with `.`/`..` folded and on the canonical path; also refused: anything inside where any `~/.claude*` entry leads, so a symlinked `~/.claude` is covered) |
 | `trail_close` | `{ tabId }` | nothing; drops the tab's roots |
 | `trail_read` | `{ tabId, root, path }` | `TrailFile` |
 | `trail_diff_marks` | `{ tabId, root, path }` | `Marks` (the same as `trail_read(...).marks`) |
@@ -69,3 +69,46 @@ type TrailFile = { text: string; marks: Marks; truncated: boolean };
   (`src/lib/watchRepo.ts`, the Changes panel's watch extracted: same exclusions and REFRESH_MS throttle), so an event
   refreshes only that section. "not live" shows once its watch fails or reports an error.
 - **Opened**: files visited in this tab that aren't currently changed, kept per tab id for the session only.
+
+## Open path and Add repository (story CT2)
+
+`_bmad-output/initiative-light-db-source/CT2-open-path-and-add-repository.md`.
+
+```ts
+type TrailRepos = RelatedRepos & { added: Repo[]; addedMissing: string[] };   // src/lib/codeTrail.ts
+type TrailFiles = { files: string[]; capped: boolean };
+```
+
+| Command | Args (JS) | Returns |
+|---|---|---|
+| `trail_open` | `{ tabId, dir, added?: string[] }` | `TrailRepos`. Registers CT1's roots, then each `added` root that passes `check_added` (exact: the folder must be its repository's top level). One already registered is skipped silently; one that fails is not registered and comes back in `addedMissing`, as given |
+| `trail_add_repo` | `{ tabId }` | `Repo` or `null` (dialog cancelled). The backend opens the native folder dialog (`tauri_plugin_dialog`, `blocking_pick_folder`); the webview never names the path. Registers the picked folder's top level (`rev-parse --show-toplevel`) after `check_added`. Errors: "This Code trail is not open", "Not a directory: X", "Not a git repository: X", "Not added: X is home, holds home, or is a ~/.claude folder", "Not added: X: home is unknown...", "Already in this Code trail: root" |
+| `trail_remove_repo` | `{ tabId, root }` | nothing; unregisters an added root (not a linked one: "Not an added repository: root") and drops its file index. Reads on it are then refused |
+| `trail_files` | `{ tabId, root }` | `TrailFiles`: `git ls-files --cached --others --exclude-standard -z`, sorted, deduplicated, at most `FILES_MAX` (50 000; `capped` says more existed). Registered roots only. Cached per tab per root |
+| `trail_files_drop` | `{ tabId, root }` | nothing; forgets that root's cached `trail_files`. Registered roots only |
+
+- `check_added` (`code_trail.rs`) reuses CT1's `is_home_or_claude` on the path as given, its canonical form, and its
+  top level; and `related_repos::toplevel` / `repo_at` (now `pub(crate)`), not copies.
+- **`added` comes from the webview** (the tab's saved list). It is re-checked with the same rules, and `dir` already
+  lets the webview register any folder's repository under those rules, so it grants nothing `dir` doesn't. Only
+  `trail_add_repo` registers a path the webview never saw before; it takes no path.
+- The tab saves its added roots as `Tab.trailAdded` / `SavedTab.trailAdded` (`setTrailAdded(id, roots)`), sends them
+  to `trail_open` on every open, and shows `addedMissing` as dimmed "not found: <root>" (`.ct-sec--missing`) with a ✕
+  that forgets it (no backend call: it was never registered). Added sections follow the linked ones and have a ✕
+  ("Remove <name>") that calls `trail_remove_repo`, drops the root from `trailAdded`, Opened and the open file.
+- "Add repository…" is in the sections header and in the empty state ("Not a git repository and no ACCESS.md").
+
+### Open path
+
+- A box (`combobox` "Open path") at the top of the file column; ⌘P (the palette key, `SHORTCUTS.palette`) anywhere in
+  the tab focuses it and does not reach the app's palette.
+- `parseOpenPath(text)` (`src/lib/codeTrail.ts`): `path`, `path:line`, `path:line:col`, `at path:line:col`,
+  `(path:line)`, a Windows drive's colon kept; a line of 0 is no line. `null` when nothing is left.
+- Resolution, in order, over the registered roots (linked then added): an absolute path under a root (longest root
+  wins, `containingRoot`); else, for a relative path, a `trail_read` of it in each root; else the suffix match
+  `bestTail(path, lists)`: the files sharing the longest tail of whole path segments (at least the name) with the
+  typed path, across all roots in order. Several at one step are a choice (`listbox` "Matches", `<repo name>/<path>`);
+  none says "No file matches <path>" (plus which roots' lists were capped). A line given lands there (`CodeView`'s
+  `reveal`).
+- The tab fetches a root's `trail_files` on its first suffix match and keeps it; when that root's section refreshes
+  (its watcher saw a change) the tab forgets it and calls `trail_files_drop`, so the next match lists it again.
