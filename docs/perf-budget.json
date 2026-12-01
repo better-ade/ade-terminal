@@ -31,6 +31,8 @@
     "pdfjs-dist",
     "mammoth",
     "src/components/artifact/",
-    "src/lib/artifactViewer.ts"
+    "src/lib/artifactViewer.ts",
+    "src/components/codetrail/",
+    "src/lib/codeTrail.ts"
   ]
 }

@@ -224,7 +224,8 @@ describe("cv_budget (the static half; npm run perf:check is the gate)", () => {
   });
 
   it("the panel invokes only the CV1 commands, CV3's search and the watch", () => {
-    const panel = read("components/changes/ChangesPanel.tsx");
+    // The watch lives in lib/watchRepo.ts, shared with CT1's Code trail.
+    const panel = read("components/changes/ChangesPanel.tsx") + read("lib/watchRepo.ts");
     const invoked = [...panel.matchAll(/invoke(?:<[^>]*>)?\("([a-z_]+)"/g)].map((m) => m[1]);
     expect(new Set(invoked)).toEqual(new Set(["changes_status", "changes_ignored", "changes_diff", "changes_search", "watch_directory", "unwatch_directory"]));
   });

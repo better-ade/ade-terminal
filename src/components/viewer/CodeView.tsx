@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { editor as monacoEditor } from "monaco-editor";
 import MonacoWrapper from "../editor/MonacoWrapper";
 import { formatSize, PANEL_TEXT_MAX_BYTES, type TextHead } from "../../lib/textHead";
 import type { PreviewReveal } from "../../stores/tabStore";
 import { Status } from "./shared";
 import type { PickedSymbol } from "../../lib/traceAction";
+import { hiddenAreas, marksToDecorations, type Marks } from "../../lib/codeTrail";
+import { setHiddenAreas } from "../../lib/monacoHidden";
 
 /** Lines in `text`, counted without building an array of a 2 MiB string. */
 function lineCount(text: string): number {
@@ -32,6 +35,8 @@ export default function CodeView({
   onFocused,
   onOpenInTab,
   onTrace,
+  marks,
+  foldTo,
 }: {
   path: string;
   head: TextHead;
@@ -46,6 +51,10 @@ export default function CodeView({
   onOpenInTab: () => void;
   /** Story CV2: the source tab's Trace action. The side panel leaves it out. */
   onTrace?: (symbol: PickedSymbol) => void;
+  /** Story CT1: the file's changes against HEAD, as gutter marks. */
+  marks?: Marks;
+  /** Story CT1: the line ranges to keep; the rest is folded away. Absent: the whole file. */
+  foldTo?: [number, number][] | null;
 }) {
   const name = path.split("/").pop() || path;
   const mine = reveal && reveal.path === path ? reveal : undefined;
@@ -56,6 +65,21 @@ export default function CodeView({
     const past = head.truncated && mine.line > lineCount(head.text) ? mine.line : null;
     setPastShown({ nonce: mine.nonce, line: past });
   }
+
+  // Story CT1: marks and folding, applied to the editor once it has mounted.
+  const [editor, setEditor] = useState<monacoEditor.IStandaloneCodeEditor | null>(null);
+  const text = head.text;
+  useEffect(() => {
+    if (!editor || !marks || typeof editor.createDecorationsCollection !== "function") return;
+    const lines = editor.getModel()?.getLineCount() ?? lineCount(text);
+    const collection = editor.createDecorationsCollection(marksToDecorations(marks, lines));
+    return () => collection.clear();
+  }, [editor, marks, text]);
+  useEffect(() => {
+    if (!editor || foldTo === undefined) return;
+    const lines = editor.getModel()?.getLineCount() ?? lineCount(text);
+    setHiddenAreas(editor, hiddenAreas(foldTo, lines));
+  }, [editor, foldTo, text]);
 
   if (head.binary) {
     return <Status>Binary file ({formatSize(head.size)}), not shown.</Status>;
@@ -119,6 +143,7 @@ export default function CodeView({
           onRevealed={onRevealed}
           ariaLabel={`${name}, read-only`}
           onTrace={onTrace}
+          onEditor={marks || foldTo !== undefined ? setEditor : undefined}
         />
       </div>
     </div>

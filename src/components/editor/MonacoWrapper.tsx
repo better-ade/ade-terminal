@@ -66,6 +66,8 @@ interface MonacoWrapperProps {
   onRevealed?: (nonce: number) => void;
   /** Story CV2: given at mount, the editor gets the Trace action (⌥⇧H, context menu). */
   onTrace?: (symbol: PickedSymbol) => void;
+  /** Story CT1: the editor once mounted, for CodeView's marks and folding. */
+  onEditor?: (editor: monacoEditor.IStandaloneCodeEditor) => void;
 }
 
 const BASE_OPTIONS = {
@@ -114,6 +116,7 @@ export default function MonacoWrapper({
   reveal,
   onRevealed,
   onTrace,
+  onEditor,
 }: MonacoWrapperProps) {
   const editorRef = useRef<monacoEditor.IStandaloneCodeEditor | null>(null);
   const language = detectLanguage(filePath);
@@ -140,6 +143,8 @@ export default function MonacoWrapper({
   onRevealedRef.current = onRevealed;
   const onTraceRef = useRef(onTrace);
   onTraceRef.current = onTrace;
+  const onEditorRef = useRef(onEditor);
+  onEditorRef.current = onEditor;
   // The nonce last applied: a reveal is applied once, never again on a reload.
   const appliedNonce = useRef<number | null>(null);
 
@@ -176,6 +181,7 @@ export default function MonacoWrapper({
     }
     if (onTraceRef.current) addTraceAction(editor, monaco, (sym) => onTraceRef.current?.(sym));
     applyReveal();
+    onEditorRef.current?.(editor);
     if (autoFocusRef.current) {
       editor.focus();
       onFocusedRef.current?.();

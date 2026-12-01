@@ -1,0 +1,43 @@
+/* Story CT1: the Code trail tab. Loaded with the tab. */
+.ct-tab { display: flex; height: 100%; min-height: 0; background: var(--bg-primary); }
+.ct-tab__side { width: 300px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; overflow: auto; border-right: 1px solid var(--border); background: var(--bg-secondary); }
+.ct-tab__folder { padding: 8px 10px 4px; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-tab__main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.ct-tab__bar { display: flex; align-items: center; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--text-muted); flex-shrink: 0; }
+.ct-tab__name { flex: 1; min-width: 0; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-tab__toggle { display: flex; gap: 2px; flex-shrink: 0; }
+.ct-tab__toggle button { background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px 8px; font-size: 11px; color: var(--text-secondary); cursor: pointer; }
+.ct-tab__toggle button[aria-pressed="true"] { color: var(--text-primary); background: var(--bg-tertiary, var(--bg-secondary)); }
+.ct-tab__body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+.ct-sections { display: flex; flex-direction: column; padding-bottom: 8px; }
+.ct-sec { border-top: 1px solid var(--border); }
+.ct-sec__toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px; background: none; border: none; text-align: left; font-size: 11px; color: var(--text-secondary); cursor: pointer; }
+.ct-sec__toggle::before { content: "▾"; color: var(--text-muted); }
+.ct-sec__toggle[aria-expanded="false"]::before { content: "▸"; }
+.ct-sec__head { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-sec__notlive { color: var(--text-muted); flex-shrink: 0; }
+.ct-sec__title { padding: 6px 10px; font-size: 11px; color: var(--text-secondary); }
+.ct-sec__note { padding: 2px 10px 4px 24px; font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-add { color: var(--green); }
+.ct-del { color: var(--red); }
+
+.ct-file { display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 3px 10px 3px 24px; background: none; border: none; text-align: left; font-size: 12px; color: var(--text-primary); cursor: pointer; }
+.ct-file:hover { background: var(--bg-hover, rgba(255, 255, 255, 0.04)); }
+.ct-file[aria-current="true"] { background: var(--bg-active, rgba(124, 143, 255, 0.12)); }
+.ct-file__st { font-family: var(--font-mono); font-size: 10px; width: 10px; flex-shrink: 0; }
+.ct-st-M { color: var(--yellow); }
+.ct-st-A { color: var(--green); }
+.ct-st-D { color: var(--red); }
+.ct-file__name { flex-shrink: 0; }
+.ct-file__dir { flex: 1; min-width: 0; font-size: 10px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-file__ct { flex-shrink: 0; font-family: var(--font-mono); font-size: 10px; }
+
+/* Gutter marks (Monaco's linesDecorationsClassName). */
+.ct-mark { margin-left: 3px; width: 3px !important; }
+.ct-mark-added { background: var(--green); }
+.ct-mark-changed { background: var(--yellow); }
+.ct-mark-removed { border-bottom: 3px solid var(--red); height: 0 !important; margin-top: auto; }
+.ct-mark-removed-above { border-top: 3px solid var(--red); height: 0 !important; }
+.ct-mark-removed-line { background: var(--red); }
+.ct-line-removed { background: var(--red-subtle); }
