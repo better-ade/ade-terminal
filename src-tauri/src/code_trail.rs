@@ -467,7 +467,10 @@ mod tests {
         let home = parent.join("home");
         std::fs::create_dir_all(&home).unwrap();
         let reg = TrailRegistry::default();
-        for (tab, dir) in [("a1", PathBuf::from("/")), ("a2", parent.clone()), ("a3", home.join(".."))] {
+        // The root of home's own volume (`/`, or `C:\` on Windows, where `/` is
+        // the current drive's root and may not hold home).
+        let root = home.ancestors().last().unwrap().to_path_buf();
+        for (tab, dir) in [("a1", root), ("a2", parent.clone()), ("a3", home.join(".."))] {
             let err = reg.open(tab, &dir, Some(&home)).expect_err(tab);
             assert!(err.contains("Not opened"), "{tab}: {err}");
         }

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
@@ -40,9 +40,16 @@ vi.mock("../../../hooks/useTerminal", () => ({
 Element.prototype.scrollIntoView = vi.fn();
 
 import { invoke } from "@tauri-apps/api/core";
-import { stub } from "../../editor/__tests__/monacoStub";
+import { stub, findMountedEditor } from "../../editor/__tests__/monacoStub";
 import CodeTrailTab from "../CodeTrailTab";
 import CommandPalette from "../../CommandPalette";
+
+// CodeTrailTab loads CodeView with React.lazy. Under a loaded full `npm test`
+// the first test to open a file pays the module load, past waitFor's 1 s.
+// Loading it here leaves each test the work it is about (as FT1 does).
+beforeAll(async () => {
+  await import("../../viewer/CodeView");
+});
 import { openCodeTrail } from "../../../lib/codeTrail";
 import { OPEN_CODE_TRAIL_EVENT } from "../../../lib/codeTrailOpen";
 import { useTabStore, saveSession, loadSession } from "../../../stores/tabStore";
@@ -210,7 +217,8 @@ describe("ct_repo_sections", () => {
     const api = await section("api");
     fireEvent.click(await within(api).findByText("a.rs"));
     await waitFor(() => expect(calls("trail_read")).toEqual([["trail_read", { tabId: "t1", root: "/code/api", path: "src/a.rs" }]]));
-    await waitFor(() => expect(stub.editors.length).toBe(1));
+    await findMountedEditor();
+    expect(stub.editors).toHaveLength(1);
     expect(stub.editors[0].getValue()).toBe("L1\nL2\nN1\nL3\n");
   });
 
