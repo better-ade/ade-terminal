@@ -15,7 +15,7 @@ use std::sync::Mutex;
 use crate::changes::{count_lines, is_binary, READ_MAX_BYTES};
 use crate::changes_search::hunk_header;
 use crate::git::{self, GIT};
-use crate::related_repos::{related_in, RelatedRepos};
+use crate::related_repos::{is_home_or_claude, related_in, RelatedRepos};
 
 /// The git subcommands CT1's reads run (CV1's list). `ct_read_only` checks it.
 #[cfg(test)]
@@ -202,7 +202,14 @@ impl TrailRegistry {
         if !dir.is_dir() {
             return Err(format!("Not a directory: {}", dir.display()));
         }
-        let related = related_in(dir, home);
+        let real = std::fs::canonicalize(dir).map_err(|e| format!("Failed to resolve {}: {e}", dir.display()))?;
+        if is_home_or_claude(&real, home) {
+            return Err(format!("Not opened: {} is home or a ~/.claude folder", dir.display()));
+        }
+        let mut related = related_in(&real, home);
+        if related.own.as_ref().is_some_and(|own| is_home_or_claude(Path::new(&own.root), home)) {
+            related.own = None;
+        }
         let roots = related.own.iter().chain(related.repos.iter()).map(|r| PathBuf::from(&r.root)).collect();
         self.roots.lock().unwrap_or_else(|e| e.into_inner()).insert(tab_id.to_string(), roots);
         Ok(related)
@@ -343,6 +350,83 @@ mod tests {
         assert!(reg.read("t3", &root, "a.txt").is_err());
         std::fs::remove_dir_all(dir).ok();
         std::fs::remove_dir_all(other).ok();
+    }
+
+    fn commit_one(dir: &Path) {
+        sh_git(dir, &["init", "-q", "-b", "main"]);
+        write(dir, "a.txt", TEN);
+        sh_git(dir, &["add", "-A"]);
+        sh_git(dir, &["commit", "-q", "-m", "first"]);
+    }
+
+    #[test]
+    fn ct_registry_excludes_home() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let home = temp("home");
+        let reg = TrailRegistry::default();
+        let refused = |tab: &str, dir: &Path| {
+            let err = reg.open(tab, dir, Some(&home)).unwrap_err();
+            assert!(err.contains("Not opened"), "{tab}: {err}");
+        };
+        // Home itself, also spelled with a trailing `/.`: refused.
+        refused("h1", &home);
+        refused("h2", &home.join("."));
+        // A folder in ~/.claude, in ~/.claude-work, and in ~/.CLAUDE (the same
+        // folder as ~/.claude on a case-insensitive volume; refused on any).
+        for (tab, rel) in [("h3", ".claude/x"), ("h4", ".claude-work/x"), ("h5", ".CLAUDE/x")] {
+            std::fs::create_dir_all(home.join(rel)).unwrap();
+            refused(tab, &home.join(rel));
+        }
+        // A git repository inside ~/.claude: refused, nothing registered.
+        let inside = home.join(".claude/repo");
+        std::fs::create_dir_all(&inside).unwrap();
+        commit_one(&inside);
+        refused("h6", &inside);
+        for tab in ["h1", "h2", "h3", "h4", "h5", "h6"] {
+            assert!(reg.read(tab, &s(&inside), "a.txt").is_err());
+            assert!(reg.read(tab, &s(&home), "a.txt").is_err());
+        }
+        // A normal repository outside home still opens and reads.
+        let dir = repo("home-normal");
+        let related = reg.open("ok", &dir, Some(&home)).unwrap();
+        let root = related.own.expect("its own repository").root;
+        assert_eq!(reg.read("ok", &root, "a.txt").unwrap().text, TEN);
+        std::fs::remove_dir_all(home).ok();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn ct_registry_own_home_or_claude_not_registered() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        // Home is a git repository (dotfiles): a folder in it opens, but its
+        // own repository (home) is neither listed nor registered.
+        let home = temp("home-own");
+        commit_one(&home);
+        std::fs::create_dir_all(home.join("notes")).unwrap();
+        let reg = TrailRegistry::default();
+        let related = reg.open("o1", &home.join("notes"), Some(&home)).unwrap();
+        assert!(related.own.is_none());
+        assert!(reg.read("o1", &s(&home), "a.txt").is_err());
+
+        // A folder outside home whose git top level is inside ~/.CLAUDE (a
+        // `.git` file pointing at a repository with core.worktree set there).
+        let inside = home.join(".CLAUDE/repo");
+        std::fs::create_dir_all(&inside).unwrap();
+        commit_one(&inside);
+        let outside = temp("home-own-out");
+        std::fs::write(outside.join(".git"), format!("gitdir: {}\n", inside.join(".git").display())).unwrap();
+        sh_git(&inside, &["config", "core.worktree", &s(&inside)]);
+        let related = reg.open("o2", &outside, Some(&home)).unwrap();
+        assert!(related.own.is_none(), "{:?}", related.own);
+        assert!(reg.read("o2", &s(&inside), "a.txt").is_err());
+        std::fs::remove_dir_all(home).ok();
+        std::fs::remove_dir_all(outside).ok();
     }
 
     #[test]

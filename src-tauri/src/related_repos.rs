@@ -117,18 +117,40 @@ fn repo_at(root: &Path) -> Repo {
     }
 }
 
-/// `~` itself, or a `~/.claude*` folder (or anything inside one): never listed.
-fn is_home_or_claude(p: &Path, home: Option<&Path>) -> bool {
+/// `~` itself, or a `~/.claude*` folder (or anything inside one): never listed,
+/// never opened. Home is matched by identity (device and inode) on each of
+/// `p`'s ancestors, so no spelling of it (case, git's top level) slips past,
+/// and the `.claude` prefix is matched without regard to case, so `~/.CLAUDE`
+/// is caught on a case-insensitive volume (and refused on any).
+pub(crate) fn is_home_or_claude(p: &Path, home: Option<&Path>) -> bool {
     let Some(home) = home else { return false };
     let home = canonical(home);
     let p = canonical(p);
-    if p == home {
-        return true;
+    let mut child: Option<&std::ffi::OsStr> = None;
+    for a in p.ancestors() {
+        if same_dir(a, &home) {
+            return child.is_none_or(|name| name.to_string_lossy().to_lowercase().starts_with(".claude"));
+        }
+        child = a.file_name();
     }
-    p.strip_prefix(&home)
-        .ok()
-        .and_then(|rest| rest.components().next())
-        .is_some_and(|first| first.as_os_str().to_string_lossy().starts_with(".claude"))
+    false
+}
+
+/// `a` and `b` are one folder: the same device and inode where both exist,
+/// else the same path, compared without case on a platform without inodes.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(x), Ok(y)) = (std::fs::metadata(a), std::fs::metadata(b)) {
+            return x.dev() == y.dev() && x.ino() == y.ino();
+        }
+        a == b
+    }
+    #[cfg(not(unix))]
+    {
+        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    }
 }
 
 /// A cell as a path: `~` expanded with `home`, a relative path against `base`.
