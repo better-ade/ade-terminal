@@ -23,7 +23,7 @@ changes against `HEAD` marked. CT2 to CT4 build on it.
 | Command | Args (JS) | Returns |
 |---|---|---|
 | `canonical_dir` | `{ dir }` | the folder resolved (`fs::canonicalize`); `Err` if missing or not a folder |
-| `trail_open` | `{ tabId, dir }` | `RelatedRepos` (`src/lib/relatedRepos.ts`, SV3's rules); registers `own` + `repos` roots for `tabId`, replacing any earlier list. `skipped` and `overflow` are not registered. Refused (error "Not opened: ...", nothing registered) when the canonical `dir` is `~` or is in a `~/.claude*` folder; an `own` that is `~` or in one comes back `null`, unregistered (`is_home_or_claude`: home by device+inode, `.claude` prefix case-insensitive) |
+| `trail_open` | `{ tabId, dir }` | `RelatedRepos` (`src/lib/relatedRepos.ts`, SV3's rules); registers `own` + `repos` roots for `tabId`, replacing any earlier list. `skipped` and `overflow` are not registered. Refused (error "Not opened: ...", nothing registered) when home is unknown (`env_home()` None), or `dir` is `~`, holds `~` (`/`, home's parent), or is in a `~/.claude*` folder; an `own` or linked root that is any of these comes back `null` / unlisted, unregistered (`is_home_or_claude`: folders by device+inode; `.claude` prefix any case, checked on the path as given with `.`/`..` folded and on the canonical path; also refused: anything inside where any `~/.claude*` entry leads, so a symlinked `~/.claude` is covered) |
 | `trail_close` | `{ tabId }` | nothing; drops the tab's roots |
 | `trail_read` | `{ tabId, root, path }` | `TrailFile` |
 | `trail_diff_marks` | `{ tabId, root, path }` | `Marks` (the same as `trail_read(...).marks`) |

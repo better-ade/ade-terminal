@@ -202,9 +202,12 @@ impl TrailRegistry {
         if !dir.is_dir() {
             return Err(format!("Not a directory: {}", dir.display()));
         }
+        if home.is_none() {
+            return Err(format!("Not opened: {}: home is unknown, so it cannot be checked", dir.display()));
+        }
         let real = std::fs::canonicalize(dir).map_err(|e| format!("Failed to resolve {}: {e}", dir.display()))?;
-        if is_home_or_claude(&real, home) {
-            return Err(format!("Not opened: {} is home or a ~/.claude folder", dir.display()));
+        if is_home_or_claude(dir, home) || is_home_or_claude(&real, home) {
+            return Err(format!("Not opened: {} is home, holds home, or is a ~/.claude folder", dir.display()));
         }
         let mut related = related_in(&real, home);
         if related.own.as_ref().is_some_and(|own| is_home_or_claude(Path::new(&own.root), home)) {
@@ -280,6 +283,14 @@ mod tests {
         std::fs::canonicalize(&dir).unwrap()
     }
 
+    /// A fake home for tests that are not about home: an empty folder of its
+    /// own in the temp folder, never removed (tests share it).
+    fn fh() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ade-ct1-fakehome-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     fn has_git() -> bool {
         Command::new("git").arg("--version").output().is_ok_and(|o| o.status.success())
     }
@@ -327,7 +338,7 @@ mod tests {
         let dir = repo("registry");
         let other = repo("registry-other");
         let reg = TrailRegistry::default();
-        let related = reg.open("t1", &dir, None).unwrap();
+        let related = reg.open("t1", &dir, Some(&fh())).unwrap();
         let root = related.own.expect("its own repository").root;
         assert_eq!(std::fs::canonicalize(&root).unwrap(), dir);
 
@@ -346,7 +357,7 @@ mod tests {
         assert!(reg.read("t1", &root, "a.txt").is_err());
         assert!(reg.diff_marks("t1", &root, "a.txt").is_err());
         // A folder that is not one is refused, and registers nothing.
-        assert!(reg.open("t3", &dir.join("missing"), None).is_err());
+        assert!(reg.open("t3", &dir.join("missing"), Some(&fh())).is_err());
         assert!(reg.read("t3", &root, "a.txt").is_err());
         std::fs::remove_dir_all(dir).ok();
         std::fs::remove_dir_all(other).ok();
@@ -374,12 +385,18 @@ mod tests {
         // Home itself, also spelled with a trailing `/.`: refused.
         refused("h1", &home);
         refused("h2", &home.join("."));
-        // A folder in ~/.claude, in ~/.claude-work, and in ~/.CLAUDE (the same
-        // folder as ~/.claude on a case-insensitive volume; refused on any).
-        for (tab, rel) in [("h3", ".claude/x"), ("h4", ".claude-work/x"), ("h5", ".CLAUDE/x")] {
+        // A folder in ~/.claude and in ~/.claude-work: refused.
+        for (tab, rel) in [("h3", ".claude/x"), ("h4", ".claude-work/x")] {
             std::fs::create_dir_all(home.join(rel)).unwrap();
             refused(tab, &home.join(rel));
         }
+        // A folder in ~/.CLAUDE, in a fresh home with no ~/.claude, so the
+        // folder is new on a case-insensitive volume too: the case match decides.
+        let upper = temp("home-upper");
+        std::fs::create_dir_all(upper.join(".CLAUDE/x")).unwrap();
+        let err = reg.open("h5", &upper.join(".CLAUDE/x"), Some(&upper)).unwrap_err();
+        assert!(err.contains("Not opened"), "h5: {err}");
+        std::fs::remove_dir_all(upper).ok();
         // A git repository inside ~/.claude: refused, nothing registered.
         let inside = home.join(".claude/repo");
         std::fs::create_dir_all(&inside).unwrap();
@@ -395,6 +412,95 @@ mod tests {
         let root = related.own.expect("its own repository").root;
         assert_eq!(reg.read("ok", &root, "a.txt").unwrap().text, TEN);
         std::fs::remove_dir_all(home).ok();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// `~/.claude` is a symlink to a repository elsewhere (as stow sets up):
+    /// the link, a path through it, and its target are all refused, and the
+    /// target is never registered.
+    #[cfg(unix)]
+    #[test]
+    fn ct_registry_refuses_claude_symlink() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let base = temp("link");
+        let home = base.join("home");
+        let target = base.join("dotfiles/claude");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(target.join("sub")).unwrap();
+        commit_one(&target);
+        std::os::unix::fs::symlink("../dotfiles/claude", home.join(".claude")).unwrap();
+        let reg = TrailRegistry::default();
+        for (tab, dir) in [
+            ("l1", home.join(".claude")),
+            ("l2", home.join(".claude/sub")),
+            ("l3", target.clone()),
+            ("l4", target.join("sub")),
+            ("l5", home.join("x/../.claude")),
+        ] {
+            let _ = std::fs::create_dir_all(home.join("x"));
+            let err = reg.open(tab, &dir, Some(&home)).expect_err(tab);
+            assert!(err.contains("Not opened"), "{tab}: {err}");
+            assert!(reg.read(tab, &s(&target), "a.txt").is_err(), "{tab}: the target is registered");
+        }
+        // A hub elsewhere whose ACCESS.md names the target: not listed.
+        let hub = temp("link-hub");
+        write(&hub, "ACCESS.md", &format!("## Code\n| Repo | Checkout |\n|---|---|\n| x | {} |\n", target.display()));
+        let related = reg.open("l6", &hub, Some(&home)).unwrap();
+        assert!(related.repos.is_empty(), "{:?}", related.repos);
+        assert!(reg.read("l6", &s(&target), "a.txt").is_err());
+        std::fs::remove_dir_all(base).ok();
+        std::fs::remove_dir_all(hub).ok();
+    }
+
+    /// A folder that holds home (`/`, home's parent) is refused as `dir`, as
+    /// `own`, and as a linked root.
+    #[test]
+    fn ct_registry_refuses_home_ancestors() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let parent = temp("anc");
+        let home = parent.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let reg = TrailRegistry::default();
+        for (tab, dir) in [("a1", PathBuf::from("/")), ("a2", parent.clone()), ("a3", home.join(".."))] {
+            let err = reg.open(tab, &dir, Some(&home)).expect_err(tab);
+            assert!(err.contains("Not opened"), "{tab}: {err}");
+        }
+        // Home's parent is a git repository: a folder in it beside home opens,
+        // but its own repository (home's parent) is not registered.
+        commit_one(&parent);
+        std::fs::create_dir_all(parent.join("side")).unwrap();
+        let related = reg.open("a4", &parent.join("side"), Some(&home)).unwrap();
+        assert!(related.own.is_none(), "{:?}", related.own);
+        assert!(reg.read("a4", &s(&parent), "a.txt").is_err());
+        // A hub elsewhere whose ACCESS.md names home's parent: not listed.
+        let hub = temp("anc-hub");
+        write(&hub, "ACCESS.md", &format!("## Code\n| Repo | Checkout |\n|---|---|\n| x | {} |\n", parent.display()));
+        let related = reg.open("a5", &hub, Some(&home)).unwrap();
+        assert!(related.repos.is_empty(), "{:?}", related.repos);
+        assert!(reg.read("a5", &s(&parent), "a.txt").is_err());
+        std::fs::remove_dir_all(parent).ok();
+        std::fs::remove_dir_all(hub).ok();
+    }
+
+    /// Home unknown (HOME unset or empty): nothing can be checked, so nothing
+    /// opens and nothing is registered.
+    #[test]
+    fn ct_registry_refuses_unknown_home() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("nohome");
+        let reg = TrailRegistry::default();
+        let err = reg.open("n1", &dir, None).unwrap_err();
+        assert!(err.contains("Not opened"), "{err}");
+        assert!(reg.read("n1", &s(&dir), "a.txt").is_err());
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -439,7 +545,7 @@ mod tests {
         let code = repo("hub-code");
         write(&hub, "ACCESS.md", &format!("## Code\n| Repo | Checkout |\n|---|---|\n| x | {} |\n", code.display()));
         let reg = TrailRegistry::default();
-        let related = reg.open("t", &hub, None).unwrap();
+        let related = reg.open("t", &hub, Some(&fh())).unwrap();
         assert!(related.own.is_none());
         assert_eq!(related.repos.len(), 1);
         assert_eq!(reg.read("t", &related.repos[0].root, "a.txt").unwrap().text, TEN);
@@ -460,7 +566,7 @@ mod tests {
         write(&outside, "secret.txt", "secret\n");
         write(&dir, "Readme.md", "# hi\n");
         let reg = TrailRegistry::default();
-        let root = reg.open("t", &dir, None).unwrap().own.unwrap().root;
+        let root = reg.open("t", &dir, Some(&fh())).unwrap().own.unwrap().root;
 
         assert!(reg.read("t", &root, "../contained-outside/secret.txt").is_err(), "a .. path");
         assert!(reg.read("t", &root, "sub/../a.txt").is_err(), "a .. component anywhere");
@@ -507,7 +613,7 @@ mod tests {
         std::fs::remove_file(dir.join("gone.txt")).unwrap();
         write(&dir, "new.txt", "one\ntwo\nthree\n");
         let reg = TrailRegistry::default();
-        let root = reg.open("t", &dir, None).unwrap().own.unwrap().root;
+        let root = reg.open("t", &dir, Some(&fh())).unwrap().own.unwrap().root;
 
         // Text and marks from one call.
         git::ASKED.with_borrow_mut(|a| a.clear());
@@ -554,7 +660,7 @@ mod tests {
         write(&dir, "new.txt", "new\n");
         std::fs::remove_file(dir.join("gone.txt")).unwrap();
         let reg = TrailRegistry::default();
-        let root = reg.open("t", &dir, None).unwrap().own.unwrap().root;
+        let root = reg.open("t", &dir, Some(&fh())).unwrap().own.unwrap().root;
         git::ASKED.with_borrow_mut(|a| a.clear());
         for p in ["a.txt", "new.txt", "gone.txt"] {
             reg.read("t", &root, p).unwrap();
@@ -568,7 +674,7 @@ mod tests {
         }
         // trail_open asks only what related_repos asks (SV3: rev-parse, symbolic-ref).
         git::ASKED.with_borrow_mut(|a| a.clear());
-        reg.open("t", &dir, None).unwrap();
+        reg.open("t", &dir, Some(&fh())).unwrap();
         for a in git::ASKED.with_borrow(|a| a.clone()) {
             let sub = a.split(' ').next().unwrap_or("");
             assert!(["rev-parse", "symbolic-ref"].contains(&sub), "trail_open ran `git {a}`");

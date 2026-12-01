@@ -117,23 +117,66 @@ fn repo_at(root: &Path) -> Repo {
     }
 }
 
-/// `~` itself, or a `~/.claude*` folder (or anything inside one): never listed,
-/// never opened. Home is matched by identity (device and inode) on each of
-/// `p`'s ancestors, so no spelling of it (case, git's top level) slips past,
-/// and the `.claude` prefix is matched without regard to case, so `~/.CLAUDE`
-/// is caught on a case-insensitive volume (and refused on any).
+/// `~` itself, a folder that holds `~` (`/`, home's parent), or a
+/// `~/.claude*` folder (or anything inside one): never listed, never opened.
+/// Folders are matched by identity (device and inode), so no spelling of them
+/// (case, git's top level, a symlink) slips past, and the `.claude` prefix is
+/// matched without regard to case, so `~/.CLAUDE` is caught on a
+/// case-insensitive volume (and refused on any). A `~/.claude*` entry may be a
+/// symlink (stow's `~/.claude -> dotfiles/claude`): `p` is checked as given
+/// (`.` and `..` folded) for the name, and its resolved path against where each
+/// entry leads. Home unknown: nothing is matched (`trail_open` refuses then).
 pub(crate) fn is_home_or_claude(p: &Path, home: Option<&Path>) -> bool {
     let Some(home) = home else { return false };
     let home = canonical(home);
-    let p = canonical(p);
+    let real = canonical(p);
+    if home.ancestors().any(|a| same_dir(a, &real)) {
+        return true;
+    }
+    if under_home_claude(&lexical(p), &home) || under_home_claude(&real, &home) {
+        return true;
+    }
+    let targets = claude_targets(&home);
+    real.ancestors().any(|a| targets.iter().any(|t| same_dir(a, t)))
+}
+
+/// `p` is home, or is in a `.claude*` folder directly under home, by name.
+fn under_home_claude(p: &Path, home: &Path) -> bool {
     let mut child: Option<&std::ffi::OsStr> = None;
     for a in p.ancestors() {
-        if same_dir(a, &home) {
+        if same_dir(a, home) {
             return child.is_none_or(|name| name.to_string_lossy().to_lowercase().starts_with(".claude"));
         }
         child = a.file_name();
     }
     false
+}
+
+/// Where each of home's `.claude*` entries (any case) leads, symlinks followed.
+fn claude_targets(home: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(home) else { return Vec::new() };
+    entries
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().to_lowercase().starts_with(".claude"))
+        .filter_map(|e| std::fs::canonicalize(e.path()).ok())
+        .collect()
+}
+
+/// `p` made absolute, with `.` and `..` folded without touching the disk.
+fn lexical(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let abs = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(p) };
+    let mut out = PathBuf::new();
+    for c in abs.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 /// `a` and `b` are one folder: the same device and inode where both exist,
