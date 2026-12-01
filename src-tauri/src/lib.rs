@@ -15,6 +15,7 @@ mod orgo_rules;
 mod platform;
 mod hook_forward;
 mod pty;
+mod related_repos;
 mod ptysink;
 mod source;
 mod state;
@@ -561,6 +562,8 @@ pub fn run() {
             project_root,
             source::source_list_dir,
             source::source_search,
+            source::source_search_roots,
+            related_repos::related_repos,
             contracts::contracts_detect,
             contracts::contracts_tools,
             contracts::contracts_exec,
