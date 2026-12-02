@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { homeDir } from "@tauri-apps/api/path";
+import { open } from "@tauri-apps/plugin-dialog";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useTabStore } from "../stores/tabStore";
 
@@ -76,6 +77,15 @@ export async function openProjectTab(path: string): Promise<void> {
   const store = useTabStore.getState();
   store.addCodeTrailTab(folder);
   if (useTabStore.getState().tabs.some((t) => t.id === terminal)) store.setActiveTab(terminal);
+}
+
+/**
+ * The folder picker behind "Open project…": the New tab dialog's row and the
+ * Welcome card's "Open a project" (story D1). The path, or null if cancelled.
+ */
+export async function pickProjectFolder(): Promise<string | null> {
+  const picked = await open({ directory: true, multiple: false, title: "Open a project folder" });
+  return typeof picked === "string" ? picked : null;
 }
 
 /** Start a new project in a folder: git init. openProjectTab then opens it. */

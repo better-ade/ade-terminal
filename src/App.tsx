@@ -17,7 +17,7 @@ import { useContextGuard, toastLifetime, type GuardToast } from "./hooks/useCont
 // (story LW1): its own chunk, so the terminal draws without waiting for it.
 const Scratchpad = lazy(() => import("./components/Scratchpad"));
 const SettingsPanel = lazy(() => import("./components/SettingsPanel"));
-const Tour = lazy(() => import("./components/Tour"));
+const Welcome = lazy(() => import("./components/Welcome"));
 const CommandPalette = lazy(() => import("./components/CommandPalette"));
 const AgentPicker = lazy(() => import("./components/AgentPicker"));
 const PreviewPanel = lazy(() => import("./components/PreviewPanel"));
@@ -420,7 +420,7 @@ export default function App() {
       {showShortcutBar && <ShortcutsBar />}
       <Suspense fallback={null}>
         <SettingsPanel />
-        <Tour />
+        <Welcome />
         {paletteOpen && (
           <CommandPalette
             onClose={() => setPaletteOpen(false)}
