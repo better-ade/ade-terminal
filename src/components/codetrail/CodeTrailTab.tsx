@@ -54,8 +54,14 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
   const [reveal, setReveal] = useState<PreviewReveal | null>(null);
   const box = useRef<HTMLInputElement>(null);
   // Each root's file list, fetched on the first suffix match, dropped when the
-  // root's watcher reports a change.
+  // root's watcher reports a change. A list asked before the latest drop of
+  // its root (`dropped`, a count per root) is used once but not kept.
   const fileLists = useRef(new Map<string, TrailFiles>());
+  const dropped = useRef(new Map<string, number>());
+  const forgetList = (root: string) => {
+    fileLists.current.delete(root);
+    dropped.current.set(root, (dropped.current.get(root) ?? 0) + 1);
+  };
   const resolving = useRef(0);
   const nonce = useRef(0);
   const [openError, setOpenError] = useState<string | null>(null);
@@ -111,8 +117,10 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
   // follow the working tree.
   const onStatus = useCallback((root: string, files: ChangedFile[]) => {
     setChangedByRoot((m) => ({ ...m, [root]: new Set(files.map((f) => f.path)) }));
-    // The root's file list may be stale now: here and in the backend.
-    if (fileLists.current.delete(root)) invoke("trail_files_drop", { tabId, root }).catch(() => {});
+    // The root's file list may be stale now: here and in the backend, which
+    // may hold one this tab never received.
+    forgetList(root);
+    invoke("trail_files_drop", { tabId, root }).catch(() => {});
     const sel = selectedRef.current;
     if (sel && sel.root === root) read(sel);
   }, [read, tabId]);
@@ -128,15 +136,16 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
   const reposRef = useRef(repos);
   reposRef.current = repos;
 
-  const filesOf = useCallback(async (root: string): Promise<TrailFiles> => {
+  const filesOf = useCallback(async (root: string): Promise<TrailFiles | { error: string }> => {
     const have = fileLists.current.get(root);
     if (have) return have;
+    const asOf = dropped.current.get(root) ?? 0;
     try {
       const list = await invoke<TrailFiles>("trail_files", { tabId, root });
-      fileLists.current.set(root, list);
+      if ((dropped.current.get(root) ?? 0) === asOf) fileLists.current.set(root, list);
       return list;
-    } catch {
-      return { files: [], capped: false };
+    } catch (err) {
+      return { error: String(err) };
     }
   }, [tabId]);
 
@@ -178,12 +187,15 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
       const hits = found.filter((h): h is { root: string; file: TrailFile } => h !== null);
       if (hits.length > 0) return offer(hits.map((h) => ({ root: h.root, path: rel })), hits.map((h) => h.file));
     }
-    const lists = await Promise.all(roots.map((r) => filesOf(r.root)));
+    const got = await Promise.all(roots.map((r) => filesOf(r.root)));
     if (stale()) return;
+    const lists = got.map((g) => ("error" in g ? { files: [], capped: false } : g));
+    const failed = got.flatMap((g) => ("error" in g ? [g.error] : [])).join("; ");
     const picks = bestTail(path, roots.map((r, i) => ({ root: r.root, files: lists[i].files })));
+    if (failed) setPathNote(failed);
     if (picks.length > 0) return offer(picks);
     const capped = roots.filter((_, i) => lists[i].capped).map((r) => r.name);
-    setPathNote(`No file matches ${q.path}${capped.length ? ` (only the first 50,000 files of ${capped.join(", ")} were searched)` : ""}`);
+    setPathNote(`No file matches ${q.path}${capped.length ? ` (only the first 50,000 files of ${capped.join(", ")} were searched)` : ""}${failed ? `. ${failed}` : ""}`);
   }, [tabId, go, filesOf]);
 
   const onBoxKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -223,7 +235,7 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
       () => {
         setRelated((r) => (r ? { ...r, added: r.added.filter((a) => a.root !== root) } : r));
         saveAdded(tabId, (roots) => roots.filter((x) => x !== root));
-        fileLists.current.delete(root);
+        forgetList(root);
         setChoices(null);
         setOpened((list) => {
           const next = list.filter((p) => p.root !== root);

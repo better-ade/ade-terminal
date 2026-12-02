@@ -180,11 +180,65 @@ describe("op_resolve_order", () => {
     await waitFor(() => expect(calls("trail_files")).toHaveLength(2));
     await waitFor(() => expect(h.watches["/w/api"]).toBeTruthy());
     disk["/w/api"].push("src/later.ts");
+    const before = calls("trail_files_drop").length;
     h.watches["/w/api"].onmessage?.({ type: "changed", path: "/w/api/src/later.ts" });
-    await waitFor(() => expect(calls("trail_files_drop").map((c) => c[1])).toContainEqual({ tabId: "t1", root: "/w/api" }), { timeout: 2000 });
+    await waitFor(() => expect(calls("trail_files_drop").slice(before).map((c) => c[1])).toContainEqual({ tabId: "t1", root: "/w/api" }), { timeout: 2000 });
     await openPath("later.ts");
     await waitFor(() => expect(last()?.getValue()).toBe("/w/api/src/later.ts\n"));
     expect(calls("trail_files").filter((c) => (c[1] as { root: string }).root === "/w/api")).toHaveLength(2);
+  });
+});
+
+describe("op_files_cap_cache (the webview half)", () => {
+  const apiFiles = () => calls("trail_files").filter((c) => (c[1] as { root: string }).root === "/w/api");
+
+  it("a watcher event sends the drop even when the tab holds no list of that root", async () => {
+    render(<CodeTrailTab tabId="t1" folder="/w/app" />);
+    await screen.findByRole("region", { name: "api" });
+    await waitFor(() => expect(h.watches["/w/api"]).toBeTruthy());
+    const before = calls("trail_files_drop").length;
+    h.watches["/w/api"].onmessage?.({ type: "changed", path: "/w/api/src/x.ts" });
+    await waitFor(() => expect(calls("trail_files_drop").slice(before).map((c) => c[1])).toContainEqual({ tabId: "t1", root: "/w/api" }), { timeout: 2000 });
+    expect(calls("trail_files")).toEqual([]);
+  });
+
+  it("a list that was in flight when the watcher fired is not kept", async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => { release = r; });
+    const serve = h.handlers.trail_files;
+    h.handlers.trail_files = async (args) => {
+      const list = serve(args);
+      if (args.root === "/w/api" && apiFiles().length === 1) await held;
+      return list;
+    };
+    render(<CodeTrailTab tabId="t1" folder="/w/app" />);
+    await screen.findByRole("region", { name: "api" });
+    await waitFor(() => expect(h.watches["/w/api"]).toBeTruthy());
+    await openPath("nowhere.ts");
+    await waitFor(() => expect(apiFiles()).toHaveLength(1));
+    const before = calls("trail_files_drop").length;
+    h.watches["/w/api"].onmessage?.({ type: "changed", path: "/w/api/src/later.ts" });
+    await waitFor(() => expect(calls("trail_files_drop").length).toBeGreaterThan(before), { timeout: 2000 });
+    release();
+    await screen.findByText("No file matches nowhere.ts");
+    await openPath("nowhere.ts");
+    await waitFor(() => expect(apiFiles()).toHaveLength(2));
+  });
+
+  it("a failed listing shows its error, and is asked again next time", async () => {
+    const serve = h.handlers.trail_files;
+    h.handlers.trail_files = async (args) => {
+      if (args.root === "/w/api" && apiFiles().length === 1) throw "Can't list the files of /w/api";
+      return serve(args);
+    };
+    render(<CodeTrailTab tabId="t1" folder="/w/app" />);
+    await screen.findByRole("region", { name: "api" });
+    await openPath("x.ts");
+    await screen.findByText(/Can't list the files of \/w\/api/);
+    expect(stub.editors.length).toBe(0);
+    await openPath("x.ts");
+    await waitFor(() => expect(last()?.getValue()).toBe("/w/api/apps/api/src/x.ts\n"));
+    expect(apiFiles()).toHaveLength(2);
   });
 });
 
