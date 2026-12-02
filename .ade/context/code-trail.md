@@ -18,7 +18,8 @@ changes against `HEAD` marked. CT2 to CT4 build on it.
 
 ## The root registry (backend, `src-tauri/src/code_trail.rs`)
 
-`TrailRegistry` (managed state): tab id -> the canonical roots that tab may read. The webview never supplies a list.
+`TrailRegistry` (managed state): tab id -> the canonical roots that tab may read. The webview never supplies a list of
+roots to trust: CT2's saved `added` roots are each re-checked as `dir` is (below).
 
 | Command | Args (JS) | Returns |
 |---|---|---|
@@ -81,17 +82,18 @@ type TrailFiles = { files: string[]; capped: boolean };
 
 | Command | Args (JS) | Returns |
 |---|---|---|
-| `trail_open` | `{ tabId, dir, added?: string[] }` | `TrailRepos`. Registers CT1's roots, then each `added` root that passes `check_added` (exact: the folder must be its repository's top level). One already registered is skipped silently; one that fails is not registered and comes back in `addedMissing`, as given |
+| `trail_open` | `{ tabId, dir, added?: string[] }` | `TrailRepos`. Registers CT1's roots, then each `added` root that passes `check_added` (exact: the folder must be its repository's top level). One already registered is skipped silently; one that fails is not registered and comes back in `addedMissing`, as given. The checks run with the lock free; the list is then registered in one step under the lock, and an added root removed (`trail_remove_repo`) after this call began is left out (in neither `added` nor `addedMissing`) |
 | `trail_add_repo` | `{ tabId }` | `Repo` or `null` (dialog cancelled). The backend opens the native folder dialog (`tauri_plugin_dialog`, `blocking_pick_folder`); the webview never names the path. Registers the picked folder's top level (`rev-parse --show-toplevel`) after `check_added`. Errors: "This Code trail is not open", "Not a directory: X", "Not a git repository: X", "Not added: X is home, holds home, or is a ~/.claude folder", "Not added: X: home is unknown...", "Already in this Code trail: root" |
 | `trail_remove_repo` | `{ tabId, root }` | nothing; unregisters an added root (not a linked one: "Not an added repository: root") and drops its file index. Reads on it are then refused |
-| `trail_files` | `{ tabId, root }` | `TrailFiles`: `git ls-files --cached --others --exclude-standard -z`, sorted, deduplicated, at most `FILES_MAX` (50 000; `capped` says more existed). Registered roots only. Cached per tab per root |
-| `trail_files_drop` | `{ tabId, root }` | nothing; forgets that root's cached `trail_files`. Registered roots only |
+| `trail_files` | `{ tabId, root }` | `TrailFiles`: `git ls-files --cached --others --exclude-standard -z`, read as it comes (`git::run_z`): the first `FILES_MAX` (50 000) entries git prints, then sorted and deduplicated; at entry 50 001 git is killed and `capped` is true. Git failing or passing its 10 s limit: `Err("Can't list the files of <root>")`, nothing cached. Registered roots only. Cached per tab per root, unless the root was dropped, removed, or the tab reopened while it was listed (a generation per root) |
+| `trail_files_drop` | `{ tabId, root }` | nothing; forgets that root's cached `trail_files` and moves its generation on, so a listing in flight is not kept. Registered roots only |
 
 - `check_added` (`code_trail.rs`) reuses CT1's `is_home_or_claude` on the path as given, its canonical form, and its
   top level; and `related_repos::toplevel` / `repo_at` (now `pub(crate)`), not copies.
 - **`added` comes from the webview** (the tab's saved list). It is re-checked with the same rules, and `dir` already
-  lets the webview register any folder's repository under those rules, so it grants nothing `dir` doesn't. Only
-  `trail_add_repo` registers a path the webview never saw before; it takes no path.
+  lets the webview register any folder's repository under those rules, so it grants nothing `dir` doesn't: both
+  refuse home, home's ancestors, `~/.claude*` in any letter case, and a `~/.claude*` symlink and its target
+  (`ar_added_refuses_what_dir_refuses`). `trail_add_repo` takes no path; the dialog names it.
 - The tab saves its added roots as `Tab.trailAdded` / `SavedTab.trailAdded` (`setTrailAdded(id, roots)`), sends them
   to `trail_open` on every open, and shows `addedMissing` as dimmed "not found: <root>" (`.ct-sec--missing`) with a ✕
   that forgets it (no backend call: it was never registered). Added sections follow the linked ones and have a ✕
@@ -111,4 +113,7 @@ type TrailFiles = { files: string[]; capped: boolean };
   none says "No file matches <path>" (plus which roots' lists were capped). A line given lands there (`CodeView`'s
   `reveal`).
 - The tab fetches a root's `trail_files` on its first suffix match and keeps it; when that root's section refreshes
-  (its watcher saw a change) the tab forgets it and calls `trail_files_drop`, so the next match lists it again.
+  (its watcher saw a change) the tab forgets it and always calls `trail_files_drop` (the backend may hold a list the
+  tab never received), so the next match lists it again. A list asked before the latest drop of its root is used for
+  that match but not kept (a count per root). A listing that fails shows its error in the box's note
+  ("Can't list the files of <root>") and is asked again on the next match.

@@ -1,18 +1,22 @@
 //! Code trail (story CT1): a tab's repositories, and one file of them read
 //! whole with its changes against `HEAD` marked. Read-only: git runs only
-//! through `git::run` (so with `--no-optional-locks` and a time limit), and
-//! only the Changes panel's subcommands (`changes.rs`).
+//! through `git::run` and `git::run_z` (so with `--no-optional-locks` and a
+//! time limit), and only the Changes panel's subcommands (`changes.rs`).
 //!
 //! The roots a tab may read are registered here, per tab id, by `trail_open`
-//! from `related_repos`; the webview never hands over a list of roots. Every
-//! read names its tab and a registered root, and a path that stays inside it.
-//! Story CT2 adds roots the user picks in the native folder dialog (opened
-//! here, never given by the webview), re-checked by `trail_open` on restore,
-//! and a per-root file index for Open path.
+//! from `related_repos`. Every read names its tab and a registered root, and a
+//! path that stays inside it. Story CT2 adds roots the user picks in the
+//! native folder dialog (opened here, never named by the webview), and a
+//! per-root file index for Open path. On restore the webview hands
+//! `trail_open` the added roots saved with the tab (`added`); each passes the
+//! same checks as `dir` (home, a folder holding home, `~/.claude*` in any
+//! case or through a symlink are refused) and must be a repository's top
+//! level, so `added` grants nothing that `dir` does not already allow.
 //! Contract: `.ade/context/code-trail.md`.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use crate::changes::{count_lines, is_binary, READ_MAX_BYTES};
@@ -76,11 +80,20 @@ pub struct TrailRepos {
 /// One tab's readable roots, canonical: the folder's own and linked ones
 /// (`linked`), the ones added with Add repository (`added`), and the file
 /// index of each root asked for so far.
+///
+/// Generations, from the registry's `tick`, so a call that was in flight
+/// can't undo a later one: `born`, when this list was registered; `dropped`,
+/// when each root's index was last dropped (a watcher event, a removal);
+/// `removed`, when each added root was last removed. The last two outlive a
+/// reopen.
 #[derive(Default)]
 struct TabRoots {
     linked: Vec<PathBuf>,
     added: Vec<PathBuf>,
     files: HashMap<PathBuf, TrailFiles>,
+    born: u64,
+    dropped: HashMap<PathBuf, u64>,
+    removed: HashMap<PathBuf, u64>,
 }
 
 impl TabRoots {
@@ -93,6 +106,8 @@ impl TabRoots {
 #[derive(Default)]
 pub struct TrailRegistry {
     roots: Mutex<HashMap<String, TabRoots>>,
+    /// The generation clock; moved forward only with `roots` locked.
+    tick: AtomicU64,
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
@@ -241,16 +256,18 @@ fn read_file(root: &Path, rel: &str) -> Result<TrailFile, String> {
     }
 }
 
-/// `root`'s files from `git ls-files`, at most `cap`.
-fn list_files(root: &Path, cap: usize) -> TrailFiles {
-    let out = git(root, &["ls-files", "--cached", "--others", "--exclude-standard", "-z"]).unwrap_or_default();
-    let mut files: Vec<String> = out.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect();
+/// `root`'s files from `git ls-files`: the first `cap` git lists, sorted.
+/// Git's output is read as it comes and git is stopped at entry `cap + 1`.
+/// Git failing (or giving up at its time limit) is an error, never an empty
+/// list.
+fn list_files(root: &Path, cap: usize) -> Result<TrailFiles, String> {
+    let args = ["ls-files", "--cached", "--others", "--exclude-standard", "-z"];
+    let (mut files, capped) =
+        git::run_z(GIT, root, &args, cap).ok_or_else(|| format!("Can't list the files of {}", root.display()))?;
     files.sort();
     // An unmerged file is listed once per stage.
     files.dedup();
-    let capped = files.len() > cap;
-    files.truncate(cap);
-    TrailFiles { files, capped }
+    Ok(TrailFiles { files, capped })
 }
 
 /// A root to add (picked in the dialog, or saved and restored): a folder,
@@ -287,6 +304,13 @@ impl TrailRegistry {
     /// passes Add repository's checks. Asked again (a refresh, a restore),
     /// the whole list is replaced.
     pub fn open(&self, tab_id: &str, dir: &Path, added: &[String], home: Option<&Path>) -> Result<TrailRepos, String> {
+        self.open_with(tab_id, dir, added, home, || {})
+    }
+
+    /// `open`, running `during` after the checks and before registering (a
+    /// test stands a concurrent call there).
+    fn open_with(&self, tab_id: &str, dir: &Path, added: &[String], home: Option<&Path>, during: impl FnOnce()) -> Result<TrailRepos, String> {
+        let ticket = self.now();
         if !dir.is_dir() {
             return Err(format!("Not a directory: {}", dir.display()));
         }
@@ -312,18 +336,46 @@ impl TrailRegistry {
             overflow: related.overflow,
             ..TrailRepos::default()
         };
+        // Git runs with the lock free.
+        let mut passed = Vec::new();
         for saved in added {
             match check_added(Path::new(saved), home, true) {
-                Ok(top) if tab.has(&top) => {}
+                Ok(top) if tab.has(&top) || passed.iter().any(|(t, _)| t == &top) => {}
                 Ok(top) => {
-                    out.added.push(repo_at(&top));
-                    tab.added.push(top);
+                    let repo = repo_at(&top);
+                    passed.push((top, repo));
                 }
                 Err(_) => out.added_missing.push(saved.clone()),
             }
         }
-        self.roots.lock().unwrap_or_else(|e| e.into_inner()).insert(tab_id.to_string(), tab);
+        during();
+        // Registered in one step with the lock held: a root removed since
+        // this call began stays removed.
+        let mut roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(prev) = roots.remove(tab_id) {
+            tab.dropped = prev.dropped;
+            tab.removed = prev.removed;
+        }
+        for (top, repo) in passed {
+            if tab.removed.get(&top).is_some_and(|&at| at > ticket) {
+                continue;
+            }
+            out.added.push(repo);
+            tab.added.push(top);
+        }
+        tab.born = self.next();
+        roots.insert(tab_id.to_string(), tab);
         Ok(out)
+    }
+
+    /// The generation clock now.
+    fn now(&self) -> u64 {
+        self.tick.load(Ordering::SeqCst)
+    }
+
+    /// Moves the clock on; called with `roots` locked.
+    fn next(&self) -> u64 {
+        self.tick.fetch_add(1, Ordering::SeqCst) + 1
     }
 
     pub fn close(&self, tab_id: &str) {
@@ -357,6 +409,9 @@ impl TrailRegistry {
         let at = tab.added.iter().position(|r| r.as_os_str() == root).ok_or_else(|| format!("Not an added repository: {root}"))?;
         let gone = tab.added.remove(at);
         tab.files.remove(&gone);
+        let now = self.next();
+        tab.dropped.insert(gone.clone(), now);
+        tab.removed.insert(gone, now);
         Ok(())
     }
 
@@ -372,14 +427,25 @@ impl TrailRegistry {
 
     /// A registered root's files, from the cache when it has them.
     pub fn files(&self, tab_id: &str, root: &str) -> Result<TrailFiles, String> {
+        self.files_with(tab_id, root, |path| list_files(path, FILES_MAX))
+    }
+
+    /// `files`, listing with `list` (a test stands a concurrent call in it).
+    fn files_with(&self, tab_id: &str, root: &str, list: impl FnOnce(&Path) -> Result<TrailFiles, String>) -> Result<TrailFiles, String> {
         let path = self.root(tab_id, root)?;
-        if let Some(hit) = self.roots.lock().unwrap_or_else(|e| e.into_inner()).get(tab_id).and_then(|t| t.files.get(&path)) {
-            return Ok(hit.clone());
-        }
-        // Git runs with the lock free; kept only if the root is still registered.
-        let listed = list_files(&path, FILES_MAX);
+        let ticket = {
+            let roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(hit) = roots.get(tab_id).and_then(|t| t.files.get(&path)) {
+                return Ok(hit.clone());
+            }
+            self.now()
+        };
+        // Git runs with the lock free. The list is kept only if the root is
+        // still registered and nothing dropped it (or reopened the tab) since.
+        let listed = list(&path)?;
         let mut roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(tab) = roots.get_mut(tab_id).filter(|t| t.has(&path)) {
+        let fresh = |t: &TabRoots| t.has(&path) && t.born <= ticket && t.dropped.get(&path).is_none_or(|&at| at <= ticket);
+        if let Some(tab) = roots.get_mut(tab_id).filter(|t| fresh(t)) {
             tab.files.insert(path, listed.clone());
         }
         Ok(listed)
@@ -388,8 +454,11 @@ impl TrailRegistry {
     /// Forgets a registered root's file index: its watcher saw a change.
     pub fn files_drop(&self, tab_id: &str, root: &str) -> Result<(), String> {
         let path = self.root(tab_id, root)?;
-        if let Some(tab) = self.roots.lock().unwrap_or_else(|e| e.into_inner()).get_mut(tab_id) {
+        let mut roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tab) = roots.get_mut(tab_id) {
             tab.files.remove(&path);
+            let now = self.next();
+            tab.dropped.insert(path, now);
         }
         Ok(())
     }
@@ -931,15 +1000,184 @@ mod tests {
         let after = files_of(&reg, "t", &root);
         assert!(after.files.contains(&"later.txt".to_string()), "{:?}", after.files);
 
-        // At the cap it stops and says so.
+        // At the cap it stops reading git and says so: the first entries git
+        // printed, sorted.
         assert_eq!(FILES_MAX, 50_000);
-        let capped = list_files(&dir, 2);
-        assert_eq!(capped.files, vec![".gitignore", "a.txt"]);
+        let capped = list_files(&dir, 2).unwrap();
+        assert_eq!(capped.files.len(), 2);
+        assert!(capped.files.is_sorted() && capped.files.iter().all(|f| after.files.contains(f)), "{:?}", capped.files);
         assert!(capped.capped);
-        let exact = list_files(&dir, 5);
+        let exact = list_files(&dir, 5).unwrap();
         assert_eq!(exact.files.len(), 5);
         assert!(!exact.capped, "exactly the cap is not over it");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The listing's git output is read as it comes (`git::run_z`), never
+    /// held whole by `git::run`.
+    #[test]
+    fn op_files_streams() {
+        let src = include_str!("code_trail.rs").replace("\r\n", "\n");
+        let at = src.find("fn list_files(").expect("list_files");
+        let end = at + src[at..].find("\n}").unwrap();
+        assert!(src[at..end].contains("git::run_z("), "list_files does not stream");
+        assert!(!src[at..end].contains("git(root"), "list_files holds git's whole output");
+    }
+
+    /// A listing that fails (git gave up, or the folder stopped being a
+    /// repository) is an error, and nothing is cached: the next call asks git.
+    #[test]
+    fn op_files_error_not_cached() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct2-files-err");
+        let reg = TrailRegistry::default();
+        let root = reg.open("t", &dir, &[], Some(&fh())).unwrap().own.unwrap().root;
+        std::fs::rename(dir.join(".git"), dir.join("git-away")).unwrap();
+        let err = reg.files("t", &root).unwrap_err();
+        assert!(err.contains("Can't list the files"), "{err}");
+        std::fs::rename(dir.join("git-away"), dir.join(".git")).unwrap();
+        git::ASKED.with_borrow_mut(|a| a.clear());
+        assert_eq!(files_of(&reg, "t", &root).files, vec!["a.txt", "gone.txt"]);
+        assert_eq!(git::ASKED.with_borrow(|a| a.len()), 1, "the failure was cached");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The root's watcher event arrives while its listing is in flight: the
+    /// listing is answered but not kept, so the next call lists again.
+    #[test]
+    fn op_files_drop_during_listing() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct2-files-gen");
+        let reg = TrailRegistry::default();
+        let root = reg.open("t", &dir, &[], Some(&fh())).unwrap().own.unwrap().root;
+        let old = TrailFiles { files: vec!["old.txt".into()], capped: false };
+        let got = reg
+            .files_with("t", &root, |_| {
+                reg.files_drop("t", &root).unwrap();
+                Ok(old.clone())
+            })
+            .unwrap();
+        assert_eq!(got, old, "the caller still gets its answer");
+        git::ASKED.with_borrow_mut(|a| a.clear());
+        assert_eq!(files_of(&reg, "t", &root).files, vec!["a.txt", "gone.txt"]);
+        assert_eq!(git::ASKED.with_borrow(|a| a.len()), 1, "the stale list was kept");
+        // A drop of another root does not throw this one's listing away.
+        let other = repo("ct2-files-gen-other");
+        reg.add("t", Some(&other), Some(&fh())).unwrap();
+        reg.files_drop("t", &root).unwrap();
+        reg.files_with("t", &root, |_| {
+            reg.files_drop("t", &s(&other)).unwrap();
+            Ok(old.clone())
+        })
+        .unwrap();
+        git::ASKED.with_borrow_mut(|a| a.clear());
+        assert_eq!(files_of(&reg, "t", &root), old);
+        assert!(git::ASKED.with_borrow(|a| a.is_empty()));
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(other).ok();
+    }
+
+    /// An added root is removed and added again while its listing is in
+    /// flight: the old list is not kept.
+    #[test]
+    fn ar_readd_during_listing() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct2-readd");
+        let picked = repo("ct2-readd-picked");
+        let reg = TrailRegistry::default();
+        reg.open("t", &dir, &[], Some(&fh())).unwrap();
+        reg.add("t", Some(&picked), Some(&fh())).unwrap();
+        let root = s(&picked);
+        reg.files_with("t", &root, |_| {
+            reg.remove("t", &root).unwrap();
+            reg.add("t", Some(&picked), Some(&fh())).unwrap();
+            Ok(TrailFiles { files: vec!["old.txt".into()], capped: false })
+        })
+        .unwrap();
+        assert_eq!(files_of(&reg, "t", &root).files, vec!["a.txt", "gone.txt"]);
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(picked).ok();
+    }
+
+    /// A reopen (a restore, a refresh) that was in flight when an added root
+    /// was removed does not bring the root back.
+    #[test]
+    fn ar_remove_during_reopen() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct2-rm-race");
+        let picked = repo("ct2-rm-race-picked");
+        let reg = TrailRegistry::default();
+        reg.open("t", &dir, &[], Some(&fh())).unwrap();
+        reg.add("t", Some(&picked), Some(&fh())).unwrap();
+        let saved = vec![s(&picked)];
+        let reopened = reg
+            .open_with("t", &dir, &saved, Some(&fh()), || reg.remove("t", &s(&picked)).unwrap())
+            .unwrap();
+        assert!(reopened.added.is_empty(), "{:?}", reopened.added);
+        assert!(reg.read("t", &s(&picked), "a.txt").is_err(), "the removed root came back");
+        // A later reopen that still names it (the user added it again) registers it.
+        let again = reg.open("t", &dir, &saved, Some(&fh())).unwrap();
+        assert_eq!(again.added.len(), 1);
+        assert!(reg.read("t", &s(&picked), "a.txt").is_ok());
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(picked).ok();
+    }
+
+    /// `added` (the saved roots `trail_open` re-checks) grants nothing beyond
+    /// what `dir` allows: each folder `dir` refuses, `added` refuses too.
+    #[test]
+    fn ar_added_refuses_what_dir_refuses() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let base = temp("ct2-same");
+        let home = base.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        commit_one(&home);
+        let mut refused = vec![("home", home.clone()), ("home's parent", base.clone())];
+        refused.push(("/", home.ancestors().last().unwrap().to_path_buf()));
+        for rel in [".claude/repo", ".CLAUDE-work/repo", ".Claude/x"] {
+            let p = home.join(rel);
+            std::fs::create_dir_all(&p).unwrap();
+            commit_one(&p);
+            refused.push((rel, p));
+        }
+        commit_one(&base);
+        let elsewhere = temp("ct2-same-dot");
+        commit_one(&elsewhere);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&elsewhere, home.join(".claude-link")).unwrap();
+            refused.push(("~/.claude-link", home.join(".claude-link")));
+            refused.push(("its target", elsewhere.clone()));
+        }
+        let ok = repo("ct2-same-ok");
+        let reg = TrailRegistry::default();
+        for (i, (what, p)) in refused.iter().enumerate() {
+            let tab = format!("d{i}");
+            let as_dir = reg.open(&tab, p, &[], Some(&home));
+            assert!(as_dir.is_err(), "{what}: dir is refused");
+            let as_added = reg.open(&tab, &ok, &[s(p)], Some(&home)).unwrap();
+            assert!(as_added.added.is_empty(), "{what}: added registered {:?}", as_added.added);
+            assert_eq!(as_added.added_missing, vec![s(p)], "{what}");
+            assert!(reg.read(&tab, &s(p), "a.txt").is_err(), "{what}: readable");
+        }
+        std::fs::remove_dir_all(base).ok();
+        std::fs::remove_dir_all(elsewhere).ok();
+        std::fs::remove_dir_all(ok).ok();
     }
 
     #[test]
