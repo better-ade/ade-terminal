@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { homeDir } from "@tauri-apps/api/path";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useTabStore } from "../stores/tabStore";
 
@@ -37,10 +38,44 @@ export function forgetProject(path: string) {
   }
 }
 
-/** Open a terminal tab in a project folder and remember it. Nothing is written into the folder. */
+/**
+ * Home, a folder holding home (`/` among them) and `~/.claude*` in any letter
+ * case: the folders Code trail's backend refuses (story CT1), so a folder
+ * opened there gets no trail rather than an error tab.
+ */
+export function trailRefused(dir: string, home: string): boolean {
+  const trim = (p: string) => p.replace(/\/+$/, "") || "/";
+  const d = trim(dir);
+  const h = trim(home);
+  if (h === d || h.startsWith(d === "/" ? "/" : `${d}/`)) return true;
+  return d.startsWith(`${h}/`) && d.slice(h.length + 1).toLowerCase().startsWith(".claude");
+}
+
+/** The canonical folder to open a Code trail for, or null when there is none (story CT6). */
+async function trailFolder(path: string): Promise<string | null> {
+  try {
+    const home = await homeDir();
+    if (!home || trailRefused(path, home)) return null;
+    const folder = await invoke<string>("canonical_dir", { dir: path });
+    return folder && !trailRefused(folder, home) ? folder : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Open a terminal tab in a project folder and remember it, then a Code trail
+ * tab for the folder right after it (one per folder: an open one is reused).
+ * The terminal keeps the focus. Nothing is written into the folder.
+ */
 export async function openProjectTab(path: string): Promise<void> {
   rememberProject(path);
-  useTabStore.getState().addTab(undefined, path);
+  const terminal = useTabStore.getState().addTab(undefined, path);
+  const folder = await trailFolder(path);
+  if (!folder) return;
+  const store = useTabStore.getState();
+  store.addCodeTrailTab(folder);
+  if (useTabStore.getState().tabs.some((t) => t.id === terminal)) store.setActiveTab(terminal);
 }
 
 /** Start a new project in a folder: git init. openProjectTab then opens it. */
