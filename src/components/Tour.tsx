@@ -1,9 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { modLabel, shortcutLabel as L } from "../lib/shortcuts";
+import { markWelcomeDone } from "../lib/welcome";
 
 const M = modLabel();
-
-const TOUR_DONE_KEY = "better-terminal-tour-done";
 
 interface TourStep {
   title: string;
@@ -68,19 +67,9 @@ const steps: TourStep[] = [
   },
 ];
 
-export default function Tour() {
+/** The feature tour, from step 1. Welcome decides when it shows (story D1). */
+export default function Tour({ onClose }: { onClose: () => void }) {
   const [step, setStep] = useState(0);
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    try {
-      if (!localStorage.getItem(TOUR_DONE_KEY)) setVisible(true);
-    } catch {
-      // localStorage may be unavailable; skip tour
-    }
-  }, []);
-
-  if (!visible) return null;
 
   const current = steps[step];
   const isFirst = step === 0;
@@ -88,12 +77,8 @@ export default function Tour() {
   const progress = ((step + 1) / steps.length) * 100;
 
   const dismiss = () => {
-    setVisible(false);
-    try {
-      localStorage.setItem(TOUR_DONE_KEY, "true");
-    } catch {
-      // localStorage may be unavailable
-    }
+    markWelcomeDone();
+    onClose();
   };
 
   const next = () => {

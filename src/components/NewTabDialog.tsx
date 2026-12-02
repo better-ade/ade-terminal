@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useTabStore } from "../stores/tabStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { usePaneCwd, baseName } from "../stores/paneMetaStore";
-import { forgetProject, initProject, openProjectTab, recentProjects } from "../lib/newTab";
+import { forgetProject, initProject, openProjectTab, pickProjectFolder, recentProjects } from "../lib/newTab";
 import { useEscapeToClose } from "./useEscapeToClose";
 import { requestSourceView } from "../lib/sourceTab";
 
@@ -66,8 +66,8 @@ export default function NewTabDialog({ onClose }: { onClose: () => void }) {
   const browse = async () => {
     setError(null);
     try {
-      const picked = await open({ directory: true, multiple: false, title: "Open a project folder" });
-      if (typeof picked === "string") await pick(picked, false);
+      const picked = await pickProjectFolder();
+      if (picked) await pick(picked, false);
     } catch (e) {
       setError(String(e));
     }
@@ -122,7 +122,7 @@ export default function NewTabDialog({ onClose }: { onClose: () => void }) {
           </li>
           <li role="option" aria-selected={cursor === 2} onMouseEnter={() => setCursor(2)} onClick={browse}>
             <span className="new-tab-icon" aria-hidden="true">⌂</span>
-            <span className="new-tab-main"><b>Open project…</b><small>An existing folder; ADE adds what's missing</small></span>
+            <span className="new-tab-main"><b>Open project…</b><small>An existing folder; nothing is written into it</small></span>
             <kbd>O</kbd>
           </li>
           <li role="option" aria-selected={cursor === 3} onMouseEnter={() => setCursor(3)} onClick={source}>

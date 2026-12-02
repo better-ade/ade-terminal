@@ -1,6 +1,7 @@
 import { requestNewTab } from "../lib/newTab";
 import { requestSourceView } from "../lib/sourceTab";
 import { requestCodeTrail } from "../lib/codeTrailOpen";
+import { requestWelcome } from "../lib/welcome";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { claimKeyboard } from "../lib/keyboardOwner";
 import { modLabel, shortcutLabel as L } from "../lib/shortcuts";
@@ -113,6 +114,7 @@ export default function CommandPalette({ onClose, onToggleScratchpad, onOpenAgen
       { id: "fleet-tab", label: "Fleet: Open tab", category: "Panels", action: () => { useTabStore.getState().addFleetTab(); onClose(); } },
       { id: "tab-switcher", label: "Tabs: Go to tab", shortcut: L("tabSwitcher"), category: "Tabs", action: () => { onClose(); window.dispatchEvent(new CustomEvent("toggle-tab-switcher")); } },
       { id: "tab-reopen", label: "Tabs: Reopen closed tab", shortcut: L("reopenTab"), category: "Tabs", action: () => { onClose(); useTabStore.getState().reopenClosedTab(); } },
+      { id: "welcome", label: "Show welcome and tour", category: "Help", action: () => { onClose(); requestWelcome(); } },
       { id: "shortcuts", label: "Help: Keyboard shortcuts", shortcut: L("shortcuts"), category: "Help", action: () => { window.dispatchEvent(new CustomEvent("toggle-shortcuts")); onClose(); } },
       { id: "mcp-library", label: "MCP: Library of servers for Claude Code", shortcut: L("integrations"), category: "Integrations", action: () => { window.dispatchEvent(new CustomEvent("toggle-integrations")); onClose(); } },
       { id: "anti-slop", label: "Anti-slop: Check changes and the ADE plugin", category: "Integrations", action: () => { window.dispatchEvent(new CustomEvent("open-antislop")); onClose(); } },

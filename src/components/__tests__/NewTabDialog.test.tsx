@@ -87,3 +87,12 @@ describe("when something fails", () => {
     expect(tabs()).toBe(before);
   });
 });
+
+describe("d1_open_copy", () => {
+  it("the Open project row says nothing is written into the folder", () => {
+    renderDialog();
+    const row = screen.getByRole("option", { name: /Open project/ });
+    expect(row.textContent).toContain("nothing is written into it");
+    expect(row.textContent).not.toContain("adds what's missing");
+  });
+});
