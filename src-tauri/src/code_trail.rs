@@ -1,21 +1,28 @@
 //! Code trail (story CT1): a tab's repositories, and one file of them read
 //! whole with its changes against `HEAD` marked. Read-only: git runs only
-//! through `git::run` (so with `--no-optional-locks` and a time limit), and
-//! only the Changes panel's subcommands (`changes.rs`).
+//! through `git::run` and `git::run_z` (so with `--no-optional-locks` and a
+//! time limit), and only the Changes panel's subcommands (`changes.rs`).
 //!
 //! The roots a tab may read are registered here, per tab id, by `trail_open`
-//! from `related_repos`; the webview never hands over a list of roots. Every
-//! read names its tab and a registered root, and a path that stays inside it.
+//! from `related_repos`. Every read names its tab and a registered root, and a
+//! path that stays inside it. Story CT2 adds roots the user picks in the
+//! native folder dialog (opened here, never named by the webview), and a
+//! per-root file index for Open path. On restore the webview hands
+//! `trail_open` the added roots saved with the tab (`added`); each passes the
+//! same checks as `dir` (home, a folder holding home, `~/.claude*` in any
+//! case or through a symlink are refused) and must be a repository's top
+//! level, so `added` grants nothing that `dir` does not already allow.
 //! Contract: `.ade/context/code-trail.md`.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use crate::changes::{count_lines, is_binary, READ_MAX_BYTES};
 use crate::changes_search::hunk_header;
 use crate::git::{self, GIT};
-use crate::related_repos::{is_home_or_claude, related_in, RelatedRepos};
+use crate::related_repos::{is_home_or_claude, related_in, repo_at, toplevel, Repo};
 
 /// The git subcommands CT1's reads run (CV1's list). `ct_read_only` checks it.
 #[cfg(test)]
@@ -43,10 +50,64 @@ pub struct TrailFile {
     pub truncated: bool,
 }
 
+/// At most this many paths of one root are listed by `trail_files`.
+pub const FILES_MAX: usize = 50_000;
+
+/// `trail_files`: a root's tracked and untracked-not-ignored files,
+/// repository-relative, sorted; `capped` when there were more than
+/// `FILES_MAX`.
+#[derive(serde::Serialize, Debug, PartialEq, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TrailFiles {
+    pub files: Vec<String>,
+    pub capped: bool,
+}
+
+/// `trail_open`: `related_repos`' answer, plus the roots added with Add
+/// repository that still pass its checks (`added`) and those that no longer
+/// do (`added_missing`, as saved; not registered).
+#[derive(serde::Serialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TrailRepos {
+    pub own: Option<Repo>,
+    pub repos: Vec<Repo>,
+    pub skipped: Vec<String>,
+    pub overflow: Vec<String>,
+    pub added: Vec<Repo>,
+    pub added_missing: Vec<String>,
+}
+
+/// One tab's readable roots, canonical: the folder's own and linked ones
+/// (`linked`), the ones added with Add repository (`added`), and the file
+/// index of each root asked for so far.
+///
+/// Generations, from the registry's `tick`, so a call that was in flight
+/// can't undo a later one: `born`, when this list was registered; `dropped`,
+/// when each root's index was last dropped (a watcher event, a removal);
+/// `removed`, when each added root was last removed. The last two outlive a
+/// reopen.
+#[derive(Default)]
+struct TabRoots {
+    linked: Vec<PathBuf>,
+    added: Vec<PathBuf>,
+    files: HashMap<PathBuf, TrailFiles>,
+    born: u64,
+    dropped: HashMap<PathBuf, u64>,
+    removed: HashMap<PathBuf, u64>,
+}
+
+impl TabRoots {
+    fn has(&self, root: &Path) -> bool {
+        self.linked.iter().chain(self.added.iter()).any(|r| r == root)
+    }
+}
+
 /// The roots each tab may read, canonical.
 #[derive(Default)]
 pub struct TrailRegistry {
-    roots: Mutex<HashMap<String, Vec<PathBuf>>>,
+    roots: Mutex<HashMap<String, TabRoots>>,
+    /// The generation clock; moved forward only with `roots` locked.
+    tick: AtomicU64,
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
@@ -195,10 +256,61 @@ fn read_file(root: &Path, rel: &str) -> Result<TrailFile, String> {
     }
 }
 
+/// `root`'s files from `git ls-files`: the first `cap` git lists, sorted.
+/// Git's output is read as it comes and git is stopped at entry `cap + 1`.
+/// Git failing (or giving up at its time limit) is an error, never an empty
+/// list.
+fn list_files(root: &Path, cap: usize) -> Result<TrailFiles, String> {
+    let args = ["ls-files", "--cached", "--others", "--exclude-standard", "-z"];
+    let (mut files, capped) =
+        git::run_z(GIT, root, &args, cap).ok_or_else(|| format!("Can't list the files of {}", root.display()))?;
+    files.sort();
+    // An unmerged file is listed once per stage.
+    files.dedup();
+    Ok(TrailFiles { files, capped })
+}
+
+/// A root to add (picked in the dialog, or saved and restored): a folder,
+/// not home, not holding home, not in a `~/.claude*` folder (CT1's
+/// `is_home_or_claude`, on the path as given, resolved, and its top level),
+/// in a git repository. Its top level, canonical. `exact`: the folder must be
+/// that top level itself (a restored root, so it can't grow to a parent).
+fn check_added(path: &Path, home: Option<&Path>, exact: bool) -> Result<PathBuf, String> {
+    let shown = path.display();
+    if home.is_none() {
+        return Err(format!("Not added: {shown}: home is unknown, so it cannot be checked"));
+    }
+    if !path.is_dir() {
+        return Err(format!("Not a directory: {shown}"));
+    }
+    let real = std::fs::canonicalize(path).map_err(|e| format!("Failed to resolve {shown}: {e}"))?;
+    let excluded = format!("Not added: {shown} is home, holds home, or is a ~/.claude folder");
+    if is_home_or_claude(path, home) || is_home_or_claude(&real, home) {
+        return Err(excluded);
+    }
+    let top = toplevel(&real).ok_or_else(|| format!("Not a git repository: {shown}"))?;
+    if is_home_or_claude(&top, home) {
+        return Err(excluded);
+    }
+    if exact && top != real {
+        return Err(format!("Not a git repository: {shown}"));
+    }
+    Ok(top)
+}
+
 impl TrailRegistry {
     /// The repositories for `dir` (`related_repos`' rules), and registers their
-    /// roots, `own` first, for `tab_id`. Asked again, the list is replaced.
-    pub fn open(&self, tab_id: &str, dir: &Path, home: Option<&Path>) -> Result<RelatedRepos, String> {
+    /// roots, `own` first, for `tab_id`, then each of `added` that still
+    /// passes Add repository's checks. Asked again (a refresh, a restore),
+    /// the whole list is replaced.
+    pub fn open(&self, tab_id: &str, dir: &Path, added: &[String], home: Option<&Path>) -> Result<TrailRepos, String> {
+        self.open_with(tab_id, dir, added, home, || {})
+    }
+
+    /// `open`, running `during` after the checks and before registering (a
+    /// test stands a concurrent call there).
+    fn open_with(&self, tab_id: &str, dir: &Path, added: &[String], home: Option<&Path>, during: impl FnOnce()) -> Result<TrailRepos, String> {
+        let ticket = self.now();
         if !dir.is_dir() {
             return Err(format!("Not a directory: {}", dir.display()));
         }
@@ -213,13 +325,94 @@ impl TrailRegistry {
         if related.own.as_ref().is_some_and(|own| is_home_or_claude(Path::new(&own.root), home)) {
             related.own = None;
         }
-        let roots = related.own.iter().chain(related.repos.iter()).map(|r| PathBuf::from(&r.root)).collect();
-        self.roots.lock().unwrap_or_else(|e| e.into_inner()).insert(tab_id.to_string(), roots);
-        Ok(related)
+        let mut tab = TabRoots {
+            linked: related.own.iter().chain(related.repos.iter()).map(|r| PathBuf::from(&r.root)).collect(),
+            ..TabRoots::default()
+        };
+        let mut out = TrailRepos {
+            own: related.own,
+            repos: related.repos,
+            skipped: related.skipped,
+            overflow: related.overflow,
+            ..TrailRepos::default()
+        };
+        // Git runs with the lock free.
+        let mut passed = Vec::new();
+        for saved in added {
+            match check_added(Path::new(saved), home, true) {
+                Ok(top) if tab.has(&top) || passed.iter().any(|(t, _)| t == &top) => {}
+                Ok(top) => {
+                    let repo = repo_at(&top);
+                    passed.push((top, repo));
+                }
+                Err(_) => out.added_missing.push(saved.clone()),
+            }
+        }
+        during();
+        // Registered in one step with the lock held: a root removed since
+        // this call began stays removed.
+        let mut roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(prev) = roots.remove(tab_id) {
+            tab.dropped = prev.dropped;
+            tab.removed = prev.removed;
+        }
+        for (top, repo) in passed {
+            if tab.removed.get(&top).is_some_and(|&at| at > ticket) {
+                continue;
+            }
+            out.added.push(repo);
+            tab.added.push(top);
+        }
+        tab.born = self.next();
+        roots.insert(tab_id.to_string(), tab);
+        Ok(out)
+    }
+
+    /// The generation clock now.
+    fn now(&self) -> u64 {
+        self.tick.load(Ordering::SeqCst)
+    }
+
+    /// Moves the clock on; called with `roots` locked.
+    fn next(&self) -> u64 {
+        self.tick.fetch_add(1, Ordering::SeqCst) + 1
     }
 
     pub fn close(&self, tab_id: &str) {
         self.roots.lock().unwrap_or_else(|e| e.into_inner()).remove(tab_id);
+    }
+
+    /// Registers the folder the dialog returned (None: cancelled) for an open
+    /// tab: its repository's top level, after `check_added`. Called only by
+    /// `trail_add_repo`, which asks the dialog itself.
+    pub fn add(&self, tab_id: &str, picked: Option<&Path>, home: Option<&Path>) -> Result<Option<Repo>, String> {
+        let Some(picked) = picked else { return Ok(None) };
+        if !self.roots.lock().unwrap_or_else(|e| e.into_inner()).contains_key(tab_id) {
+            return Err("This Code trail is not open".to_string());
+        }
+        // Git runs with the lock free.
+        let top = check_added(picked, home, false)?;
+        let repo = repo_at(&top);
+        let mut roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
+        let tab = roots.get_mut(tab_id).ok_or("This Code trail is not open")?;
+        if tab.has(&top) {
+            return Err(format!("Already in this Code trail: {}", repo.root));
+        }
+        tab.added.push(top);
+        Ok(Some(repo))
+    }
+
+    /// Unregisters a root added with Add repository (the section's ✕).
+    pub fn remove(&self, tab_id: &str, root: &str) -> Result<(), String> {
+        let mut roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
+        let tab = roots.get_mut(tab_id).ok_or_else(|| format!("Not an added repository: {root}"))?;
+        let at = tab.added.iter().position(|r| r.as_os_str() == root).ok_or_else(|| format!("Not an added repository: {root}"))?;
+        let gone = tab.added.remove(at);
+        tab.files.remove(&gone);
+        let now = self.next();
+        tab.dropped.insert(gone.clone(), now);
+        tab.removed.insert(gone, now);
+        Ok(())
     }
 
     /// `root` when it is registered for `tab_id`.
@@ -227,9 +420,47 @@ impl TrailRegistry {
         let roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
         roots
             .get(tab_id)
-            .and_then(|list| list.iter().find(|r| r.as_os_str() == root))
+            .and_then(|tab| tab.linked.iter().chain(tab.added.iter()).find(|r| r.as_os_str() == root))
             .cloned()
             .ok_or_else(|| format!("Not a repository of this Code trail: {root}"))
+    }
+
+    /// A registered root's files, from the cache when it has them.
+    pub fn files(&self, tab_id: &str, root: &str) -> Result<TrailFiles, String> {
+        self.files_with(tab_id, root, |path| list_files(path, FILES_MAX))
+    }
+
+    /// `files`, listing with `list` (a test stands a concurrent call in it).
+    fn files_with(&self, tab_id: &str, root: &str, list: impl FnOnce(&Path) -> Result<TrailFiles, String>) -> Result<TrailFiles, String> {
+        let path = self.root(tab_id, root)?;
+        let ticket = {
+            let roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(hit) = roots.get(tab_id).and_then(|t| t.files.get(&path)) {
+                return Ok(hit.clone());
+            }
+            self.now()
+        };
+        // Git runs with the lock free. The list is kept only if the root is
+        // still registered and nothing dropped it (or reopened the tab) since.
+        let listed = list(&path)?;
+        let mut roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
+        let fresh = |t: &TabRoots| t.has(&path) && t.born <= ticket && t.dropped.get(&path).is_none_or(|&at| at <= ticket);
+        if let Some(tab) = roots.get_mut(tab_id).filter(|t| fresh(t)) {
+            tab.files.insert(path, listed.clone());
+        }
+        Ok(listed)
+    }
+
+    /// Forgets a registered root's file index: its watcher saw a change.
+    pub fn files_drop(&self, tab_id: &str, root: &str) -> Result<(), String> {
+        let path = self.root(tab_id, root)?;
+        let mut roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tab) = roots.get_mut(tab_id) {
+            tab.files.remove(&path);
+            let now = self.next();
+            tab.dropped.insert(path, now);
+        }
+        Ok(())
     }
 
     pub fn read(&self, tab_id: &str, root: &str, path: &str) -> Result<TrailFile, String> {
@@ -251,9 +482,41 @@ pub fn canonical_dir(dir: String) -> Result<String, String> {
     Ok(real.to_string_lossy().into_owned())
 }
 
+/// `added`: the roots saved with the tab, each re-checked before it is
+/// registered (as `dir` is); a failing one comes back in `addedMissing`.
 #[tauri::command(async)]
-pub fn trail_open(state: tauri::State<'_, TrailRegistry>, tab_id: String, dir: String) -> Result<RelatedRepos, String> {
-    state.open(&tab_id, Path::new(&dir), crate::env_home().as_deref())
+pub fn trail_open(
+    state: tauri::State<'_, TrailRegistry>,
+    tab_id: String,
+    dir: String,
+    added: Option<Vec<String>>,
+) -> Result<TrailRepos, String> {
+    state.open(&tab_id, Path::new(&dir), &added.unwrap_or_default(), crate::env_home().as_deref())
+}
+
+/// Add repository: the native folder dialog, opened here; the webview names
+/// no path. Cancelled: `null`.
+#[tauri::command(async)]
+pub fn trail_add_repo(app: tauri::AppHandle, state: tauri::State<'_, TrailRegistry>, tab_id: String) -> Result<Option<Repo>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = app.dialog().file().set_title("Add repository").blocking_pick_folder();
+    let picked = picked.map(|p| p.into_path().map_err(|e| e.to_string())).transpose()?;
+    state.add(&tab_id, picked.as_deref(), crate::env_home().as_deref())
+}
+
+#[tauri::command(async)]
+pub fn trail_remove_repo(state: tauri::State<'_, TrailRegistry>, tab_id: String, root: String) -> Result<(), String> {
+    state.remove(&tab_id, &root)
+}
+
+#[tauri::command(async)]
+pub fn trail_files(state: tauri::State<'_, TrailRegistry>, tab_id: String, root: String) -> Result<TrailFiles, String> {
+    state.files(&tab_id, &root)
+}
+
+#[tauri::command(async)]
+pub fn trail_files_drop(state: tauri::State<'_, TrailRegistry>, tab_id: String, root: String) -> Result<(), String> {
+    state.files_drop(&tab_id, &root)
 }
 
 #[tauri::command(async)]
@@ -338,7 +601,7 @@ mod tests {
         let dir = repo("registry");
         let other = repo("registry-other");
         let reg = TrailRegistry::default();
-        let related = reg.open("t1", &dir, Some(&fh())).unwrap();
+        let related = reg.open("t1", &dir, &[], Some(&fh())).unwrap();
         let root = related.own.expect("its own repository").root;
         assert_eq!(std::fs::canonicalize(&root).unwrap(), dir);
 
@@ -357,7 +620,7 @@ mod tests {
         assert!(reg.read("t1", &root, "a.txt").is_err());
         assert!(reg.diff_marks("t1", &root, "a.txt").is_err());
         // A folder that is not one is refused, and registers nothing.
-        assert!(reg.open("t3", &dir.join("missing"), Some(&fh())).is_err());
+        assert!(reg.open("t3", &dir.join("missing"), &[], Some(&fh())).is_err());
         assert!(reg.read("t3", &root, "a.txt").is_err());
         std::fs::remove_dir_all(dir).ok();
         std::fs::remove_dir_all(other).ok();
@@ -379,7 +642,7 @@ mod tests {
         let home = temp("home");
         let reg = TrailRegistry::default();
         let refused = |tab: &str, dir: &Path| {
-            let err = reg.open(tab, dir, Some(&home)).unwrap_err();
+            let err = reg.open(tab, dir, &[], Some(&home)).unwrap_err();
             assert!(err.contains("Not opened"), "{tab}: {err}");
         };
         // Home itself, also spelled with a trailing `/.`: refused.
@@ -394,7 +657,7 @@ mod tests {
         // folder is new on a case-insensitive volume too: the case match decides.
         let upper = temp("home-upper");
         std::fs::create_dir_all(upper.join(".CLAUDE/x")).unwrap();
-        let err = reg.open("h5", &upper.join(".CLAUDE/x"), Some(&upper)).unwrap_err();
+        let err = reg.open("h5", &upper.join(".CLAUDE/x"), &[], Some(&upper)).unwrap_err();
         assert!(err.contains("Not opened"), "h5: {err}");
         std::fs::remove_dir_all(upper).ok();
         // A git repository inside ~/.claude: refused, nothing registered.
@@ -408,7 +671,7 @@ mod tests {
         }
         // A normal repository outside home still opens and reads.
         let dir = repo("home-normal");
-        let related = reg.open("ok", &dir, Some(&home)).unwrap();
+        let related = reg.open("ok", &dir, &[], Some(&home)).unwrap();
         let root = related.own.expect("its own repository").root;
         assert_eq!(reg.read("ok", &root, "a.txt").unwrap().text, TEN);
         std::fs::remove_dir_all(home).ok();
@@ -441,14 +704,14 @@ mod tests {
             ("l5", home.join("x/../.claude")),
         ] {
             let _ = std::fs::create_dir_all(home.join("x"));
-            let err = reg.open(tab, &dir, Some(&home)).expect_err(tab);
+            let err = reg.open(tab, &dir, &[], Some(&home)).expect_err(tab);
             assert!(err.contains("Not opened"), "{tab}: {err}");
             assert!(reg.read(tab, &s(&target), "a.txt").is_err(), "{tab}: the target is registered");
         }
         // A hub elsewhere whose ACCESS.md names the target: not listed.
         let hub = temp("link-hub");
         write(&hub, "ACCESS.md", &format!("## Code\n| Repo | Checkout |\n|---|---|\n| x | {} |\n", target.display()));
-        let related = reg.open("l6", &hub, Some(&home)).unwrap();
+        let related = reg.open("l6", &hub, &[], Some(&home)).unwrap();
         assert!(related.repos.is_empty(), "{:?}", related.repos);
         assert!(reg.read("l6", &s(&target), "a.txt").is_err());
         std::fs::remove_dir_all(base).ok();
@@ -471,20 +734,20 @@ mod tests {
         // the current drive's root and may not hold home).
         let root = home.ancestors().last().unwrap().to_path_buf();
         for (tab, dir) in [("a1", root), ("a2", parent.clone()), ("a3", home.join(".."))] {
-            let err = reg.open(tab, &dir, Some(&home)).expect_err(tab);
+            let err = reg.open(tab, &dir, &[], Some(&home)).expect_err(tab);
             assert!(err.contains("Not opened"), "{tab}: {err}");
         }
         // Home's parent is a git repository: a folder in it beside home opens,
         // but its own repository (home's parent) is not registered.
         commit_one(&parent);
         std::fs::create_dir_all(parent.join("side")).unwrap();
-        let related = reg.open("a4", &parent.join("side"), Some(&home)).unwrap();
+        let related = reg.open("a4", &parent.join("side"), &[], Some(&home)).unwrap();
         assert!(related.own.is_none(), "{:?}", related.own);
         assert!(reg.read("a4", &s(&parent), "a.txt").is_err());
         // A hub elsewhere whose ACCESS.md names home's parent: not listed.
         let hub = temp("anc-hub");
         write(&hub, "ACCESS.md", &format!("## Code\n| Repo | Checkout |\n|---|---|\n| x | {} |\n", parent.display()));
-        let related = reg.open("a5", &hub, Some(&home)).unwrap();
+        let related = reg.open("a5", &hub, &[], Some(&home)).unwrap();
         assert!(related.repos.is_empty(), "{:?}", related.repos);
         assert!(reg.read("a5", &s(&parent), "a.txt").is_err());
         std::fs::remove_dir_all(parent).ok();
@@ -501,7 +764,7 @@ mod tests {
         }
         let dir = repo("nohome");
         let reg = TrailRegistry::default();
-        let err = reg.open("n1", &dir, None).unwrap_err();
+        let err = reg.open("n1", &dir, &[], None).unwrap_err();
         assert!(err.contains("Not opened"), "{err}");
         assert!(reg.read("n1", &s(&dir), "a.txt").is_err());
         std::fs::remove_dir_all(dir).ok();
@@ -519,7 +782,7 @@ mod tests {
         commit_one(&home);
         std::fs::create_dir_all(home.join("notes")).unwrap();
         let reg = TrailRegistry::default();
-        let related = reg.open("o1", &home.join("notes"), Some(&home)).unwrap();
+        let related = reg.open("o1", &home.join("notes"), &[], Some(&home)).unwrap();
         assert!(related.own.is_none());
         assert!(reg.read("o1", &s(&home), "a.txt").is_err());
 
@@ -531,7 +794,7 @@ mod tests {
         let outside = temp("home-own-out");
         std::fs::write(outside.join(".git"), format!("gitdir: {}\n", inside.join(".git").display())).unwrap();
         sh_git(&inside, &["config", "core.worktree", &s(&inside)]);
-        let related = reg.open("o2", &outside, Some(&home)).unwrap();
+        let related = reg.open("o2", &outside, &[], Some(&home)).unwrap();
         assert!(related.own.is_none(), "{:?}", related.own);
         assert!(reg.read("o2", &s(&inside), "a.txt").is_err());
         std::fs::remove_dir_all(home).ok();
@@ -548,7 +811,7 @@ mod tests {
         let code = repo("hub-code");
         write(&hub, "ACCESS.md", &format!("## Code\n| Repo | Checkout |\n|---|---|\n| x | {} |\n", code.display()));
         let reg = TrailRegistry::default();
-        let related = reg.open("t", &hub, Some(&fh())).unwrap();
+        let related = reg.open("t", &hub, &[], Some(&fh())).unwrap();
         assert!(related.own.is_none());
         assert_eq!(related.repos.len(), 1);
         assert_eq!(reg.read("t", &related.repos[0].root, "a.txt").unwrap().text, TEN);
@@ -569,7 +832,7 @@ mod tests {
         write(&outside, "secret.txt", "secret\n");
         write(&dir, "Readme.md", "# hi\n");
         let reg = TrailRegistry::default();
-        let root = reg.open("t", &dir, Some(&fh())).unwrap().own.unwrap().root;
+        let root = reg.open("t", &dir, &[], Some(&fh())).unwrap().own.unwrap().root;
 
         assert!(reg.read("t", &root, "../contained-outside/secret.txt").is_err(), "a .. path");
         assert!(reg.read("t", &root, "sub/../a.txt").is_err(), "a .. component anywhere");
@@ -616,7 +879,7 @@ mod tests {
         std::fs::remove_file(dir.join("gone.txt")).unwrap();
         write(&dir, "new.txt", "one\ntwo\nthree\n");
         let reg = TrailRegistry::default();
-        let root = reg.open("t", &dir, Some(&fh())).unwrap().own.unwrap().root;
+        let root = reg.open("t", &dir, &[], Some(&fh())).unwrap().own.unwrap().root;
 
         // Text and marks from one call.
         git::ASKED.with_borrow_mut(|a| a.clear());
@@ -663,7 +926,7 @@ mod tests {
         write(&dir, "new.txt", "new\n");
         std::fs::remove_file(dir.join("gone.txt")).unwrap();
         let reg = TrailRegistry::default();
-        let root = reg.open("t", &dir, Some(&fh())).unwrap().own.unwrap().root;
+        let root = reg.open("t", &dir, &[], Some(&fh())).unwrap().own.unwrap().root;
         git::ASKED.with_borrow_mut(|a| a.clear());
         for p in ["a.txt", "new.txt", "gone.txt"] {
             reg.read("t", &root, p).unwrap();
@@ -677,7 +940,7 @@ mod tests {
         }
         // trail_open asks only what related_repos asks (SV3: rev-parse, symbolic-ref).
         git::ASKED.with_borrow_mut(|a| a.clear());
-        reg.open("t", &dir, Some(&fh())).unwrap();
+        reg.open("t", &dir, &[], Some(&fh())).unwrap();
         for a in git::ASKED.with_borrow(|a| a.clone()) {
             let sub = a.split(' ').next().unwrap_or("");
             assert!(["rev-parse", "symbolic-ref"].contains(&sub), "trail_open ran `git {a}`");
@@ -697,5 +960,415 @@ mod tests {
             assert!(body[at..end].contains(call), "{cmd} does not call {call}");
         }
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    // Story CT2: the file index (`trail_files`) and Add repository.
+
+    fn files_of(reg: &TrailRegistry, tab: &str, root: &str) -> TrailFiles {
+        reg.files(tab, root).unwrap()
+    }
+
+    #[test]
+    fn op_files_cap_cache() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct2-files");
+        write(&dir, ".gitignore", "ign.txt\n");
+        write(&dir, "ign.txt", "ignored\n");
+        write(&dir, "src/new.rs", "new\n");
+        let reg = TrailRegistry::default();
+        let root = reg.open("t", &dir, &[], Some(&fh())).unwrap().own.unwrap().root;
+
+        // Tracked and untracked-not-ignored, `/`-separated, sorted; never ignored files.
+        git::ASKED.with_borrow_mut(|a| a.clear());
+        let first = files_of(&reg, "t", &root);
+        assert_eq!(first.files, vec![".gitignore", "a.txt", "gone.txt", "src/new.rs"]);
+        assert!(!first.capped);
+        let asked = git::ASKED.with_borrow(|a| a.clone());
+        assert_eq!(asked, vec!["ls-files --cached --others --exclude-standard -z"], "{asked:?}");
+
+        // Served from the cache: git is not asked, a new file is not seen yet.
+        write(&dir, "later.txt", "later\n");
+        git::ASKED.with_borrow_mut(|a| a.clear());
+        assert_eq!(files_of(&reg, "t", &root), first);
+        assert!(git::ASKED.with_borrow(|a| a.is_empty()), "the second call asked git");
+
+        // The root's watcher event drops it: the next call lists again.
+        reg.files_drop("t", &root).unwrap();
+        let after = files_of(&reg, "t", &root);
+        assert!(after.files.contains(&"later.txt".to_string()), "{:?}", after.files);
+
+        // At the cap it stops reading git and says so: the first entries git
+        // printed, sorted.
+        assert_eq!(FILES_MAX, 50_000);
+        let capped = list_files(&dir, 2).unwrap();
+        assert_eq!(capped.files.len(), 2);
+        assert!(capped.files.is_sorted() && capped.files.iter().all(|f| after.files.contains(f)), "{:?}", capped.files);
+        assert!(capped.capped);
+        let exact = list_files(&dir, 5).unwrap();
+        assert_eq!(exact.files.len(), 5);
+        assert!(!exact.capped, "exactly the cap is not over it");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The listing's git output is read as it comes (`git::run_z`), never
+    /// held whole by `git::run`.
+    #[test]
+    fn op_files_streams() {
+        let src = include_str!("code_trail.rs").replace("\r\n", "\n");
+        let at = src.find("fn list_files(").expect("list_files");
+        let end = at + src[at..].find("\n}").unwrap();
+        assert!(src[at..end].contains("git::run_z("), "list_files does not stream");
+        assert!(!src[at..end].contains("git(root"), "list_files holds git's whole output");
+    }
+
+    /// A listing that fails (git gave up, or the folder stopped being a
+    /// repository) is an error, and nothing is cached: the next call asks git.
+    #[test]
+    fn op_files_error_not_cached() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct2-files-err");
+        let reg = TrailRegistry::default();
+        let root = reg.open("t", &dir, &[], Some(&fh())).unwrap().own.unwrap().root;
+        std::fs::rename(dir.join(".git"), dir.join("git-away")).unwrap();
+        let err = reg.files("t", &root).unwrap_err();
+        assert!(err.contains("Can't list the files"), "{err}");
+        std::fs::rename(dir.join("git-away"), dir.join(".git")).unwrap();
+        git::ASKED.with_borrow_mut(|a| a.clear());
+        assert_eq!(files_of(&reg, "t", &root).files, vec!["a.txt", "gone.txt"]);
+        assert_eq!(git::ASKED.with_borrow(|a| a.len()), 1, "the failure was cached");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The root's watcher event arrives while its listing is in flight: the
+    /// listing is answered but not kept, so the next call lists again.
+    #[test]
+    fn op_files_drop_during_listing() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct2-files-gen");
+        let reg = TrailRegistry::default();
+        let root = reg.open("t", &dir, &[], Some(&fh())).unwrap().own.unwrap().root;
+        let old = TrailFiles { files: vec!["old.txt".into()], capped: false };
+        let got = reg
+            .files_with("t", &root, |_| {
+                reg.files_drop("t", &root).unwrap();
+                Ok(old.clone())
+            })
+            .unwrap();
+        assert_eq!(got, old, "the caller still gets its answer");
+        git::ASKED.with_borrow_mut(|a| a.clear());
+        assert_eq!(files_of(&reg, "t", &root).files, vec!["a.txt", "gone.txt"]);
+        assert_eq!(git::ASKED.with_borrow(|a| a.len()), 1, "the stale list was kept");
+        // A drop of another root does not throw this one's listing away.
+        let other = repo("ct2-files-gen-other");
+        reg.add("t", Some(&other), Some(&fh())).unwrap();
+        reg.files_drop("t", &root).unwrap();
+        reg.files_with("t", &root, |_| {
+            reg.files_drop("t", &s(&other)).unwrap();
+            Ok(old.clone())
+        })
+        .unwrap();
+        git::ASKED.with_borrow_mut(|a| a.clear());
+        assert_eq!(files_of(&reg, "t", &root), old);
+        assert!(git::ASKED.with_borrow(|a| a.is_empty()));
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(other).ok();
+    }
+
+    /// An added root is removed and added again while its listing is in
+    /// flight: the old list is not kept.
+    #[test]
+    fn ar_readd_during_listing() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct2-readd");
+        let picked = repo("ct2-readd-picked");
+        let reg = TrailRegistry::default();
+        reg.open("t", &dir, &[], Some(&fh())).unwrap();
+        reg.add("t", Some(&picked), Some(&fh())).unwrap();
+        let root = s(&picked);
+        reg.files_with("t", &root, |_| {
+            reg.remove("t", &root).unwrap();
+            reg.add("t", Some(&picked), Some(&fh())).unwrap();
+            Ok(TrailFiles { files: vec!["old.txt".into()], capped: false })
+        })
+        .unwrap();
+        assert_eq!(files_of(&reg, "t", &root).files, vec!["a.txt", "gone.txt"]);
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(picked).ok();
+    }
+
+    /// A reopen (a restore, a refresh) that was in flight when an added root
+    /// was removed does not bring the root back.
+    #[test]
+    fn ar_remove_during_reopen() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct2-rm-race");
+        let picked = repo("ct2-rm-race-picked");
+        let reg = TrailRegistry::default();
+        reg.open("t", &dir, &[], Some(&fh())).unwrap();
+        reg.add("t", Some(&picked), Some(&fh())).unwrap();
+        let saved = vec![s(&picked)];
+        let reopened = reg
+            .open_with("t", &dir, &saved, Some(&fh()), || reg.remove("t", &s(&picked)).unwrap())
+            .unwrap();
+        assert!(reopened.added.is_empty(), "{:?}", reopened.added);
+        assert!(reg.read("t", &s(&picked), "a.txt").is_err(), "the removed root came back");
+        // A later reopen that still names it (the user added it again) registers it.
+        let again = reg.open("t", &dir, &saved, Some(&fh())).unwrap();
+        assert_eq!(again.added.len(), 1);
+        assert!(reg.read("t", &s(&picked), "a.txt").is_ok());
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(picked).ok();
+    }
+
+    /// `added` (the saved roots `trail_open` re-checks) grants nothing beyond
+    /// what `dir` allows: each folder `dir` refuses, `added` refuses too.
+    #[test]
+    fn ar_added_refuses_what_dir_refuses() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let base = temp("ct2-same");
+        let home = base.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        commit_one(&home);
+        let mut refused = vec![("home", home.clone()), ("home's parent", base.clone())];
+        refused.push(("/", home.ancestors().last().unwrap().to_path_buf()));
+        for rel in [".claude/repo", ".CLAUDE-work/repo", ".Claude/x"] {
+            let p = home.join(rel);
+            std::fs::create_dir_all(&p).unwrap();
+            commit_one(&p);
+            refused.push((rel, p));
+        }
+        commit_one(&base);
+        let elsewhere = temp("ct2-same-dot");
+        commit_one(&elsewhere);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&elsewhere, home.join(".claude-link")).unwrap();
+            refused.push(("~/.claude-link", home.join(".claude-link")));
+            refused.push(("its target", elsewhere.clone()));
+        }
+        let ok = repo("ct2-same-ok");
+        let reg = TrailRegistry::default();
+        for (i, (what, p)) in refused.iter().enumerate() {
+            let tab = format!("d{i}");
+            let as_dir = reg.open(&tab, p, &[], Some(&home));
+            assert!(as_dir.is_err(), "{what}: dir is refused");
+            let as_added = reg.open(&tab, &ok, &[s(p)], Some(&home)).unwrap();
+            assert!(as_added.added.is_empty(), "{what}: added registered {:?}", as_added.added);
+            assert_eq!(as_added.added_missing, vec![s(p)], "{what}");
+            assert!(reg.read(&tab, &s(p), "a.txt").is_err(), "{what}: readable");
+        }
+        std::fs::remove_dir_all(base).ok();
+        std::fs::remove_dir_all(elsewhere).ok();
+        std::fs::remove_dir_all(ok).ok();
+    }
+
+    #[test]
+    fn op_files_contained() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct2-files-in");
+        let other = repo("ct2-files-other");
+        let reg = TrailRegistry::default();
+        let root = reg.open("t", &dir, &[], Some(&fh())).unwrap().own.unwrap().root;
+        git::ASKED.with_borrow_mut(|a| a.clear());
+        for (tab, r) in [("t", s(&other)), ("t2", root.clone()), ("t", format!("{root}/")), ("t", s(&dir.join("..")))] {
+            let err = reg.files(tab, &r).unwrap_err();
+            assert!(err.contains("Not a repository of this Code trail"), "{tab} {r}: {err}");
+            assert!(reg.files_drop(tab, &r).is_err(), "{tab} {r}");
+        }
+        assert!(git::ASKED.with_borrow(|a| a.is_empty()), "git ran for a root that is not registered");
+        assert!(reg.files("t", &root).is_ok());
+        reg.close("t");
+        assert!(reg.files("t", &root).is_err(), "after trail_close");
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(other).ok();
+    }
+
+    /// Add repository registers only what the dialog returned: `add` takes the
+    /// picked folder, and the command that calls it takes no path.
+    #[test]
+    fn ar_backend_picks() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct2-pick");
+        let picked = repo("ct2-pick-picked");
+        std::fs::create_dir_all(picked.join("deep/er")).unwrap();
+        let reg = TrailRegistry::default();
+        reg.open("t", &dir, &[], Some(&fh())).unwrap();
+
+        // Cancelled: nothing registered.
+        assert_eq!(reg.add("t", None, Some(&fh())).unwrap(), None);
+        assert!(reg.read("t", &s(&picked), "a.txt").is_err());
+        // A folder inside a repository: its top level is registered.
+        let repo_added = reg.add("t", Some(&picked.join("deep/er")), Some(&fh())).unwrap().expect("added");
+        assert_eq!(repo_added.root, s(&picked));
+        assert_eq!(repo_added.name, picked.file_name().unwrap().to_string_lossy());
+        assert_eq!(reg.read("t", &s(&picked), "a.txt").unwrap().text, TEN);
+        assert!(reg.files("t", &s(&picked)).is_ok());
+        // Already there: not twice.
+        assert!(reg.add("t", Some(&picked), Some(&fh())).unwrap_err().contains("Already"));
+        // A tab that was never opened can't add.
+        assert!(reg.add("nope", Some(&picked), Some(&fh())).is_err());
+        assert!(reg.read("nope", &s(&picked), "a.txt").is_err());
+
+        // The source: trail_add_repo takes no path from the webview and asks
+        // the dialog; `add` is called from it alone; nothing else adds.
+        let src = include_str!("code_trail.rs").replace("\r\n", "\n");
+        let body = &src[..src.find("#[cfg(test)]\nmod tests").expect("the tests module")];
+        let at = body.find("pub fn trail_add_repo(").expect("trail_add_repo");
+        let params_end = at + body[at..].find(") ->").unwrap();
+        // Argument names: what precedes `: ` (the comma in `State<'_, T>` splits a type, not an argument).
+        let params = &body[at + "pub fn trail_add_repo(".len()..params_end];
+        let names: Vec<&str> = params.split(',').filter_map(|p| p.split_once(": ")).map(|(n, _)| n.trim()).collect();
+        assert_eq!(names, vec!["app", "state", "tab_id"], "trail_add_repo's arguments: {params:?}");
+        let end = at + body[at..].find("\n}").unwrap();
+        assert!(body[at..end].contains("blocking_pick_folder()"), "trail_add_repo does not ask the dialog");
+        assert!(body[at..end].contains("state.add("), "trail_add_repo does not call state.add");
+        assert_eq!(body.matches(".add(").count(), 1, "add is called from elsewhere");
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(picked).ok();
+    }
+
+    #[test]
+    fn ar_rejects() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct2-rej");
+        let base = temp("ct2-rej-base");
+        let home = base.join("home");
+        std::fs::create_dir_all(home.join("plain")).unwrap();
+        // Home is a repository (dotfiles), and so is a ~/.claude folder.
+        commit_one(&home);
+        let claude = home.join(".claude/repo");
+        std::fs::create_dir_all(&claude).unwrap();
+        commit_one(&claude);
+        let upper = home.join(".Claude-Work");
+        std::fs::create_dir_all(&upper).unwrap();
+        commit_one(&upper);
+        let reg = TrailRegistry::default();
+        reg.open("t", &dir, &[], Some(&home)).unwrap();
+
+        let not_repo = temp("ct2-rej-plain");
+        let err = reg.add("t", Some(&not_repo), Some(&home)).unwrap_err();
+        assert_eq!(err, format!("Not a git repository: {}", not_repo.display()));
+        let gone = not_repo.join("gone");
+        assert!(reg.add("t", Some(&gone), Some(&home)).is_err());
+        for (what, p) in [
+            ("home", home.clone()),
+            ("a folder in home", home.join("plain")),
+            ("home's parent", base.clone()),
+            ("/", PathBuf::from("/")),
+            ("~/.claude/repo", claude.clone()),
+            ("~/.Claude-Work", upper.clone()),
+        ] {
+            let err = reg.add("t", Some(&p), Some(&home)).expect_err(what);
+            assert!(err.starts_with("Not added") || err.starts_with("Not a git repository"), "{what}: {err}");
+        }
+        // A symlinked ~/.claude-x pointing at a repository elsewhere.
+        #[cfg(unix)]
+        {
+            let target = repo("ct2-rej-target");
+            std::os::unix::fs::symlink(&target, home.join(".claude-x")).unwrap();
+            assert!(reg.add("t", Some(&home.join(".claude-x")), Some(&home)).is_err(), "the link");
+            assert!(reg.add("t", Some(&target), Some(&home)).is_err(), "its target");
+            assert!(reg.read("t", &s(&target), "a.txt").is_err());
+            std::fs::remove_dir_all(target).ok();
+        }
+        // Home unknown: nothing is added.
+        let ok = repo("ct2-rej-ok");
+        assert!(reg.add("t", Some(&ok), None).is_err());
+        for p in [&home, &claude, &upper, &not_repo, &ok] {
+            assert!(reg.read("t", &s(p), "a.txt").is_err(), "{} is registered", p.display());
+        }
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(base).ok();
+        std::fs::remove_dir_all(not_repo).ok();
+        std::fs::remove_dir_all(ok).ok();
+    }
+
+    #[test]
+    fn ar_restore_revalidates() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct2-rest");
+        let good = repo("ct2-rest-good");
+        let was = repo("ct2-rest-was");
+        std::fs::remove_dir_all(was.join(".git")).unwrap();
+        let gone = temp("ct2-rest-gone");
+        std::fs::remove_dir_all(&gone).unwrap();
+        let sub = good.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let home = temp("ct2-rest-home");
+        let claude = home.join(".claude/repo");
+        std::fs::create_dir_all(&claude).unwrap();
+        commit_one(&claude);
+
+        let saved: Vec<String> = [&good, &was, &gone, &sub, &claude, &home].iter().map(|p| s(p)).collect();
+        let reg = TrailRegistry::default();
+        let opened = reg.open("t", &dir, &saved, Some(&home)).unwrap();
+        assert_eq!(opened.added.iter().map(|r| r.root.clone()).collect::<Vec<_>>(), vec![s(&good)]);
+        assert_eq!(opened.added_missing, saved[1..].to_vec());
+        assert_eq!(reg.read("t", &s(&good), "a.txt").unwrap().text, TEN);
+        for p in [&was, &gone, &sub, &claude, &home] {
+            assert!(reg.read("t", &s(p), "a.txt").is_err(), "{} is registered", p.display());
+        }
+        // A refresh with nothing saved drops it.
+        reg.open("t", &dir, &[], Some(&home)).unwrap();
+        assert!(reg.read("t", &s(&good), "a.txt").is_err());
+        // A saved root that is also the folder's own repository is not listed twice.
+        let again = reg.open("t", &dir, &[s(&dir)], Some(&home)).unwrap();
+        assert!(again.added.is_empty() && again.added_missing.is_empty(), "{:?} {:?}", again.added, again.added_missing);
+        for p in [&dir, &good, &was, &home] {
+            std::fs::remove_dir_all(p).ok();
+        }
+    }
+
+    #[test]
+    fn ar_remove() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct2-rm");
+        let picked = repo("ct2-rm-picked");
+        let reg = TrailRegistry::default();
+        let own = reg.open("t", &dir, &[], Some(&fh())).unwrap().own.unwrap().root;
+        reg.add("t", Some(&picked), Some(&fh())).unwrap();
+        assert!(reg.read("t", &s(&picked), "a.txt").is_ok());
+        reg.remove("t", &s(&picked)).unwrap();
+        assert!(reg.read("t", &s(&picked), "a.txt").unwrap_err().contains("Not a repository of this Code trail"));
+        assert!(reg.files("t", &s(&picked)).is_err());
+        // Only an added root can be removed; the folder's own stays.
+        assert!(reg.remove("t", &own).is_err());
+        assert!(reg.remove("t", &s(&picked)).is_err(), "twice");
+        assert!(reg.read("t", &own, "a.txt").is_ok());
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(picked).ok();
     }
 }

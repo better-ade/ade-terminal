@@ -41,3 +41,22 @@
 .ct-mark-removed-above { border-top: 3px solid var(--red); height: 0 !important; }
 .ct-mark-removed-line { background: var(--red); }
 .ct-line-removed { background: var(--red-subtle); }
+
+/* Story CT2: Open path, Add repository, removable and missing sections. */
+.ct-tab__tools { position: relative; display: flex; align-items: center; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.ct-open { flex: 1; min-width: 0; max-width: 520px; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 3px 8px; font-family: var(--font-mono); font-size: 11px; color: var(--text-primary); }
+.ct-open:focus { outline: 1px solid var(--accent, var(--border)); }
+.ct-open__note { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-open__choices { position: absolute; top: 100%; left: 12px; z-index: 5; min-width: 280px; max-width: 520px; max-height: 240px; overflow: auto; margin: 0; padding: 2px 0; list-style: none; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.ct-open__choices li { padding: 3px 10px; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-open__choices li:hover { color: var(--text-primary); background: var(--bg-tertiary, var(--bg-primary)); }
+.ct-sections__head { display: flex; align-items: center; justify-content: space-between; padding-right: 8px; }
+.ct-add-repo { background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px 8px; font-size: 11px; color: var(--text-secondary); cursor: pointer; }
+.ct-add-repo:hover { color: var(--text-primary); }
+.ct-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.ct-add-error { white-space: normal; color: var(--text-secondary); }
+.ct-sec { position: relative; }
+.ct-sec__remove { position: absolute; top: 2px; right: 6px; background: none; border: none; padding: 0 4px; font-size: 11px; color: var(--text-muted); cursor: pointer; }
+.ct-sec__remove:hover { color: var(--text-primary); }
+.ct-sec--missing { position: relative; opacity: 0.6; padding-right: 24px; }
+.ct-sec:has(> .ct-sec__remove) > .ct-sec__toggle { padding-right: 24px; }

@@ -99,13 +99,13 @@ fn canonical(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-fn toplevel(dir: &Path) -> Option<PathBuf> {
+pub(crate) fn toplevel(dir: &Path) -> Option<PathBuf> {
     let out = git::run(GIT, dir, &["rev-parse", "--show-toplevel"])?;
     let top = out.trim_end_matches(['\n', '\r']);
     (!top.is_empty()).then(|| canonical(Path::new(top)))
 }
 
-fn repo_at(root: &Path) -> Repo {
+pub(crate) fn repo_at(root: &Path) -> Repo {
     let branch = git::run(GIT, root, &["symbolic-ref", "--short", "-q", "HEAD"])
         .map(|b| b.trim().to_string())
         .filter(|b| !b.is_empty())

@@ -32,18 +32,99 @@ thread_local! {
     pub(crate) static ASKED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-fn output(program: &str, dir: &Path, args: &[&str]) -> Option<Output> {
+fn spawn(program: &str, dir: &Path, args: &[&str]) -> Option<Child> {
     #[cfg(test)]
     ASKED.with_borrow_mut(|asked| asked.push(args.join(" ")));
-    let child = Command::new(program)
+    Command::new(program)
         .current_dir(dir)
         .args(arguments(args))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .ok()?;
-    finish(child, LIMIT)
+        .ok()
+}
+
+fn output(program: &str, dir: &Path, args: &[&str]) -> Option<Output> {
+    finish(spawn(program, dir, args)?, LIMIT)
+}
+
+/// What a command printing NUL-separated entries (`-z`) printed: at most
+/// `max` entries, and whether there were more. Read as it comes, so a huge
+/// listing is never held whole: at entry `max + 1` the command is killed.
+/// `None`: it could not run, failed, or ran past the limit.
+pub(crate) fn run_z(program: &str, dir: &Path, args: &[&str], max: usize) -> Option<(Vec<String>, bool)> {
+    entries(spawn(program, dir, args)?, LIMIT, max)
+}
+
+fn entries(mut child: Child, limit: Duration, max: usize) -> Option<(Vec<String>, bool)> {
+    use std::io::BufRead;
+    let deadline = Instant::now() + limit;
+    let stdout = child.stdout.take();
+    // stderr is read too, so a command that writes much there can't stall.
+    if let Some(mut err) = child.stderr.take() {
+        std::thread::spawn(move || std::io::copy(&mut err, &mut std::io::sink()));
+    }
+    // Over a channel, as in `finish`: the read may never end by itself.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let Some(stdout) = stdout else { return };
+        let mut read = std::io::BufReader::new(stdout);
+        let (mut got, mut entry) = (Vec::new(), Vec::new());
+        let answer = loop {
+            entry.clear();
+            match read.read_until(0, &mut entry) {
+                Ok(0) => break Some(false),
+                Ok(_) => {
+                    if entry.last() == Some(&0) {
+                        entry.pop();
+                    }
+                    if entry.is_empty() {
+                        continue;
+                    }
+                    if got.len() == max {
+                        break Some(true);
+                    }
+                    got.push(String::from_utf8_lossy(&entry).into_owned());
+                }
+                Err(_) => break None,
+            }
+        };
+        let _ = tx.send(answer.map(|more| (got, more)));
+    });
+    let stop = |mut child: Child| {
+        let _ = child.kill();
+        let _ = child.wait();
+    };
+    let read = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok().flatten();
+    match read {
+        // At the cap: the rest is not wanted.
+        Some((got, true)) => {
+            stop(child);
+            Some((got, true))
+        }
+        // All of it: the answer counts only if the command succeeded.
+        Some((got, false)) => {
+            let mut nap = Duration::from_millis(1);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => return status.success().then_some((got, false)),
+                    Ok(None) if Instant::now() < deadline => {
+                        std::thread::sleep(nap);
+                        nap = (nap * 2).min(Duration::from_millis(50));
+                    }
+                    _ => {
+                        stop(child);
+                        return None;
+                    }
+                }
+            }
+        }
+        None => {
+            stop(child);
+            None
+        }
+    }
 }
 
 /// What `child` printed and how it ended, when it ends within `limit`. One
@@ -208,6 +289,30 @@ mod tests {
         let started = Instant::now();
         assert!(finish(sh("sleep 5 & echo done"), Duration::from_millis(200)).is_none());
         assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
+    }
+
+    // Story CT2: a listing (`-z`) read as it comes, stopped at the cap.
+    #[cfg(unix)]
+    #[test]
+    fn a_listing_stops_one_past_the_cap_and_ends_the_command() {
+        // Never ends by itself: only stopping it ends it.
+        let endless = sh("while :; do printf 'x\\0'; done");
+        let pid = endless.id();
+        let started = Instant::now();
+        let (got, more) = entries(endless, Duration::from_secs(30), 5).expect("an answer at the cap");
+        assert_eq!(got, vec!["x"; 5]);
+        assert!(more, "more than the cap said so");
+        assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+        assert!(!running(pid), "no child process is left");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_listing_under_the_cap_is_all_of_it_and_a_failed_one_is_none() {
+        assert_eq!(entries(sh("printf 'a\\0b c\\0'"), Duration::from_secs(30), 2), Some((vec!["a".to_string(), "b c".to_string()], false)));
+        assert_eq!(entries(sh("printf 'a\\0'; exit 128"), Duration::from_secs(30), 5), None);
+        assert!(entries(sh("exec sleep 5"), Duration::from_millis(200), 5).is_none(), "past the limit");
+        assert_eq!(run_z("ade-no-such-git", Path::new("."), &["ls-files", "-z"], 5), None);
     }
 
     #[test]
