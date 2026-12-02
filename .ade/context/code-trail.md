@@ -13,6 +13,13 @@ changes against `HEAD` marked. CT2 to CT4 build on it.
 - Entry points ask with `requestCodeTrail()` (`src/lib/codeTrailOpen.ts`, static and tiny): the palette's "Open Code
   trail" and the Changes panel header's "Code trail" button. App answers `OPEN_CODE_TRAIL_EVENT` by importing
   `src/lib/codeTrail.ts` and calling `openCodeTrail(activeCwd)`.
+- **Opens with each folder** (story CT6): `openProjectTab(path)` (`src/lib/newTab.ts`, the New tab dialog's project
+  pick) adds the terminal tab, then `addCodeTrailTab(canonical_dir(path))` right after it, and gives the focus back to
+  the terminal. One trail per folder still holds (an open one is reused). No trail, and no error tab, when
+  `trailRefused(dir, home)` is true for the path as given or its canonical form (home, a folder holding home, `/`,
+  `~/.claude*` in any case: what `trail_open` refuses), when home is unknown (`homeDir()` from `@tauri-apps/api/path`),
+  or when `canonical_dir` fails. Not changed: ⌘T's `addTab()`, session restore, `ade open`. This path imports none of
+  Code trail's lazy code.
 - Closing the tab calls `trail_close({ tabId })` (tabStore, lazily importing `codeTrail.ts`).
 - Lazy: `src/components/codetrail/` and `src/lib/codeTrail.ts` are in `docs/perf-budget.json` `mustBeLazy`.
 
