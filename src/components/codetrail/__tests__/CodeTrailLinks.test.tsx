@@ -184,7 +184,8 @@ describe("ln_name_text", () => {
     await click(ed, where(API, "src-tauri/src/main.rs", "read_changes"));
     await waitFor(() => expect(shownPath()).toBe(`${API}/src-tauri/src/git.rs`));
     await waitFor(() => expect(last().revealed).toContain(2));
-    expect(screen.getByText("text match")).toBeTruthy();
+    // The file bar's mark (story CT4's Trace column shows its own).
+    expect(within(document.querySelector<HTMLElement>(".ct-tab__bar")!).getByText("text match")).toBeTruthy();
     expect(calls("trace_grep")[0][1]).toEqual({ root: API, name: "read_changes" });
   });
 });
@@ -284,6 +285,8 @@ describe("ln_trail", () => {
 
   it("the tab holds one TS project and releases it when it closes", async () => {
     const ed = await openFile(APP, "src/components/BinaryView.tsx");
+    // The Trace column's pane holds its own reference (story CT4): collapsed, it isn't mounted.
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Trace column" }));
     await click(ed, where(APP, "src/components/BinaryView.tsx", "viewerKind(path)"));
     await waitFor(() => expect(shownPath()).toBe(`${APP}/src/lib/viewerKind.ts`));
     const before = vi.mocked(acquireTsProject).mock.calls.length;

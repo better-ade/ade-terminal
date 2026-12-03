@@ -66,5 +66,7 @@ acquireTsProject(root): { project: Promise<TsProject>; release(): void }   // TS
     rows with `openFileFromTerminal`.
   - The source tab mounts it under its file. It has no `changed`, so the pane calls `changes_status` itself and maps
     the paths to the tab's root.
+  - The Code trail tab's Trace column (story CT4, `.ade/context/code-trail.md`) mounts it with `showTrail={false}` and
+    the traced repository's changed set.
 - Editors with Trace: the diff's modified side (`ChangesDiff`), and the source tab's CodeView through
   `MonacoWrapper`'s `onTrace`. The side panel's CodeView has no Trace.

@@ -68,6 +68,8 @@
 @container ct-panel (max-width: 700px) {
   .ct-tab { flex-direction: column; }
   .ct-tab__side { width: auto; max-height: 40%; border-right: none; border-bottom: 1px solid var(--border); }
+  .ct-trace { width: auto; max-height: 40%; border-left: none; border-top: 1px solid var(--border); }
+  .ct-trace__sep { display: none; }
 }
 /* Story CT8: the dialog's "Open in a tab", a secondary link. */
 .ct-popup__tab { background: none; border: 0; padding: 2px 4px; font-size: 11px; color: var(--text-secondary); text-decoration: underline; cursor: pointer; flex-shrink: 0; }
@@ -90,3 +92,29 @@
 .ct-trail__steps button::before { content: counter(step) ". "; color: var(--text-muted); }
 .ct-trail__steps button:hover { color: var(--text-primary); }
 .ct-trail__steps button[aria-current="step"] { color: var(--text-primary); background: var(--bg-active, rgba(124, 143, 255, 0.12)); border-radius: var(--radius-sm); }
+
+/* Story CT4: the right column, the Trace pane and the Trail. Resized by its left edge. */
+.ct-trace { position: relative; width: var(--ct-trace-w, 300px); flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; overflow: auto; border-left: 1px solid var(--border); background: var(--bg-secondary); }
+.ct-trace--collapsed { width: 22px; overflow: hidden; }
+.ct-trace__sep { position: absolute; top: 0; bottom: 0; left: -3px; width: 6px; cursor: col-resize; z-index: 1; }
+.ct-trace__sep:hover { background: var(--accent, rgba(124, 143, 255, 0.3)); }
+.ct-trace__head { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 12px; font-size: 11px; color: var(--text-muted); flex-shrink: 0; }
+.ct-trace__title { flex: 1; }
+.ct-trace__collapse, .ct-trace__show { background: none; border: none; padding: 0 4px; font-size: 13px; color: var(--text-secondary); cursor: pointer; }
+.ct-trace__show { width: 100%; padding: 6px 0; }
+.ct-trace__collapse:hover, .ct-trace__show:hover { color: var(--text-primary); }
+.ct-trace__pane { flex: 1 1 auto; min-height: 120px; display: flex; flex-direction: column; }
+.ct-trace__pane > .tr-pane { flex: 1; min-height: 0; border: none; }
+.ct-trace__empty { padding: 16px 12px; font-size: 12px; color: var(--text-muted); }
+.ct-trace .ct-trail { max-height: none; }
+.ct-others { flex-shrink: 0; border-top: 1px solid var(--border); }
+.ct-others__toggle { display: block; width: 100%; padding: 6px 12px; background: none; border: none; text-align: left; font-size: 11px; color: var(--text-secondary); cursor: pointer; }
+.ct-others__repo { padding: 0 0 6px; }
+.ct-others__name { padding: 2px 12px; font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-others__muted { padding: 2px 12px; font-size: 11px; color: var(--text-muted); }
+.ct-others__rows { margin: 0; padding: 0; list-style: none; }
+.ct-others__row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; width: 100%; padding: 2px 12px 2px 20px; background: none; border: none; text-align: left; cursor: pointer; }
+.ct-others__row:hover { background: var(--bg-hover, rgba(124, 143, 255, 0.08)); }
+.ct-others__loc { font-family: var(--font-mono); font-size: 11px; color: var(--text-primary); }
+.ct-others__match { padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 10px; color: var(--yellow); }
+.ct-others__line { flex-basis: 100%; min-width: 0; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
