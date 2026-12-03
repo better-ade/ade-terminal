@@ -55,6 +55,8 @@ export interface TraceDefinition {
 export interface TraceSource {
   precision: "exact" | "text";
   definition(t: TraceTarget): Promise<TraceDefinition | null>;
+  /** Story CT3: every definition, for a Code trail jump; several are a choice. */
+  definitions(t: TraceTarget): Promise<TraceDefinition[]>;
   callers(t: TraceTarget): Promise<TraceLevel>;
   calls(t: TraceTarget): Promise<TraceLevel>;
 }
@@ -200,18 +202,22 @@ export function createTsSource(project: TsProject, root: string): TraceSource {
     const defs = await service.getDefinitionAtPosition(prefix + t.path, offsetOf(t.path, t.line, t.column));
     return (defs ?? []).filter((d) => inProject(relOf(d.fileName)));
   };
+  const definitionRows = async (t: TraceTarget): Promise<TraceDefinition[]> =>
+    (await definitions(t)).map((d) => {
+      const rel = relOf(d.fileName)!;
+      const { line } = positionOf(rel, d.textSpan.start);
+      return { label: d.name || t.name, path: rel, line, text: lineText(rel, line), textMatch: false };
+    });
   const cap = (rows: TraceRow[]): TraceLevel => ({ rows: rows.slice(0, TRACE_MAX_ROWS), truncated: rows.length > TRACE_MAX_ROWS });
 
   return {
     precision: "exact",
 
     async definition(t) {
-      const [d] = await definitions(t);
-      if (!d) return null;
-      const rel = relOf(d.fileName)!;
-      const { line } = positionOf(rel, d.textSpan.start);
-      return { label: d.name || t.name, path: rel, line, text: lineText(rel, line), textMatch: false };
+      return (await definitionRows(t))[0] ?? null;
     },
+
+    definitions: definitionRows,
 
     async callers(t) {
       if (!inProject(t.path)) return { rows: [], truncated: false };
@@ -309,18 +315,24 @@ interface TextCalls {
 /** The text-match source: `git grep -w` through `trace_grep` and `trace_calls_text`. */
 export function createTextSource(root: string): TraceSource {
   const grep = (name: string) => invoke<TextHits>("trace_grep", { root, name });
-  const definitionOf = async (t: TraceTarget) => {
+  const definitionsOf = async (t: TraceTarget) => {
     const { hits } = await grep(t.name);
     const defs = hits.filter((h) => h.definition && !isGenerated(h.path));
     // The definition in the file the symbol was picked from wins.
-    return defs.find((h) => h.path === t.path) ?? defs[0] ?? null;
+    const here = defs.filter((h) => h.path === t.path);
+    return here.length > 0 ? here : defs;
   };
+  const definitionOf = async (t: TraceTarget) => (await definitionsOf(t))[0] ?? null;
   return {
     precision: "text",
 
     async definition(t) {
       const d = await definitionOf(t);
       return d && { label: t.name, path: d.path, line: d.line, text: d.text.trim(), textMatch: true };
+    },
+
+    async definitions(t) {
+      return (await definitionsOf(t)).map((d) => ({ label: t.name, path: d.path, line: d.line, text: d.text.trim(), textMatch: true }));
     },
 
     async callers(t) {

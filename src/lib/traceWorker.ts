@@ -6,9 +6,13 @@
  * The worker is the app's existing `ts.worker` (through MonacoEnvironment, set
  * by monacoSetup), started the way Monaco starts its own language worker. It
  * gets no editor models: the files are its extra libs, read by Rust's
- * `trace_sources` (git-ignored and generated folders left out). One worker
- * serves every trace; a new trace refreshes the files it holds, and closing
- * the pane ends it.
+ * `trace_sources` (git-ignored and generated folders left out).
+ *
+ * Story CT3 (`.ade/context/trace.md`, "Worker ownership"): one project per
+ * root, reference-counted by its users (the Code trail's links, a Trace pane).
+ * Each user acquires a handle and releases it when it closes; a new user
+ * refreshes the files the project holds. Unreferenced projects stay in an LRU
+ * of TS_PROJECTS_MAX; only those are ever disposed.
  */
 import { invoke } from "@tauri-apps/api/core";
 import * as monaco from "monaco-editor";
@@ -24,9 +28,22 @@ interface TraceWorker extends TsService {
   updateExtraLibs(libs: ExtraLibs): Promise<void>;
 }
 
-let worker: monaco.editor.MonacoWebWorker<TraceWorker> | null = null;
-/** Bumped by every dispose: a load begun before one starts no worker after it. */
-let generation = 0;
+/** Unreferenced projects kept for reuse; the least recently used beyond this are disposed. */
+export const TS_PROJECTS_MAX = 2;
+
+interface Entry {
+  refs: number;
+  worker: monaco.editor.MonacoWebWorker<TraceWorker> | null;
+  used: number;
+}
+const pool = new Map<string, Entry>();
+let clock = 0;
+
+/** A user's hold on a root's project: `release` drops it, once. */
+export interface TsProjectHandle {
+  project: Promise<TsProject>;
+  release(): void;
+}
 
 /** A 32-bit FNV-1a hash: the version TypeScript sees, so unchanged files stay cached. */
 function version(text: string): number {
@@ -47,32 +64,63 @@ function start(extraLibs: ExtraLibs): monaco.editor.MonacoWebWorker<TraceWorker>
   return monaco.editor.createWebWorker<TraceWorker>({ worker: w });
 }
 
-/** Loads (or refreshes) the project for `root`. */
-export async function loadTsProject(root: string): Promise<TsProject> {
-  const begun = generation;
-  const sources = await invoke<Sources>("trace_sources", { root });
-  // The pane closed while the files were read: start nothing.
-  if (begun !== generation) throw new Error("The trace was closed");
-  const files: Record<string, string> = {};
-  const extraLibs: ExtraLibs = {};
-  for (const f of sources.files) {
-    files[f.path] = f.text;
-    extraLibs[fileUri(root, f.path)] = { content: f.text, version: version(f.text) };
-  }
-  let service: TraceWorker;
-  if (worker) {
-    service = await worker.getProxy();
-    await service.updateExtraLibs(extraLibs);
-  } else {
-    worker = start(extraLibs);
-    service = await worker.getProxy();
-  }
-  return { service, files, truncated: sources.truncated, dispose: disposeTsProject };
+function dispose(root: string, e: Entry): void {
+  e.worker?.dispose();
+  pool.delete(root);
 }
 
-/** Ends the worker; the next trace starts a fresh one. */
-export function disposeTsProject(): void {
-  generation++;
-  worker?.dispose();
-  worker = null;
+/** Disposes unreferenced projects: any without a worker, then the oldest past TS_PROJECTS_MAX. */
+function evict(): void {
+  for (const [root, e] of pool) if (e.refs === 0 && !e.worker) pool.delete(root);
+  const idle = [...pool].filter(([, e]) => e.refs === 0).sort((a, b) => a[1].used - b[1].used);
+  for (const [root, e] of idle.slice(0, Math.max(0, idle.length - TS_PROJECTS_MAX))) dispose(root, e);
+}
+
+/**
+ * Holds `root`'s project and loads (or refreshes) it. A handle released
+ * before its load finishes starts no worker; its `project` rejects.
+ */
+export function acquireTsProject(root: string): TsProjectHandle {
+  let e = pool.get(root);
+  if (!e) {
+    e = { refs: 0, worker: null, used: 0 };
+    pool.set(root, e);
+  }
+  const entry = e;
+  entry.refs++;
+  entry.used = ++clock;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    entry.refs--;
+    entry.used = ++clock;
+    evict();
+  };
+  const project = (async (): Promise<TsProject> => {
+    const sources = await invoke<Sources>("trace_sources", { root });
+    // The user closed while the files were read: start nothing.
+    if (released) throw new Error("The trace was closed");
+    const files: Record<string, string> = {};
+    const extraLibs: ExtraLibs = {};
+    for (const f of sources.files) {
+      files[f.path] = f.text;
+      extraLibs[fileUri(root, f.path)] = { content: f.text, version: version(f.text) };
+    }
+    let service: TraceWorker;
+    if (entry.worker) {
+      service = await entry.worker.getProxy();
+      await service.updateExtraLibs(extraLibs);
+    } else {
+      entry.worker = start(extraLibs);
+      service = await entry.worker.getProxy();
+    }
+    return { service, files, truncated: sources.truncated, dispose: release };
+  })();
+  return { project, release };
+}
+
+/** Ends every project, held or not (tests, and a full teardown). */
+export function disposeAllTsProjects(): void {
+  for (const [root, e] of [...pool]) dispose(root, e);
 }

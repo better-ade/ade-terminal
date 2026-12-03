@@ -72,3 +72,21 @@
 /* Story CT8: the dialog's "Open in a tab", a secondary link. */
 .ct-popup__tab { background: none; border: 0; padding: 2px 4px; font-size: 11px; color: var(--text-secondary); text-decoration: underline; cursor: pointer; flex-shrink: 0; }
 .ct-popup__tab:hover { color: var(--text-primary); }
+
+/* Story CT3: links, history and the trail. */
+.ct-link { text-decoration: underline; cursor: pointer; color: var(--accent, inherit); }
+.ct-nav { display: flex; gap: 2px; flex-shrink: 0; }
+.ct-nav button { background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px 7px; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
+.ct-nav button:hover:not(:disabled) { color: var(--text-primary); }
+.ct-nav button:disabled { opacity: 0.4; cursor: default; }
+.ct-tab__match { flex-shrink: 0; padding: 0 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 10px; color: var(--yellow); }
+.ct-trail { flex-shrink: 0; max-height: 120px; overflow: auto; border-top: 1px solid var(--border); background: var(--bg-secondary); }
+.ct-trail__head { display: flex; align-items: center; gap: 8px; padding: 4px 12px; font-size: 11px; color: var(--text-muted); }
+.ct-trail__title { flex: 1; }
+.ct-trail__copy { background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px 8px; font-size: 11px; color: var(--text-secondary); cursor: pointer; }
+.ct-trail__steps { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0 12px 6px; list-style: none; counter-reset: step; }
+.ct-trail__steps li { counter-increment: step; }
+.ct-trail__steps button { background: none; border: none; padding: 1px 4px; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); cursor: pointer; }
+.ct-trail__steps button::before { content: counter(step) ". "; color: var(--text-muted); }
+.ct-trail__steps button:hover { color: var(--text-primary); }
+.ct-trail__steps button[aria-current="step"] { color: var(--text-primary); background: var(--bg-active, rgba(124, 143, 255, 0.12)); border-radius: var(--radius-sm); }

@@ -164,3 +164,33 @@ type TrailFiles = { files: string[]; capped: boolean };
   tab never received), so the next match lists it again. A list asked before the latest drop of its root is used for
   that match but not kept (a count per root). A listing that fails shows its error in the box's note
   ("Can't list the files of <root>") and is asked again on the next match.
+
+## Links and history (story CT3)
+
+`_bmad-output/initiative-light-db-source/CT3-links-and-history.md`.
+
+```ts
+type TrailStep = { root: string; path: string; line: number; column: number; symbol?: string };  // src/lib/trailHistory.ts
+type TrailHistory = { steps: TrailStep[]; at: number };   // at = -1 when empty; HISTORY_MAX = 200
+```
+
+- **Every open is a step**: a section's file (line 1), an Open path result, a name or path link. A new step after
+  going back drops the forward steps; the same place (root, path, line, symbol) twice in a row is one step; past 200
+  the oldest goes. Back, Forward and a trail step's click move `at` and push nothing.
+- Back / Forward: the toolbar's "History" group (← →) and ⌥← / ⌥→ (Alt+Left / Alt+Right off macOS) anywhere in the
+  tab except a text input (caught before Monaco, which would move by word).
+- The trail (`section` "Trail", in `.ct-tab__main` until CT4's right column): one button per step, `symbol` or
+  `name:line`, the current one `aria-current="step"`; "Copy trail" copies `formatTrailSteps` (`repo/path:line`, one
+  per line). TracePane's own trail is hidden here (`showTrail={false}`); one trail per tab.
+- **Links** (`src/components/codetrail/trailEditorLinks.ts`, `src/lib/trailLinks.ts`): ⌘-click (Ctrl-click off macOS)
+  jumps; a plain click is Monaco's. Monaco's own go-to-definition contribution is disposed in this editor.
+  - A name: its definitions from `TraceSource.definitions` (TS/JS: the tab's TS project, exact; else `trace_grep`,
+    shown as "text match"). One jumps; several are the Matches choice; none says "No definition of X found".
+  - A path: relative import specifiers and `path:line[:col]`, found on the visible lines only (again after a scroll
+    or an edit). An import resolves from the file's folder in its root (as written, `.ts .tsx .d.ts .js .jsx .mjs
+    .cjs`, then `index.*`); a location as an absolute path in a root, else in the file's root, then the others.
+    Nothing outside the roots is a link. Existence is a `trail_read`, cached per tab and dropped with the root's
+    file list. A location that resolves nowhere falls back to Open path's resolution (suffix match).
+  - Under the key, a name is underlined on hover, a path once it resolves (`.ct-link`).
+- The tab holds one root's TS project at a time (`acquireTsProject`, `.ade/context/trace.md` "Worker ownership"),
+  released when it moves to another root or closes.

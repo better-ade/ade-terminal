@@ -3,7 +3,14 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ChangedFile } from "../../lib/changes";
 import { bestTail, keepRanges, parseOpenPath, type TrailFile, type TrailFiles, type TrailRepos } from "../../lib/codeTrail";
 import { containingRoot, type Repo } from "../../lib/relatedRepos";
-import { matches, SHORTCUTS } from "../../lib/shortcuts";
+import { IS_MAC, matches, SHORTCUTS } from "../../lib/shortcuts";
+import { createTextSource, createTsSource, isTsPath, type TraceSource } from "../../lib/trace";
+import {
+  canGoBack, canGoForward, current as currentStep, EMPTY_HISTORY, formatTrailSteps, goBack, goForward, goTo, pushStep,
+  type TrailHistory,
+} from "../../lib/trailHistory";
+import { resolvePathLink, type PathLink } from "../../lib/trailLinks";
+import { attachTrailLinks } from "./trailEditorLinks";
 import { useTabStore, type PreviewReveal } from "../../stores/tabStore";
 import { Centered, Status } from "../viewer/shared";
 import PopupDialog from "../ui/PopupDialog";
@@ -15,7 +22,7 @@ const CodeView = lazy(() => import("../viewer/CodeView"));
 
 type Loaded = { pick: TrailPick; file: TrailFile } | { pick: TrailPick; error: string };
 type Mode = "changes" | "file";
-type Choice = TrailPick & { label: string; at: At };
+type Choice = TrailPick & { label: string; at: At; symbol?: string; textMatch?: boolean };
 type At = { line: number; col?: number } | null;
 
 /** Files visited in each tab that aren't changed, for this session only. */
@@ -48,6 +55,9 @@ function lineCount(text: string): number {
  *
  * Story CT8: the file's open action ("Pop out") shows it in a modal dialog
  * instead of a tab; the dialog's "Open in a tab" keeps the old path.
+ *
+ * Story CT3: ⌘-click on a name or a path jumps; every open is a step of the
+ * tab's history (← → and ⌥← ⌥→), shown as the one trail.
  */
 export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder: string }) {
   const [related, setRelated] = useState<TrailRepos | null>(null);
@@ -80,6 +90,18 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
   const [popped, setPopped] = useState(false);
   const side = useRef<HTMLDivElement>(null);
   const wasPopped = useRef(false);
+  // Story CT3: the history, the last jump's precision, and the TS project held.
+  const [history, setHistory] = useState<TrailHistory>(EMPTY_HISTORY);
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const [textMatch, setTextMatch] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const exists = useRef(new Map<string, Promise<boolean>>());
+  const ts = useRef<{ root: string; source: Promise<TraceSource>; release: () => void } | null>(null);
+  useEffect(() => () => {
+    ts.current?.release();
+    ts.current = null;
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -127,6 +149,7 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
     // The root's file list may be stale now: here and in the backend, which
     // may hold one this tab never received.
     forgetList(root);
+    for (const key of [...exists.current.keys()]) if (key.startsWith(`${root}\0`)) exists.current.delete(key);
     invoke("trail_files_drop", { tabId, root }).catch(() => {});
     const sel = selectedRef.current;
     if (sel && sel.root === root) read(sel);
@@ -156,11 +179,43 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
     }
   }, [tabId]);
 
-  const go = useCallback((pick: TrailPick, at: At, file?: TrailFile) => {
+  /** Shows `pick` at `at`, without a history step (back, forward, a trail step). */
+  const show = useCallback((pick: TrailPick, at: At, file?: TrailFile) => {
     setChoices(null);
     open(pick, file);
     if (at) setReveal({ path: `${pick.root}/${pick.path}`, line: at.line, col: at.col, nonce: ++nonce.current });
   }, [open]);
+
+  const push = useCallback((pick: TrailPick, at: At, symbol?: string) => {
+    const step = { root: pick.root, path: pick.path, line: at?.line ?? 1, column: at?.col ?? 1, ...(symbol ? { symbol } : {}) };
+    setHistory((h) => (historyRef.current = pushStep(h, step)));
+  }, []);
+
+  /** A jump: shown, and a step in the history. */
+  const go = useCallback((pick: TrailPick, at: At, file?: TrailFile, symbol?: string, byText = false) => {
+    show(pick, at, file);
+    push(pick, at, symbol);
+    setTextMatch(byText);
+  }, [show, push]);
+
+  /** A section's file: opened at its top, a history step. */
+  const openStep = useCallback((pick: TrailPick) => {
+    open(pick);
+    push(pick, null);
+    setTextMatch(false);
+  }, [open, push]);
+
+  /** Back, forward or a trail step: moves in the history and shows that step. */
+  const travel = useCallback((move: (h: TrailHistory) => TrailHistory) => {
+    const next = move(historyRef.current);
+    if (next === historyRef.current) return;
+    historyRef.current = next;
+    setHistory(next);
+    const step = currentStep(next);
+    if (!step) return;
+    setTextMatch(false);
+    show({ root: step.root, path: step.path }, { line: step.line, col: step.column });
+  }, [show]);
 
   /**
    * Open path: absolute under a registered root, else relative from each
@@ -204,6 +259,90 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
     const capped = roots.filter((_, i) => lists[i].capped).map((r) => r.name);
     setPathNote(`No file matches ${q.path}${capped.length ? ` (only the first 50,000 files of ${capped.join(", ")} were searched)` : ""}${failed ? `. ${failed}` : ""}`);
   }, [tabId, go, filesOf]);
+  const resolveRef = useRef(resolve);
+  resolveRef.current = resolve;
+
+  /** Whether a root's file is there: `trail_read` asked once per tab. */
+  const fileExists = useCallback((root: string, path: string) => {
+    const key = `${root}\0${path}`;
+    let p = exists.current.get(key);
+    if (!p) {
+      p = invoke<TrailFile>("trail_read", { tabId, root, path }).then(() => true, () => false);
+      exists.current.set(key, p);
+    }
+    return p;
+  }, [tabId]);
+
+  const targetOf = useCallback((link: PathLink) => {
+    const from = selectedRef.current;
+    if (!from) return Promise.resolve(null);
+    return resolvePathLink(link, from, reposRef.current.map((r) => r.root), fileExists);
+  }, [fileExists]);
+
+  /** The TS source for `root`: the tab holds one root's project at a time. */
+  const tsSource = useCallback((root: string) => {
+    if (ts.current?.root === root) return ts.current.source;
+    ts.current?.release();
+    let gone = false;
+    let release = () => {};
+    const source = import("../../lib/traceWorker").then((m) => {
+      if (gone) throw new Error("The trace was closed");
+      const handle = m.acquireTsProject(root);
+      release = handle.release;
+      return handle.project.then((p) => createTsSource(p, root));
+    });
+    const held = { root, source, release: () => { gone = true; release(); } };
+    // A failed load is not kept: the next click tries again.
+    source.catch(() => {
+      if (ts.current !== held) return;
+      held.release();
+      ts.current = null;
+    });
+    ts.current = held;
+    return source;
+  }, []);
+
+  /** ⌘-click on a name: its definition (TS/JS exact, else text match); several are a choice. */
+  const onName = useCallback(async (name: string, line: number, column: number) => {
+    const from = selectedRef.current;
+    if (!from) return;
+    const id = ++resolving.current;
+    setChoices(null);
+    setPathNote(null);
+    try {
+      const source = isTsPath(from.path) ? await tsSource(from.root) : createTextSource(from.root);
+      const defs = await source.definitions({ name, path: from.path, line, column });
+      if (id !== resolving.current) return;
+      if (defs.length === 0) return setPathNote(`No definition of ${name} found`);
+      const byText = defs[0].textMatch;
+      if (defs.length === 1) return go({ root: from.root, path: defs[0].path }, { line: defs[0].line }, undefined, name, byText);
+      const repo = reposRef.current.find((r) => r.root === from.root)?.name ?? from.root;
+      setChoices(defs.map((d) => ({
+        root: from.root, path: d.path, label: `${repo}/${d.path}:${d.line}`, at: { line: d.line }, symbol: name, textMatch: byText,
+      })));
+    } catch (err) {
+      if (id === resolving.current) setPathNote(String(err));
+    }
+  }, [go, tsSource]);
+
+  /** ⌘-click on a path: where it resolves; a location that doesn't falls back to Open path. */
+  const onPath = useCallback(async (link: PathLink) => {
+    const id = ++resolving.current;
+    const to = await targetOf(link);
+    if (id !== resolving.current) return;
+    if (to) return go({ root: to.root, path: to.path }, { line: to.line, col: to.column });
+    if (link.kind === "location") return resolveRef.current(`${link.target}:${link.targetLine}${link.targetCol ? `:${link.targetCol}` : ""}`);
+    setPathNote(`No file matches ${link.target}`);
+  }, [go, targetOf]);
+
+  const handlers = useRef({ onName, onPath, targetOf });
+  handlers.current = { onName, onPath, targetOf };
+  const links = useCallback((editor: Parameters<typeof attachTrailLinks>[0]) => attachTrailLinks(editor, {
+    isMac: IS_MAC,
+    onName: (name, line, column) => { void handlers.current.onName(name, line, column); },
+    onPath: (link) => { void handlers.current.onPath(link); },
+    resolves: (link) => handlers.current.targetOf(link).then((t) => t !== null),
+  }), []);
 
   const onBoxKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
@@ -222,6 +361,25 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
     e.stopPropagation();
     box.current?.focus();
     box.current?.select();
+  };
+
+  // ⌥← ⌥→ in the tab: back and forward. Monaco would take them for word moves,
+  // so they are caught on the way down; the Open path box keeps them.
+  const onTabKeyCapture = (e: React.KeyboardEvent) => {
+    if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    if (e.target instanceof HTMLInputElement) return;
+    e.preventDefault();
+    e.stopPropagation();
+    travel(e.key === "ArrowLeft" ? goBack : goForward);
+  };
+
+  const nameOf = (root: string) => reposRef.current.find((r) => r.root === root)?.name ?? root;
+  const copyTrail = () => {
+    void navigator.clipboard?.writeText(formatTrailSteps(historyRef.current.steps, nameOf)).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }, () => {});
   };
 
   const add = () => {
@@ -287,7 +445,7 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
   }, [popped, file]);
 
   return (
-    <div className="ct-tab" onKeyDown={onTabKey}>
+    <div className="ct-tab" onKeyDown={onTabKey} onKeyDownCapture={onTabKeyCapture}>
       <div className="ct-tab__side" ref={side}>
         <div className="ct-tab__folder" title={folder}>{folder}</div>
         {openError && <Status>Can't open this folder: {openError}</Status>}
@@ -309,7 +467,7 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
             overflow={related.overflow}
             opened={notChanged}
             selected={selected}
-            onOpen={open}
+            onOpen={openStep}
             onStatus={onStatus}
             onAdd={add}
             onRemove={remove}
@@ -319,6 +477,12 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
       </div>
       <div className="ct-tab__main">
         <div className="ct-tab__tools">
+          <div className="ct-nav" role="group" aria-label="History">
+            <button type="button" aria-label="Back" title={IS_MAC ? "Back (⌥←)" : "Back (Alt+Left)"}
+              disabled={!canGoBack(history)} onClick={() => travel(goBack)}>←</button>
+            <button type="button" aria-label="Forward" title={IS_MAC ? "Forward (⌥→)" : "Forward (Alt+Right)"}
+              disabled={!canGoForward(history)} onClick={() => travel(goForward)}>→</button>
+          </div>
           <input
             ref={box}
             className="ct-open"
@@ -337,7 +501,7 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
             <ul className="ct-open__choices" id="ct-open-matches" role="listbox" aria-label="Matches">
               {choices.map((c) => (
                 <li key={`${c.root}\0${c.path}`} role="option" aria-selected={false} tabIndex={-1}
-                  onClick={() => go({ root: c.root, path: c.path }, c.at)}>
+                  onClick={() => go({ root: c.root, path: c.path }, c.at, undefined, c.symbol, c.textMatch)}>
                   {c.label}
                 </li>
               ))}
@@ -349,6 +513,7 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
             <span className="ct-tab__name" title={`${selected.root}/${selected.path}`}>{selected.path}</span>
             {file?.marks.deleted && <Status inline>Deleted: HEAD's text</Status>}
             {file?.truncated && <Status inline>Too large: showing the first 8 MB</Status>}
+            {textMatch && <span className="ct-tab__match" title="Found by name, not by the TypeScript project">text match</span>}
             <div className="ct-tab__toggle" role="group" aria-label="Show">
               <button type="button" aria-pressed={mode === "changes"} onClick={() => setMode("changes")}>Changes only</button>
               <button type="button" aria-pressed={mode === "file"} onClick={() => setMode("file")}>File</button>
@@ -368,12 +533,31 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
                 openLabel="Pop out"
                 marks={file.marks}
                 foldTo={foldTo}
+                links={links}
                 reveal={reveal}
                 onRevealed={(n) => setReveal((r) => (r && r.nonce === n ? null : r))}
               />
             </Suspense>
           )}
         </div>
+        {history.steps.length > 0 && (
+          <section className="ct-trail" aria-label="Trail">
+            <div className="ct-trail__head">
+              <span className="ct-trail__title">Trail</span>
+              <button type="button" className="ct-trail__copy" onClick={copyTrail}>{copied ? "Copied" : "Copy trail"}</button>
+            </div>
+            <ol className="ct-trail__steps">
+              {history.steps.map((step, i) => (
+                <li key={i}>
+                  <button type="button" aria-current={i === history.at ? "step" : undefined}
+                    title={`${nameOf(step.root)}/${step.path}:${step.line}`} onClick={() => travel((h) => goTo(h, i))}>
+                    {step.symbol || `${baseName(step.path)}:${step.line}`}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
       </div>
       {popped && selected && file && (
         <PopupDialog
