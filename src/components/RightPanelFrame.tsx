@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { useTabStore } from "../stores/tabStore";
 import { useDragWidth } from "../hooks/useDragWidth";
 import { tabFolderPaneId } from "../lib/tabDisplay";
+import { shortcutLabel } from "../lib/shortcuts";
 import {
   useRightPanelStore,
   rightSideView,
@@ -16,8 +17,12 @@ const TrailPanel = lazy(() => import("./codetrail/TrailPanel"));
 /** The frame's minimum width (sidePanelLayout.test sums it with the terminal's 320). */
 export const TRAIL_FRAME_MIN_WIDTH = 280;
 
-export const EMPTY_TRAIL_MESSAGE =
-  "No agent session in this tab, so there's no trail. ⌘⇧E or \"Toggle Code trail\" shows the folder's changes.";
+/** The empty frame's message, with this platform's key for the toggle. */
+export function emptyTrailMessage(mac?: boolean): string {
+  return `No agent session in this tab, so there's no trail. ${shortcutLabel("toggleCodeTrail", mac)} or "Toggle Code trail" shows the folder's changes.`;
+}
+
+export const EMPTY_TRAIL_MESSAGE = emptyTrailMessage();
 
 /**
  * Story CT7: the right-hand frame of a terminal tab, holding its Code trail

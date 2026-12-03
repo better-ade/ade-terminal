@@ -14,7 +14,8 @@ import { claimKeyboard } from "../../lib/keyboardOwner";
 export default function TrailPanel({ tabId, folder, refused }: { tabId: string; folder?: string; refused?: boolean }) {
   const release = useRef<(() => void) | null>(null);
   const drop = () => { release.current?.(); release.current = null; };
-  useEffect(() => drop, []);
+  // A tab switch remounts the list and drops its focused node with no blur: release then too.
+  useEffect(() => drop, [tabId]);
   return (
     <div
       className="ct-panel"

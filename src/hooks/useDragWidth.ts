@@ -65,7 +65,11 @@ export function useDragWidth(min: number, max: number, initial: number, opts: Dr
     const rendered = e.currentTarget.parentElement?.getBoundingClientRect().width ?? 0;
     const startWidth = rendered > 0 ? rendered : width;
     let last = width;
+    // A press with no move saves nothing: the shown width may be a window clamp
+    // of the saved one, and saving it would lose the saved width (review 2026-12-03).
+    let moved = false;
     const onMove = (ev: MouseEvent) => {
+      moved = true;
       last = clamp(startWidth + startX - ev.clientX);
       preferredRef.current = last;
       setWidth(last);
@@ -76,7 +80,7 @@ export function useDragWidth(min: number, max: number, initial: number, opts: Dr
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
       cleanupRef.current = null;
-      if (storageKey) {
+      if (storageKey && moved) {
         try {
           localStorage.setItem(storageKey, String(last));
         } catch {

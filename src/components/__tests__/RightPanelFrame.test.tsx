@@ -42,7 +42,7 @@ vi.mock("../../hooks/useTerminal", () => ({
 Element.prototype.scrollIntoView = vi.fn();
 
 import { invoke } from "@tauri-apps/api/core";
-import RightPanelFrame, { EMPTY_TRAIL_MESSAGE } from "../RightPanelFrame";
+import RightPanelFrame, { EMPTY_TRAIL_MESSAGE, emptyTrailMessage } from "../RightPanelFrame";
 import { useTabStore, allTabPanes } from "../../stores/tabStore";
 import {
   useRightPanelStore, toggleCodeTrail, openExclusive, closePanel, noteAgentLaunch, watchTrailAutoOpen, __resetTrailResolves,
@@ -69,13 +69,21 @@ beforeEach(() => {
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1500 });
 });
 
+describe("ct7_width_and_keys: the empty message names this platform's key (review 2026-12-03)", () => {
+  it("ct7_width_and_keys: off macOS the message shows the Ctrl+Alt+Shift+E label, on macOS ⌘⇧E", () => {
+    expect(emptyTrailMessage(false)).toContain(shortcutLabel("toggleCodeTrail", false));
+    expect(emptyTrailMessage(false)).not.toContain("⌘");
+    expect(emptyTrailMessage(true)).toContain("⌘⇧E");
+  });
+});
+
 describe("ct7_plain_shell_empty (frame)", () => {
   it("ct7_plain_shell_empty: a new plain tab shows the empty message, and nothing of the trail loads", () => {
     render(<RightPanelFrame zoomed={false} />);
     expect(screen.getByRole("complementary", { name: "Code trail" })).toBeTruthy();
     expect(screen.getByText(EMPTY_TRAIL_MESSAGE)).toBeTruthy();
     expect(EMPTY_TRAIL_MESSAGE).toBe(
-      "No agent session in this tab, so there's no trail. ⌘⇧E or \"Toggle Code trail\" shows the folder's changes.",
+      `No agent session in this tab, so there's no trail. ${shortcutLabel("toggleCodeTrail")} or "Toggle Code trail" shows the folder's changes.`,
     );
     expect(calls("trail_open")).toHaveLength(0);
   });

@@ -117,6 +117,20 @@ describe("ct7_width_and_keys: useDragWidth with a storage key", () => {
     expect(panel().style.width).toBe("700px");
   });
 
+  it("ct7_width_and_keys: a click on the edge without a drag keeps the saved width (review 2026-12-03)", () => {
+    localStorage.setItem("ade-trail-panel-width", "1100");
+    setWindow(900);
+    const { unmount } = render(<Saved keep={320} />);
+    expect(panel().style.width).toBe("580px");
+    fireEvent.mouseDown(screen.getByRole("separator"), { clientX: 500 });
+    fireEvent.mouseUp(document);
+    expect(localStorage.getItem("ade-trail-panel-width")).toBe("1100");
+    unmount();
+    setWindow(1600);
+    render(<Saved keep={320} />);
+    expect(panel().style.width).toBe("1100px");
+  });
+
   it("ct7_width_and_keys: a garbage saved width falls back to 40%", () => {
     localStorage.setItem("ade-trail-panel-width", "wide");
     setWindow(1000);
