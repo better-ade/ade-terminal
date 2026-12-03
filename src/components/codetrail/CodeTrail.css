@@ -95,7 +95,8 @@
 
 /* Story CT4: the right column, the Trace pane and the Trail. Resized by its left edge. */
 .ct-trace { position: relative; width: var(--ct-trace-w, 300px); flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; overflow: auto; border-left: 1px solid var(--border); background: var(--bg-secondary); }
-.ct-trace--collapsed { width: 22px; overflow: hidden; }
+.ct-trace--collapsed:not(.ct-trace--trail) { width: 22px; overflow: hidden; }
+.ct-trace--trail .ct-trace__show { width: auto; align-self: flex-start; }
 .ct-trace__sep { position: absolute; top: 0; bottom: 0; left: -3px; width: 6px; cursor: col-resize; z-index: 1; }
 .ct-trace__sep:hover { background: var(--accent, rgba(124, 143, 255, 0.3)); }
 .ct-trace__head { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 12px; font-size: 11px; color: var(--text-muted); flex-shrink: 0; }

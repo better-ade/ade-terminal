@@ -295,6 +295,26 @@ describe("tc_row_history", () => {
   });
 });
 
+describe("tc_collapsed_keeps_trail", () => {
+  it("collapsing the column hides the Trace pane only: the Trail stays and its steps still work", async () => {
+    const ed = await openFile(APP, "src/components/BinaryView.tsx");
+    traceAt(ed, where(APP, "src/components/BinaryView.tsx", "viewerKind(path)"));
+    const pane = await within(column()).findByRole("region", { name: "Trace" });
+    fireEvent.click(await within(pane).findByText("openFile()"));
+    await waitFor(() => expect(shownPath()).toBe(`${APP}/src/lib/openFile.js`));
+
+    fireEvent.click(within(column()).getByRole("button", { name: "Collapse Trace column" }));
+    expect(within(column()).queryByRole("region", { name: "Trace" })).toBeNull();
+    expect(within(column()).getByRole("button", { name: "Show Trace column" })).toBeTruthy();
+    expect(within(column()).getByRole("region", { name: "Trail" })).toBeTruthy();
+    expect(steps().map((s) => s.textContent)).toEqual(["BinaryView.tsx:1", "openFile.js:3"]);
+
+    fireEvent.click(steps()[0]);
+    await waitFor(() => expect(shownPath()).toBe(`${APP}/src/components/BinaryView.tsx`));
+    expect(steps()[0].getAttribute("aria-current")).toBe("step");
+  });
+});
+
 describe("tc_column_resize", () => {
   const sep = () => within(column()).getByRole("separator", { name: "Resize Trace column" });
   const width = () => column().style.getPropertyValue("--ct-trace-w");

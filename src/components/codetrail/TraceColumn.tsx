@@ -68,9 +68,12 @@ export default function TraceColumn({ trace, others, changed, onOpen, onOpenOthe
 
   if (collapsed) {
     return (
-      <aside className="ct-trace ct-trace--collapsed" aria-label="Trace column" style={{ "--ct-trace-w": `${width}px` } as React.CSSProperties}>
+      // Only the pane collapses: the Trail (`children`) stays, at the column's width.
+      <aside className={`ct-trace ct-trace--collapsed${children ? " ct-trace--trail" : ""}`} aria-label="Trace column"
+        style={{ "--ct-trace-w": `${width}px` } as React.CSSProperties}>
         <button type="button" className="ct-trace__show" aria-label="Show Trace column" aria-expanded={false}
           title="Show Trace column" onClick={() => setCollapsed(false)}>‹</button>
+        {children}
       </aside>
     );
   }
