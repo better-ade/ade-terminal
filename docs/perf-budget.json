@@ -36,6 +36,7 @@
     "src/lib/codeTrail.ts",
     "src/lib/trailHistory.ts",
     "src/lib/trailLinks.ts",
+    "src/lib/linePrompt.ts",
     "src/components/trace/"
   ]
 }

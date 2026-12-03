@@ -218,3 +218,28 @@ type TrailHistory = { steps: TrailStep[]; at: number };   // at = -1 when empty;
   held). The collapse is not saved. Under the docked panel's 700 px container query the column stacks below.
 - The pane holds its own `acquireTsProject` reference beside the tab's (`.ade/context/trace.md` "Worker ownership").
 - `src/components/trace/` is in `docs/perf-budget.json` `mustBeLazy`.
+
+## Comments to a prompt (story CT10)
+
+- In the file view (the panel and the CT8 dialog), a selection shows "Comment" (`src/components/codetrail/LineComments.tsx`,
+  drawn over the editor through `CodeView`'s `overlay` prop). The box opens under the last selected line, in a view zone;
+  Add (or ⌘↵, Ctrl+Enter off the Mac) keeps a pending comment, marked `ct-comment-mark` / `ct-comment-line`; Esc
+  cancels. A selection ending at column 1 of a later line stops at the line before (`selectedLines`).
+- Pending comments live in the tab's state only (not saved). The tray (`PromptTray.tsx`, region "Prompt") shows them,
+  under the file view, or in the dialog while it is open.
+- **The prompt format** (`formatPrompt` in `src/lib/linePrompt.ts`): one block per comment, in the order added, joined
+  by a blank line:
+  ```
+  [repo: ]path:41-48        (a single line: path:41)
+  > each selected line      (only when the selection is at most QUOTE_MAX = 20 lines)
+  Comment: the comment
+  ```
+  `path` is repo-relative. `repo: ` (the repository's name) is added when the trail lists more than one repository.
+- **Send to terminal** (`sendPromptToTerminal`): the active tab's active pane, through `sendToActiveTerminal(text, false)`,
+  as a bracketed paste (`ESC[200~ … ESC[201~`) with control characters other than `\n` and `\t` dropped (`asPaste`), so
+  nothing submits it. Refused, the comments kept, when there is no terminal (`"no-terminal"`) or the pane hasn't turned
+  bracketed paste on (`"no-paste"`, read with `bracketedPasteOn(paneId)` in `src/hooks/useTerminal.ts`).
+- **Send to scratchpad**: `appendToScratchpad(text)` (`src/lib/scratchpadAppend.ts`) dispatches the window event
+  `SCRATCHPAD_APPEND_EVENT` (`"ade-scratchpad-append"`, `detail: { text }`); the scratchpad appends it after a blank line
+  (or alone on an empty draft) and opens. The same is `ScratchpadHandle.append(text)`.
+- A send clears the comments; Clear drops them. `src/lib/linePrompt.ts` is in `docs/perf-budget.json` `mustBeLazy`.

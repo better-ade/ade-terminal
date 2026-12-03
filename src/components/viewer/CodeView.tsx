@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { editor as monacoEditor } from "monaco-editor";
 import MonacoWrapper from "../editor/MonacoWrapper";
 import { formatSize, PANEL_TEXT_MAX_BYTES, type TextHead } from "../../lib/textHead";
@@ -39,6 +39,7 @@ export default function CodeView({
   marks,
   foldTo,
   links,
+  overlay,
 }: {
   path: string;
   head: TextHead;
@@ -62,6 +63,8 @@ export default function CodeView({
   foldTo?: [number, number][] | null;
   /** Story CT3: hooks the Code trail's links up to the editor; returns the unhook. */
   links?: (editor: monacoEditor.IStandaloneCodeEditor) => () => void;
+  /** Story CT10: drawn over the editor (beside its DOM, not in it), once it has mounted. */
+  overlay?: (editor: monacoEditor.IStandaloneCodeEditor) => ReactNode;
 }) {
   const name = path.split("/").pop() || path;
   const mine = reveal && reveal.path === path ? reveal : undefined;
@@ -142,7 +145,7 @@ export default function CodeView({
           </button>
         )}
       </div>
-      <div style={{ flex: 1, minHeight: 0 }}>
+      <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
         <MonacoWrapper
           key={path}
           filePath={path}
@@ -154,8 +157,9 @@ export default function CodeView({
           onRevealed={onRevealed}
           ariaLabel={`${name}, read-only`}
           onTrace={onTrace}
-          onEditor={marks || foldTo !== undefined || links ? setEditor : undefined}
+          onEditor={marks || foldTo !== undefined || links || overlay ? setEditor : undefined}
         />
+        {editor && overlay?.(editor)}
       </div>
     </div>
   );
