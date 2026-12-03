@@ -60,3 +60,12 @@
 .ct-sec__remove:hover { color: var(--text-primary); }
 .ct-sec--missing { position: relative; opacity: 0.6; padding-right: 24px; }
 .ct-sec:has(> .ct-sec__remove) > .ct-sec__toggle { padding-right: 24px; }
+
+/* Story CT7: the trail docked on a terminal tab's right. Below 700 px the list stacks above the file view. */
+.ct-panel { container: ct-panel / inline-size; flex: 1; min-height: 0; display: flex; flex-direction: column; outline: none; }
+.ct-panel > .ct-tab { flex: 1; }
+.ct-panel__note { margin: 0; padding: 16px 12px; font-size: 12px; color: var(--text-muted); }
+@container ct-panel (max-width: 700px) {
+  .ct-tab { flex-direction: column; }
+  .ct-tab__side { width: auto; max-height: 40%; border-right: none; border-bottom: 1px solid var(--border); }
+}

@@ -102,3 +102,5 @@ link opens in a native child web view laid over the Artifact panel, signed in to
     body's rect, cut to the panel (`webviewBounds`), or hides the web view while DOM content is over the body (checked
     with `elementFromPoint`), its menu is open, or its edge is dragged.
 - Opening: a terminal link, the palette's "Toggle Artifact Panel", or the window event `toggle-artifacts`. No shortcut.
+- One right panel at a time (story CT7, ADR 0033): its open flag lives in `useRightPanelStore`
+  (`src/lib/rightPanel.ts`); `openExclusive("artifact")` closes Changes and Preview and hides the Code trail panel.

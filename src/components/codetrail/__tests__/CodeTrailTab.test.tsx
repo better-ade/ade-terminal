@@ -50,7 +50,6 @@ import CommandPalette from "../../CommandPalette";
 beforeAll(async () => {
   await import("../../viewer/CodeView");
 });
-import { openCodeTrail } from "../../../lib/codeTrail";
 import { OPEN_CODE_TRAIL_EVENT } from "../../../lib/codeTrailOpen";
 import { useTabStore, saveSession, loadSession } from "../../../stores/tabStore";
 import type { ChangedFile, Changes } from "../../../lib/changes";
@@ -107,53 +106,22 @@ const section = (name: string) => screen.findByRole("region", { name });
 const header = (el: HTMLElement) => el.querySelector(".ct-sec__head")!.textContent;
 
 describe("ct_tab_folder", () => {
-  it("ct_tab_folder: the palette's \"Open Code trail\" asks for one", () => {
+  it("ct_tab_folder: the palette's \"Toggle Code trail\" asks for one (story CT7's label)", () => {
     const asked = vi.fn();
     window.addEventListener(OPEN_CODE_TRAIL_EVENT, asked);
     const onClose = vi.fn();
     render(<CommandPalette onClose={onClose} onToggleScratchpad={vi.fn()} onOpenAgentPicker={vi.fn()} />);
-    fireEvent.click(screen.getByText("Open Code trail"));
+    fireEvent.click(screen.getByText("Toggle Code trail"));
     expect(asked).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalled();
     window.removeEventListener(OPEN_CODE_TRAIL_EVENT, asked);
   });
 
-  it("ct_tab_folder: opens on the pane's own folder (not its project root), once per canonical folder", async () => {
-    h.handlers.canonical_dir = async ({ dir }) => String(dir).replace(/\/\.\/|\/$/g, "/").replace(/\/$/, "");
-    const before = useTabStore.getState().tabs.length;
-    await openCodeTrail("/hub/projects/app");
-    expect(calls("canonical_dir")).toEqual([["canonical_dir", { dir: "/hub/projects/app" }]]);
-    expect(calls("project_root")).toEqual([]);
-    const s = useTabStore.getState();
-    const tab = s.tabs.find((t) => t.id === s.activeTabId)!;
-    expect(s.tabs.length).toBe(before + 1);
-    expect(tab.type).toBe("codetrail");
-    expect(tab.trailFolder).toBe("/hub/projects/app");
-    expect(tab.name).toBe("Trail: app");
-
-    // The same folder, spelled another way, focuses that tab.
-    useTabStore.getState().setActiveTab(s.tabs[0].id);
-    await openCodeTrail("/hub/projects/app/");
-    expect(useTabStore.getState().tabs.length).toBe(before + 1);
-    expect(useTabStore.getState().activeTabId).toBe(tab.id);
-  });
-
-  it("ct_tab_folder: with no folder it says so and opens nothing", async () => {
-    const notes: unknown[] = [];
-    const onNote = (e: Event) => notes.push((e as CustomEvent).detail);
-    window.addEventListener("agent-notification", onNote);
-    const before = useTabStore.getState().tabs.length;
-    await openCodeTrail(null);
-    expect(useTabStore.getState().tabs.length).toBe(before);
-    expect(notes).toHaveLength(1);
-    window.removeEventListener("agent-notification", onNote);
-  });
-
-  it("ct_tab_folder: App opens it from the active pane's cwd; a session restores it with its folder", async () => {
+  it("ct_tab_folder: App answers the event with the docked trail's toggle (story CT7); an old saved trail tab restores with its folder", async () => {
     const app = readFileSync(resolve(REPO, "src/App.tsx"), "utf8");
     expect(app).toMatch(/addEventListener\(OPEN_CODE_TRAIL_EVENT/);
-    // The active pane's cwd when asked, before Code trail's code loads.
-    expect(app).toMatch(/const cwd = activeCwdRef\.current;\s+void import\("\.\/lib\/codeTrail"\)\.then\(\(\{ openCodeTrail \}\) => openCodeTrail\(cwd\)\)/);
+    // Story CT7: no codetrail tab is opened any more; the trail docks on the terminal tab.
+    expect(app).toMatch(/const onCodeTrail = \(\) => toggleCodeTrail\(zoomedRef\.current, unzoom\)/);
     expect(app).toMatch(/activeTab\.type === "codetrail" && activeTab\.trailFolder/);
 
     useTabStore.getState().addCodeTrailTab("/hub/projects/app");
@@ -275,11 +243,18 @@ describe("ct_live_per_repo", () => {
 });
 
 describe("ct_budget (the static half; npm run perf:check is the gate)", () => {
-  it("ct_budget: the tab and its lib are in mustBeLazy, and App loads the tab lazily", () => {
+  it("ct_budget: the tab and its lib are in mustBeLazy, and App loads the tab and the docked trail lazily", () => {
     const budget = JSON.parse(readFileSync(resolve(REPO, "docs/perf-budget.json"), "utf8")) as { mustBeLazy: string[] };
     expect(budget.mustBeLazy).toEqual(expect.arrayContaining(["src/components/codetrail/", "src/lib/codeTrail.ts"]));
     const app = readFileSync(resolve(REPO, "src/App.tsx"), "utf8");
     expect(app).toMatch(/const CodeTrailTab = lazy\(\(\) => import\("\.\/components\/codetrail\/CodeTrailTab"\)\)/);
     expect(app).not.toMatch(/import .* from "\.\/lib\/codeTrail"/);
+    // Story CT7: the frame is eager and small; the docked trail loads only when it shows.
+    const frame = readFileSync(resolve(REPO, "src/components/RightPanelFrame.tsx"), "utf8");
+    expect(frame).toMatch(/const TrailPanel = lazy\(\(\) => import\("\.\/codetrail\/TrailPanel"\)\)/);
+    expect(frame).not.toMatch(/from "\.\/codetrail\//);
+    expect(frame).not.toMatch(/lib\/codeTrail"/);
+    const right = readFileSync(resolve(REPO, "src/lib/rightPanel.ts"), "utf8");
+    expect(right).not.toMatch(/from "\.\/codeTrail"/);
   });
 });

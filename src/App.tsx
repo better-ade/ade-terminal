@@ -57,6 +57,8 @@ import { watchAgentStatus } from "./stores/agentStatusStore";
 import { startTerminalOpen } from "./lib/terminalOpen";
 import { useAgentStatusToasts } from "./hooks/useAgentStatusToasts";
 import { usePreviewPanel } from "./lib/previewFocus";
+import { useRightPanelStore, openExclusive, togglePanel, closePanel, toggleCodeTrail, useAutoOpenTrail } from "./lib/rightPanel";
+import RightPanelFrame from "./components/RightPanelFrame";
 import { openSourceView, OPEN_SOURCE_VIEW_EVENT } from "./lib/sourceTab";
 import { OPEN_CODE_TRAIL_EVENT } from "./lib/codeTrailOpen";
 import { setArtifactHost, OPEN_ARTIFACT_EVENT } from "./lib/artifactLinks";
@@ -77,6 +79,8 @@ export default function App() {
     close: closePreview,
     openForFile: openPreviewForFile,
   } = usePreviewPanel();
+  // Story CT7: an agent starting in a terminal tab opens its Code trail.
+  useAutoOpenTrail();
   const [fleetOpen, setFleetOpen] = useState(false);
   const [contractsOpen, setContractsOpen] = useState(false);
   const [tokensOpen, setTokensOpen] = useState(false);
@@ -86,6 +90,12 @@ export default function App() {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const showShortcutBar = useSettingsStore((s) => s.showShortcutBar);
   const [zoomedPane, setZoomedPane] = useState(false);
+  // The trail toggle decides by what is on screen, which a zoomed pane changes.
+  const zoomedRef = useRef(false);
+  zoomedRef.current = zoomedPane;
+  // Zoomed, the toggle unzooms and shows the trail (owner, 2026-12-03).
+  const unzoom = useCallback(() => { zoomedRef.current = false; setZoomedPane(false); }, []);
+  const toggleTrail = useCallback(() => toggleCodeTrail(zoomedRef.current, unzoom), [unzoom]);
   const [toast, setToast] = useState<GuardToast | null>(null);
   const [recordingPlayerOpen, setRecordingPlayerOpen] = useState(false);
   const fileBrowserOpen = useFileBrowserStore((s) => s.isOpen);
@@ -205,19 +215,21 @@ export default function App() {
   const toggleShortcuts = useCallback(() => setShortcutsOpen((prev) => !prev), []);
   const toggleTabSwitcher = useCallback(() => setSwitcherOpen((prev) => !prev), []);
   const toggleContracts = useCallback(() => setContractsOpen((prev) => !prev), []);
-  const [changesOpen, setChangesOpen] = useState(false);
-  const toggleChanges = useCallback(() => setChangesOpen((prev) => !prev), []);
+  // Story CT7 (ADR 0033): Changes, Preview and Artifact open one at a time,
+  // in useRightPanelStore; any of them hides the active tab's Code trail.
+  const changesOpen = useRightPanelStore((s) => s.changes);
+  const toggleChanges = useCallback(() => togglePanel("changes"), []);
   // Story AV1: the Artifact panel, opened by a claude.ai artifact link.
-  const [artifactOpen, setArtifactOpen] = useState(false);
+  const artifactOpen = useRightPanelStore((s) => s.artifact);
   const [artifactRequest, setArtifactRequest] = useState<{ url: string; seq: number } | null>(null);
-  const toggleArtifacts = useCallback(() => setArtifactOpen((prev) => !prev), []);
+  const toggleArtifacts = useCallback(() => togglePanel("artifact"), []);
   useEffect(() => {
     setArtifactHost(true);
     const onOpen = (e: Event) => {
       const url = (e as CustomEvent<{ url?: string }>).detail?.url;
       if (!url) return;
       setArtifactRequest((prev) => ({ url, seq: (prev?.seq ?? 0) + 1 }));
-      setArtifactOpen(true);
+      openExclusive("artifact");
     };
     window.addEventListener(OPEN_ARTIFACT_EVENT, onOpen);
     return () => { setArtifactHost(false); window.removeEventListener(OPEN_ARTIFACT_EVENT, onOpen); };
@@ -272,12 +284,9 @@ export default function App() {
     // The palette's and the new-tab dialog's "Open source view" (story SV1).
     const onSourceView = () => { void openSourceView(activeCwdRef.current); };
     window.addEventListener(OPEN_SOURCE_VIEW_EVENT, onSourceView);
-    // The palette's and the Changes panel's "Open Code trail" (story CT1): the
-    // active pane's own folder, not its project root.
-    const onCodeTrail = () => {
-      const cwd = activeCwdRef.current;
-      void import("./lib/codeTrail").then(({ openCodeTrail }) => openCodeTrail(cwd));
-    };
+    // The palette's and the Changes panel's "Toggle Code trail" (story CT7):
+    // the trail docked on the active terminal tab's right, by what is on screen.
+    const onCodeTrail = () => toggleCodeTrail(zoomedRef.current, unzoom);
     window.addEventListener(OPEN_CODE_TRAIL_EVENT, onCodeTrail);
     return () => {
       window.removeEventListener("contracts-run", onRun);
@@ -332,6 +341,7 @@ export default function App() {
     toggleAgentPicker,
     togglePreview,
     toggleChanges,
+    toggleCodeTrail: toggleTrail,
     toggleFleet,
     toggleFileBrowser,
     toggleContracts,
@@ -395,6 +405,8 @@ export default function App() {
                       </div>
           )}
         </div>
+        {/* The active terminal tab's Code trail, or its empty message (story CT7). */}
+        <RightPanelFrame zoomed={zoomedPane} />
         {previewOpen && (
           <Suspense fallback={null}>
             <PreviewPanel
@@ -405,12 +417,12 @@ export default function App() {
         )}
         {changesOpen && (
           <Suspense fallback={null}>
-            <ChangesPanel cwd={activeCwd} onClose={() => setChangesOpen(false)} />
+            <ChangesPanel cwd={activeCwd} onClose={() => closePanel("changes")} />
           </Suspense>
         )}
         {artifactOpen && (
           <Suspense fallback={null}>
-            <ArtifactPanel request={artifactRequest} onClose={() => setArtifactOpen(false)} />
+            <ArtifactPanel request={artifactRequest} onClose={() => closePanel("artifact")} />
           </Suspense>
         )}
       </div>

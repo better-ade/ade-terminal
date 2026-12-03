@@ -52,31 +52,35 @@ export function trailRefused(dir: string, home: string): boolean {
   return d.startsWith(`${h}/`) && d.slice(h.length + 1).toLowerCase().startsWith(".claude");
 }
 
-/** The canonical folder to open a Code trail for, or null when there is none (story CT6). */
-async function trailFolder(path: string): Promise<string | null> {
+/** What a folder gives Code trail (story CT7): its canonical folder, refused, or failed. */
+export type TrailFolderResult = { folder: string } | { refused: true } | { failed: true };
+
+/**
+ * The canonical folder to show a Code trail for. Home, `/` and `~/.claude*`
+ * (before or after resolving) are refused; an unknown home or a folder that
+ * can't be resolved is failed.
+ */
+export async function trailFolder(path: string): Promise<TrailFolderResult> {
   try {
     const home = await homeDir();
-    if (!home || trailRefused(path, home)) return null;
+    if (!home) return { failed: true };
+    if (trailRefused(path, home)) return { refused: true };
     const folder = await invoke<string>("canonical_dir", { dir: path });
-    return folder && !trailRefused(folder, home) ? folder : null;
+    if (!folder) return { failed: true };
+    return trailRefused(folder, home) ? { refused: true } : { folder };
   } catch {
-    return null;
+    return { failed: true };
   }
 }
 
 /**
- * Open a terminal tab in a project folder and remember it, then a Code trail
- * tab for the folder right after it (one per folder: an open one is reused).
- * The terminal keeps the focus. Nothing is written into the folder.
+ * Open a terminal tab in a project folder and remember it. Its Code trail
+ * docks on the tab's right (story CT7): no trail tab is added. Nothing is
+ * written into the folder.
  */
 export async function openProjectTab(path: string): Promise<void> {
   rememberProject(path);
-  const terminal = useTabStore.getState().addTab(undefined, path);
-  const folder = await trailFolder(path);
-  if (!folder) return;
-  const store = useTabStore.getState();
-  store.addCodeTrailTab(folder);
-  if (useTabStore.getState().tabs.some((t) => t.id === terminal)) store.setActiveTab(terminal);
+  useTabStore.getState().addTab(undefined, path);
 }
 
 /**

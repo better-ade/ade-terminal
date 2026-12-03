@@ -63,7 +63,7 @@ describe("TB1 no close button on tabs", () => {
     const actions = {
       toggleScratchpad: noop, closeScratchpad: noop, sendScratchpad: noop, copyScratchpad: noop,
       saveNoteScratchpad: noop, sendEnterToTerminal: noop, toggleCommandPalette: noop, toggleAgentPicker: noop,
-      togglePreview: noop, toggleChanges: noop, toggleFleet: noop, toggleFileBrowser: noop,
+      togglePreview: noop, toggleChanges: noop, toggleCodeTrail: noop, toggleFleet: noop, toggleFileBrowser: noop,
       toggleContracts: noop, toggleTokens: noop, toggleIntegrations: noop, toggleShortcuts: noop, toggleTabSwitcher: noop,
       requestCloseTab, requestClosePane: vi.fn(), requestCloseView: vi.fn(), isScratchpadOpen: false,
     };

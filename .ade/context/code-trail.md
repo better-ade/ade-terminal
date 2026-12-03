@@ -1,4 +1,4 @@
-# Code trail: the `codetrail` tab, `trail_*` commands and the marks shape
+# Code trail: the docked trail panel, the `codetrail` tab, `trail_*` commands and the marks shape
 
 Built in story CT1 (`_bmad-output/initiative-light-db-source/CT1-code-trail-tab.md`). A read-only tab: a folder's
 repositories (its own and those its ACCESS.md names) with their changed files, and one file of them whole with its
@@ -10,18 +10,52 @@ changes against `HEAD` marked. CT2 to CT4 build on it.
   `project_root`, so a hub sub-folder's own ACCESS.md is read). Named `Trail: <last folder name>`.
 - One tab per canonical folder: `useTabStore.getState().addCodeTrailTab(folder)` focuses an existing one.
 - Saved and restored with the session (`SavedTab.trailFolder`; a saved `codetrail` tab without it is dropped).
-- Entry points ask with `requestCodeTrail()` (`src/lib/codeTrailOpen.ts`, static and tiny): the palette's "Open Code
-  trail" and the Changes panel header's "Code trail" button. App answers `OPEN_CODE_TRAIL_EVENT` by importing
-  `src/lib/codeTrail.ts` and calling `openCodeTrail(activeCwd)`.
-- **Opens with each folder** (story CT6): `openProjectTab(path)` (`src/lib/newTab.ts`, the New tab dialog's project
+- **Since story CT7 nothing opens a new `codetrail` tab**: the trail docks on the right of each terminal tab (next
+  section). The tab type stays so a saved session's trail tabs still restore and close; `openCodeTrail` is gone.
+- **Opened with each folder** (story CT6, **replaced by CT7**: `openProjectTab` now adds the terminal tab only, and
+  `trailFolder(path)` in `src/lib/newTab.ts` returns `{ folder } | { refused: true } | { failed: true }` by these same
+  rules). CT6's rule was: `openProjectTab(path)` (`src/lib/newTab.ts`, the New tab dialog's project
   pick) adds the terminal tab, then `addCodeTrailTab(canonical_dir(path))` right after it, and gives the focus back to
   the terminal. One trail per folder still holds (an open one is reused). No trail, and no error tab, when
   `trailRefused(dir, home)` is true for the path as given or its canonical form (home, a folder holding home, `/`,
   `~/.claude*` in any case: what `trail_open` refuses), when home is unknown (`homeDir()` from `@tauri-apps/api/path`),
   or when `canonical_dir` fails. Not changed: ⌘T's `addTab()`, session restore, `ade open`. This path imports none of
   Code trail's lazy code.
-- Closing the tab calls `trail_close({ tabId })` (tabStore, lazily importing `codeTrail.ts`).
+- Closing a `codetrail` tab, or a terminal tab (its docked trail's roots are registered under the terminal tab's id),
+  calls `trail_close({ tabId })` from tabStore's `closeTab`.
 - Lazy: `src/components/codetrail/` and `src/lib/codeTrail.ts` are in `docs/perf-budget.json` `mustBeLazy`.
+
+## The docked trail panel (story CT7, ADR 0033)
+
+`_bmad-output/initiative-light-db-source/CT7-session-trail-on-the-right.md`. The trail renders on the right of a
+terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are registered per terminal tab).
+
+- **Per-tab fields** (`Tab`, saved with the session, kept by Reopen Closed Tab): `trailPanel`: unset | `"open"` |
+  `"closed"` | `"dismissed"`; `trailFolder` (canonical, from the tab's pane cwd); `trailFolderRefused` (the folder is
+  one `trail_open` refuses); `trailAdded` (CT2's added repositories). Setters: `setTrailPanel(id, state)`, `setTrailFolder(id, folder | null, refused)`. Only
+  terminal tabs carry them.
+- **The rule** (`rightSideView(tab, panels, zoomed)` in `src/lib/rightPanel.ts`): an open Changes, Preview or Artifact
+  wins (in that order); else, on a terminal tab that is not zoomed, `"open"` shows the trail, unset shows the empty
+  message, `"closed"`/`"dismissed"` show nothing. Other tab types show no trail frame.
+- **Store:** `useRightPanelStore` holds `changes`, `preview`, `artifact` and Preview's `focusRequest`.
+  `openExclusive(panel)` opens one and closes the other two; it only hides the trail and never writes `trailPanel`.
+- **Toggle** `toggleCodeTrail()`: the palette's "Toggle Code trail", `⌘⇧E` (`SHORTCUTS.toggleCodeTrail`,
+  Ctrl+Alt+Shift+E off macOS), and the Changes header's button (through `requestCodeTrail()` /
+  `OPEN_CODE_TRAIL_EVENT`). Trail showing: `"closed"`. Otherwise: every panel closes and the tab's trail is `"open"`.
+  A zoomed pane (nothing on the right on screen): the toggle unzooms and opens the trail (owner, 2026-12-03).
+  The panel's Close button (`closeTrailPanel`): `"closed"` on the trail, `"dismissed"` on the empty message.
+- **Auto-open:** an agent start opens the trail when `trailPanel` is unset or `"dismissed"` (never over `"closed"`).
+  Signals: the agent picker's launch (`noteAgentLaunch(paneId)`), and, with Agent status on, a PTY joining
+  `agentStatusStore.byPty` (`watchTrailAutoOpen`, mounted by App's `useAutoOpenTrail()`).
+- **Folder:** `resolveTrailFolder(tabId, paneId)` reads the pane's cwd fresh (`getPtyCwd`) and runs `trailFolder`; one
+  resolve in flight per tab. A resolved folder stays; refused or failed is retried on the next agent start or show.
+  Refused shows "Code trail is off for this folder" and never calls `trail_open`.
+- **Frame:** `src/components/RightPanelFrame.tsx` (eager, small; never imports `lib/codeTrail.ts`) renders the aside
+  `aria-label="Code trail"`, a drag separator, Close, and lazily `src/components/codetrail/TrailPanel.tsx`, which claims
+  the keyboard (`claimKeyboard("code-trail")`) while focus is inside. Width: app-wide, localStorage
+  `ade-trail-panel-width` (in `PERSISTED_KEYS`), first use 40% of the window, min 280 px, clamped so the terminal keeps
+  320 px (`useDragWidth` options `storageKey`, `initialFraction`, `keep`). Under 700 px the trail stacks (a container
+  query on `.ct-panel`).
 
 ## The root registry (backend, `src-tauri/src/code_trail.rs`)
 

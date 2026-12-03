@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { claimKeyboard } from "../lib/keyboardOwner";
+import { noteAgentLaunch } from "../lib/rightPanel";
 import { invoke } from "@tauri-apps/api/core";
 import { useTabStore } from "../stores/tabStore";
 import { useSettingsStore } from "../stores/settingsStore";
@@ -181,6 +182,8 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
 
     if (paneId) {
       useAgentTrackerStore.getState().startSession(paneId, item.name, tileText(item), item.id);
+      // Story CT7: the tab's Code trail opens (works with Agent status off).
+      noteAgentLaunch(paneId);
     }
 
     // The last provider used becomes the default.

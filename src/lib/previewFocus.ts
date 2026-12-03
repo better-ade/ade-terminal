@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback } from "react";
+import { useRightPanelStore, togglePanel, closePanel, openExclusive } from "./rightPanel";
 
 /**
  * Focus rules for the side panel (Preview panel). Opening a file into the
@@ -6,21 +7,14 @@ import { useCallback, useRef, useState } from "react";
  * focus back to the terminal, as Esc does.
  */
 
-/** The panel's root element, as PreviewPanel renders it. */
-export const PREVIEW_PANEL_SELECTOR = '[role="complementary"][aria-label="Preview"]';
-
-/** The terminal's input: what Esc focuses (useKeybindings). */
-const TERMINAL_INPUT_SELECTOR = ".xterm-helper-textarea";
-
-/** Before the panel closes: if focus is inside it, move it to the terminal. */
-export function closePreviewFocus(panelEl: Element | null): void {
-  const active = document.activeElement;
-  if (!panelEl || !active || !panelEl.contains(active)) return;
-  document.querySelector<HTMLElement>(TERMINAL_INPUT_SELECTOR)?.focus();
-}
+// The panel's root selector and `closePreviewFocus` live in rightPanel.ts
+// (which closes Preview when another panel opens); re-exported here.
+export { PREVIEW_PANEL_SELECTOR, closePreviewFocus } from "./rightPanel";
 
 /**
- * Whether the panel is open, and its focus request, as App holds them.
+ * Whether the panel is open, and its focus request (story CT7: held in
+ * `useRightPanelStore`, so opening Preview closes Changes and Artifact and
+ * hides the trail, ADR 0033).
  * - `toggle` (⌘⇧B, the palette): opening bumps `focusRequest`, so focus goes
  *   into the panel; closing is `close`.
  * - `openForFile` (a clicked file): opens without a request.
@@ -30,26 +24,10 @@ export function closePreviewFocus(panelEl: Element | null): void {
  *   with the old request and take focus.
  */
 export function usePreviewPanel() {
-  const [open, setOpen] = useState(false);
-  const [focusRequest, setFocusRequest] = useState(0);
-  const openRef = useRef(open);
-  openRef.current = open;
-
-  const close = useCallback(() => {
-    closePreviewFocus(document.querySelector(PREVIEW_PANEL_SELECTOR));
-    setOpen(false);
-    setFocusRequest(0);
-  }, []);
-  const toggle = useCallback(() => {
-    if (openRef.current) {
-      close();
-    } else {
-      setFocusRequest((n) => n + 1);
-      setOpen(true);
-    }
-  }, [close]);
-  const openForFile = useCallback(() => setOpen(true), []);
-
+  const open = useRightPanelStore((s) => s.preview);
+  const focusRequest = useRightPanelStore((s) => s.focusRequest);
+  const toggle = useCallback(() => togglePanel("preview", { focus: true }), []);
+  const close = useCallback(() => closePanel("preview"), []);
+  const openForFile = useCallback(() => openExclusive("preview"), []);
   return { open, focusRequest, toggle, close, openForFile };
 }
-

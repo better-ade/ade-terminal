@@ -22,6 +22,7 @@ interface KeybindingActions {
   toggleAgentPicker: () => void;
   togglePreview: () => void;
   toggleChanges: () => void;
+  toggleCodeTrail: () => void;
   toggleFleet: () => void;
   toggleFileBrowser: () => void;
   toggleContracts: () => void;
@@ -81,6 +82,7 @@ export function useKeybindings(actions: KeybindingActions) {
       if (is("agentPicker")) return run(actions.toggleAgentPicker);
       if (is("preview")) return run(actions.togglePreview);
       if (is("changes")) return run(actions.toggleChanges);
+      if (is("toggleCodeTrail")) return run(actions.toggleCodeTrail);
       if (is("fileBrowser")) return run(actions.toggleFileBrowser);
       if (is("fleet")) return run(actions.toggleFleet);
       if (is("contracts")) return run(actions.toggleContracts);

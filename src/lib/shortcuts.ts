@@ -46,6 +46,7 @@ export const SHORTCUTS = {
   fileBrowser: { key: "b" },
   preview: { key: "b", shift: true },
   changes: { key: "c", shift: true },
+  toggleCodeTrail: { key: "e", shift: true },
   agentPicker: { key: "a", shift: true },
   fleet: { key: "." },
   contracts: { key: "k", shift: true },
