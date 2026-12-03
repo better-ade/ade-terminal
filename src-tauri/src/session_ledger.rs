@@ -323,8 +323,10 @@ pub fn find_transcript(bases: &[PathBuf], cwd: Option<&str>, id: &str) -> Option
         if !real_dir(&projects) {
             continue;
         }
-        if let Some(cwd) = cwd {
-            let dir = projects.join(crate::subagent::encode_project_dir(cwd));
+        // The cwd's folder, only when its name is one plain name (on Windows
+        // the encoding keeps `C:\`, and an absolute name would leave `projects`).
+        if let Some(enc) = cwd.map(crate::subagent::encode_project_dir).filter(|e| one_name(e)) {
+            let dir = projects.join(enc);
             let p = dir.join(&name);
             if real_dir(&dir) && regular(&p) {
                 return Some(p);
@@ -338,6 +340,12 @@ pub fn find_transcript(bases: &[PathBuf], cwd: Option<&str>, id: &str) -> Option
         }
     }
     None
+}
+
+/// Whether `s` is a single plain path component.
+fn one_name(s: &str) -> bool {
+    let mut parts = Path::new(s).components();
+    matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None))
 }
 
 /// The edits grouped by repository, each repository past `check_added`
@@ -388,8 +396,13 @@ fn repo_of(path: &Path, home: Option<&Path>, cache: &mut HashMap<PathBuf, (PathB
             hit
         }
     };
+    // Always `/`-separated, as git and the frontend write it, on every OS.
     let rel = real.strip_prefix(&top).ok()?.join(rest);
-    let rel = rel.to_str()?.to_string();
+    let parts: Option<Vec<&str>> = rel.components().map(|c| match c {
+        Component::Normal(n) => n.to_str(),
+        _ => None,
+    }).collect();
+    let rel = parts?.join("/");
     (!rel.is_empty()).then_some((top, rel))
 }
 
@@ -734,7 +747,40 @@ mod tests {
     }
 
     /// An assistant line calling `tool` with `input`, at `ts`, as call `id`.
+    /// A fixture path absolute on each OS: `/w/a.rs` as is on Unix,
+    /// `C:\w\a.rs` on Windows (where `/w/a.rs` is not absolute).
+    fn abs(p: &str) -> String {
+        if cfg!(windows) && p.starts_with('/') { format!("C:{}", p.replace('/', "\\")) } else { p.to_string() }
+    }
+
+    /// `abs` undone, so assertions read the same on each OS.
+    fn unabs(p: &str) -> String {
+        match p.strip_prefix("C:\\") {
+            Some(rest) if cfg!(windows) => format!("/{}", rest.replace('\\', "/")),
+            _ => p.to_string(),
+        }
+    }
+
+    /// The input with its `file_path`/`notebook_path` made absolute (`abs`).
+    fn abs_input(mut input: serde_json::Value) -> serde_json::Value {
+        for key in ["file_path", "notebook_path"] {
+            if let Some(serde_json::Value::String(p)) = input.get_mut(key) {
+                *p = abs(p);
+            }
+        }
+        input
+    }
+
+    /// A project folder's name for `cwd` under `projects`: the product's
+    /// encoding on Unix; on Windows (whose encoding keeps `\` and `:`) a plain
+    /// name, which `find_transcript` finds by scanning.
+    fn proj_name(cwd: &str) -> String {
+        let enc = crate::subagent::encode_project_dir(cwd);
+        if cfg!(windows) { enc.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect() } else { enc }
+    }
+
     fn use_line(id: &str, tool: &str, input: serde_json::Value, ts: &str) -> String {
+        let input = abs_input(input);
         serde_json::json!({
             "type": "assistant",
             "timestamp": ts,
@@ -760,8 +806,8 @@ mod tests {
         use_line(&id, tool, input, ts) + &result_line(&id, None)
     }
 
-    fn paths(l: &Ledger) -> Vec<&str> {
-        l.edits.keys().map(String::as_str).collect()
+    fn paths(l: &Ledger) -> Vec<String> {
+        l.edits.keys().map(|p| unabs(p)).collect()
     }
 
     #[test]
@@ -783,7 +829,7 @@ mod tests {
         assert!(l.follow(&t));
         assert_eq!(paths(&l), vec!["/w/edit.rs", "/w/multi.rs", "/w/nb.ipynb", "/w/write.rs"]);
         assert_eq!(
-            l.edits["/w/edit.rs"],
+            l.edits[&abs("/w/edit.rs")],
             (Some("2026-12-03T01:00:00Z".into()), Some("2026-12-03T01:00:06Z".into())),
             "first and last edit time"
         );
@@ -806,7 +852,7 @@ mod tests {
         // A sub-agent started later is picked up on the next read.
         write(&dir.join("s/subagents/agent-c3.jsonl"), &call("Edit", serde_json::json!({"file_path": "/repo/late.rs"}), "2026-12-03T01:00:03Z"));
         assert!(l.follow(&t));
-        assert!(l.edits.contains_key("/repo/late.rs"));
+        assert!(l.edits.contains_key(&abs("/repo/late.rs")));
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -818,7 +864,7 @@ mod tests {
             call("Edit", serde_json::json!({"file_path": "/w/a.rs", "old_string": "/etc/passwd", "new_string": "\"file_path\": \"/etc/shadow\""}), "2026-12-03T01:00:00Z"),
             call("Write", serde_json::json!({"file_path": "/w/b.rs", "content": "{\"notebook_path\": \"/secret/c.ipynb\"}"}), "2026-12-03T01:00:01Z"),
             // A user line quoting an edit call is not an edit.
-            serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": "/w/user.rs"}}]}}).to_string() + "\n",
+            serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": abs("/w/user.rs")}}]}}).to_string() + "\n",
             // A tool result naming a path is not an edit.
             serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": "Edited /w/result.rs"}]}}).to_string() + "\n",
             // A relative path is not recorded.
@@ -959,7 +1005,7 @@ mod tests {
         edits.insert(home.join(".zshrc").to_string_lossy().into(), t("3"));
         edits.insert(claude.join("settings.json").to_string_lossy().into(), t("4"));
         edits.insert(plain.join("x.md").to_string_lossy().into(), t("5"));
-        edits.insert(format!("{}/src/../../../.zshrc", repo.display()), t("6"));
+        edits.insert(format!("{}{}", repo.display(), ["", "src", "..", "..", "..", ".zshrc"].join(std::path::MAIN_SEPARATOR_STR)), t("6"));
         let mut cache = HashMap::new();
         let (repos, outside) = group(&edits, Some(&home), &mut cache);
         assert_eq!(outside, 4);
@@ -1083,7 +1129,7 @@ mod tests {
         let dir = home.join("code/new");
         std::fs::create_dir_all(&dir).unwrap();
         let mut edits = Edits::new();
-        edits.insert(format!("{}/a.rs", dir.display()), (None, None));
+        edits.insert(dir.join("a.rs").to_string_lossy().into(), (None, None));
         let mut cache = HashMap::new();
         assert_eq!(group(&edits, Some(&home), &mut cache).1, 1, "no repository yet: outside");
         git_repo(&dir);
@@ -1124,7 +1170,7 @@ mod tests {
         // A second result for the same call adds nothing.
         append(&t, &result_line("d1", None));
         assert!(!l.follow(&t));
-        assert!(!l.edits.contains_key("/other/.env"));
+        assert!(!l.edits.contains_key(&abs("/other/.env")));
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -1156,7 +1202,7 @@ mod tests {
         std::fs::create_dir_all(&repo).unwrap();
         git_repo(&repo);
         let cwd = repo.to_string_lossy().to_string();
-        let proj = home.join(".claude/projects").join(crate::subagent::encode_project_dir(&cwd));
+        let proj = home.join(".claude/projects").join(proj_name(&cwd));
         let edit = |id: &str, file: &str| {
             let line = call("Edit", serde_json::json!({"file_path": repo.join(file)}), "2026-12-03T01:00:00Z");
             let t = proj.join(format!("{id}.jsonl"));
@@ -1295,6 +1341,45 @@ mod tests {
         assert_eq!(paths(&l), vec!["/w/a.rs", "/w/b.rs"]);
         assert_eq!(Ledger::default().line_max, LINE_MAX);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The ledger keeps only plain absolute paths, on each OS: never a
+    /// relative one, nor one with a `..` part.
+    #[test]
+    fn ct9_plain_absolute() {
+        let ok: &[&str] = if cfg!(windows) { &["C:\\w\\a.rs", "C:/w/a.rs", "\\\\server\\share\\a.rs"] } else { &["/w/a.rs"] };
+        for p in ok {
+            assert!(plain_absolute(p), "{p}");
+        }
+        let bad: &[&str] = if cfg!(windows) {
+            &["w\\a.rs", "\\w\\a.rs", "C:w\\a.rs", "C:\\w\\..\\x", "C:/w/../x", "C:\\w\\a\0.rs", ""]
+        } else {
+            &["w/a.rs", "./a.rs", "/w/../x", "/w/a\0.rs", ""]
+        };
+        for p in bad {
+            assert!(!plain_absolute(p), "{p:?}");
+        }
+    }
+
+    /// The cwd's project folder is looked in only when its encoded name is one
+    /// plain name: never `projects` itself (an empty cwd), nor, on Windows, an
+    /// absolute folder outside `projects`.
+    #[test]
+    fn ct9_transcript_cwd_one_name() {
+        let home = temp("onename");
+        let projects = home.join(".claude/projects");
+        write(&projects.join("id-top.jsonl"), "");
+        let bases = config_bases(None, Some(&home));
+        assert_eq!(find_transcript(&bases, Some(""), "id-top"), None);
+        let outside = temp("onename-cwd");
+        write(&outside.join("id-out.jsonl"), "");
+        assert_eq!(find_transcript(&bases, Some(&outside.to_string_lossy()), "id-out"), None);
+        // A plain name is still found by the cwd.
+        write(&projects.join(proj_name("/w/x")).join("id-w.jsonl"), "");
+        assert!(find_transcript(&bases, Some("/w/x"), "id-w").is_some());
+        assert!(one_name("-w-x") && !one_name("") && !one_name("a/b") && !one_name(".."));
+        std::fs::remove_dir_all(home).ok();
+        std::fs::remove_dir_all(outside).ok();
     }
 
     /// Adversarial review, 10: a transcript never found is looked for each
