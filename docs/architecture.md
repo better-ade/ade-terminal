@@ -33,7 +33,7 @@ root and in `mobile/`:
 ```
 npx tsc --noEmit
 npm test
-cd src-tauri && cargo test
+cd src-tauri && cargo test                     # watch_file_* (2) run in CI only (FT2, owner 2026-12-03)
 cd relay && cargo test
 cd mobile && npx tsc --noEmit && npx jest
 cd src-tauri && cargo check -p ade-hook        # sub-terminals story 4 on

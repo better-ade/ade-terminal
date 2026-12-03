@@ -88,6 +88,12 @@ jobs:
         working-directory: src-tauri
         run: cargo test --locked
 
+      # FT2 (owner 2026-12-03): these two need a quiet fseventsd, so the gate
+      # skips them (#[ignore]) and CI runs them here.
+      - name: OS file-event tests (FT2)
+        working-directory: src-tauri
+        run: cargo test --locked --lib -- --ignored watcher::tests::watch_file
+
       # The built ade-hook binary's tests: `cargo test` above runs the root
       # package only.
       - name: Helper binary tests
@@ -117,6 +123,12 @@ jobs:
       - name: Tests
         working-directory: src-tauri
         run: cargo test --locked
+
+      # FT2 (owner 2026-12-03): these two need a quiet fseventsd, so the gate
+      # skips them (#[ignore]) and CI runs them here.
+      - name: OS file-event tests (FT2)
+        working-directory: src-tauri
+        run: cargo test --locked --lib -- --ignored watcher::tests::watch_file
 
       # The built ade-hook binary's tests: `cargo test` above runs the root
       # package only.
