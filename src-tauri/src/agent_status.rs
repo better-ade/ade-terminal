@@ -126,6 +126,12 @@ impl Core {
         self.sessions.iter().filter(|((p, _), _)| *p == pty).map(|((_, id), s)| (id.clone(), s.cwd.clone())).collect()
     }
 
+    /// Story CT9: the panes where session `id` is live, so a tab's ledger
+    /// stops following a session another tab's pane now runs.
+    pub fn session_ptys(&self, id: &str) -> Vec<u32> {
+        self.sessions.keys().filter(|(_, s)| s == id).map(|(p, _)| *p).collect()
+    }
+
     /// Every pane with a live session, and its state.
     pub fn snapshot(&self) -> BTreeMap<u32, AgentState> {
         let mut out = BTreeMap::new();
@@ -660,6 +666,11 @@ impl AgentStatus {
         self.0.core.lock().unwrap_or_else(|e| e.into_inner()).pane_sessions(pty)
     }
 
+    /// Story CT9: `Core::session_ptys` for session `id`.
+    pub fn session_ptys(&self, id: &str) -> Vec<u32> {
+        self.0.core.lock().unwrap_or_else(|e| e.into_inner()).session_ptys(id)
+    }
+
     #[cfg(test)]
     pub(crate) fn port(&self) -> u16 {
         *self.0.port.as_ref().unwrap()
@@ -886,6 +897,20 @@ mod tests {
         assert_eq!(c.pane_sessions(P), vec![(S.to_string(), Some("/w/a".to_string()))]);
         c.forget_pty(P);
         assert!(c.pane_sessions(P).is_empty());
+    }
+
+    /// Story CT9 (adversarial review): the panes where a session is live: a
+    /// session resumed in another pane is seen there, an ended one nowhere.
+    #[test]
+    fn ct9_session_ptys() {
+        let mut c = Core::default();
+        assert!(c.session_ptys(S).is_empty());
+        c.apply(P, &named("SessionStart", S));
+        assert_eq!(c.session_ptys(S), vec![P]);
+        c.apply(P, &named("SessionEnd", S));
+        c.apply(9, &named("SessionStart", S));
+        assert_eq!(c.session_ptys(S), vec![9]);
+        assert!(c.session_ptys("s2").is_empty());
     }
 
     fn working() -> Core {

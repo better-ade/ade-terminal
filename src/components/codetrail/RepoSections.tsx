@@ -142,7 +142,7 @@ function FileRow({ root, file, selected, onOpen, note }: {
  * aren't changed. `onAdd` puts "Add repository…" in the header.
  */
 export default function RepoSections({
-  repos, edited, outside = 0, added = [], skipped, missing = [], overflow, opened, selected, onOpen, onStatus, onAdd, onRemove, onForget,
+  repos, edited, othersFrom, outside = 0, added = [], skipped, missing = [], overflow, opened, selected, onOpen, onStatus, onAdd, onRemove, onForget,
 }: {
   repos: Repo[];
   /**
@@ -151,6 +151,11 @@ export default function RepoSections({
    * repositories sit behind "Other changes in these repos (n)".
    */
   edited?: Record<string, LedgerFile[]>;
+  /**
+   * Story CT9: the roots whose other changes are listed (default all): a
+   * repository only the ledger brings in is readable only for its files.
+   */
+  othersFrom?: string[];
   /** Story CT9: edited files in no repository the trail can read. */
   outside?: number;
   added?: Repo[];
@@ -181,7 +186,7 @@ export default function RepoSections({
         </div>
       )}
       {repos.map((r) => (
-        <RepoSection key={r.root} repo={r} edited={edited ? edited[r.root] ?? [] : undefined} selected={selected} onOpen={onOpen} onStatus={onStatus} onOthers={edited ? onOthers : undefined} />
+        <RepoSection key={r.root} repo={r} edited={edited ? edited[r.root] ?? [] : undefined} selected={selected} onOpen={onOpen} onStatus={onStatus} onOthers={edited && (!othersFrom || othersFrom.includes(r.root)) ? onOthers : undefined} />
       ))}
       {outside > 0 && (
         <div className="ct-sec__note">{outside === 1 ? "1 edited file" : `${fmt(outside)} edited files`} outside the repositories the trail can read</div>

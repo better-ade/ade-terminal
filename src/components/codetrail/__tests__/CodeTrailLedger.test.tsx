@@ -208,6 +208,20 @@ describe("ct9_live (review fixes)", () => {
     await waitFor(() => expect(rows(api)).toEqual(["src/a.rs", "src/b.rs"]));
   });
 
+  it("ct9_other_changes: a repository only the ledger brings in lists no other changes (the trail may read only the ledger's files there)", async () => {
+    const OTHER = { root: "/code/other", name: "other", branch: "main" };
+    status["/code/other"] = { ...OTHER, files: [changed("src/x.rs", 1, 0), changed("src/y.rs", 2, 0)] };
+    const f = (path: string) => ({ path, first: "2026-12-03T01:00:00Z", last: "2026-12-03T01:00:00Z" });
+    ledgerFor = { a: { sessions: 1, outside: 0, repos: [{ ...API, files: [f("src/a.rs")] }, { ...OTHER, files: [f("src/x.rs")] }] } };
+    render(<CodeTrailTab tabId="a" folder="/hub" ptyIds={[1]} />);
+    await waitFor(() => expect(rows(screen.getByRole("region", { name: "other" }))).toEqual(["src/x.rs"]));
+    await waitFor(() => expect(calls("changes_status").map((c) => (c[1] as { dir: string }).dir)).toContain("/code/other"));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    fireEvent.click(screen.getByRole("button", { name: "Other changes in these repos (1)" }));
+    expect(rows(screen.getByRole("region", { name: "Other changes" }))).toEqual(["src/b.rs"]);
+    expect(screen.queryByTitle("src/y.rs")).toBeNull();
+  });
+
   it("ct9_two_sessions_one_repo: Open path reaches a ledger repository outside the folder's repositories", async () => {
     const OTHER = { root: "/code/other", name: "other", branch: "main" };
     status["/code/other"] = { ...OTHER, files: [changed("src/x.rs", 1, 0)] };

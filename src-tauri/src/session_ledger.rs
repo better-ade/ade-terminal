@@ -2,12 +2,14 @@
 //! sub-agents edited, for the Code trail (`.ade/context/session-ledger.md`).
 //!
 //! What is read, and only this: in a transcript line whose top-level `type` is
-//! `assistant`, each `tool_use` block's `name` and, for `Edit`, `Write`,
+//! `assistant`, each `tool_use` block's `id`, `name` and, for `Edit`, `Write`,
 //! `MultiEdit` and `NotebookEdit`, its `input.file_path` /
-//! `input.notebook_path`; and the line's `timestamp`. Never contents, edit
-//! text, prompts or results. Nothing is logged and nothing leaves the machine.
+//! `input.notebook_path`; the line's `timestamp`; and in a line whose `type`
+//! is `user`, each `tool_result` block's `tool_use_id` and `is_error`. An edit
+//! counts only once its result says it succeeded. Never contents, edit text,
+//! prompts or result text. Nothing is logged and nothing leaves the machine.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -54,9 +56,15 @@ pub struct SessionLedger {
 /// Absolute path -> (first, last) edit time.
 pub type Edits = BTreeMap<String, (Option<String>, Option<String>)>;
 
-/// The longest path or timestamp kept; anything longer is not a real one.
+/// The longest path, timestamp or call id kept; anything longer is not a real one.
 const PATH_MAX: usize = 4096;
 const TIME_MAX: usize = 40;
+const ID_MAX: usize = 256;
+/// The longest transcript line read; a longer one (a huge `Write`) is
+/// skipped without being held in memory.
+pub const LINE_MAX: usize = 16 * 1024 * 1024;
+/// The most edit calls held while their result is awaited; the oldest go first.
+const PENDING_MAX: usize = 4096;
 
 /// A path the ledger may hold: absolute, no `.` or `..` part, no NUL.
 fn plain_absolute(p: &str) -> bool {
@@ -67,28 +75,85 @@ fn plain_absolute(p: &str) -> bool {
         && path.components().all(|c| matches!(c, Component::RootDir | Component::Prefix(_) | Component::Normal(_)))
 }
 
-/// The edits in one transcript line: (path, time) of each editing tool call
-/// in an assistant message. Lines with no `tool_use` are not parsed at all.
-fn edits_in_line(line: &str) -> Vec<(String, Option<String>)> {
-    if !line.contains("\"tool_use\"") {
-        return Vec::new();
+/// What one transcript line holds for the ledger.
+#[derive(Default)]
+struct Line {
+    /// Each editing tool call in an assistant message: (call id, path, time).
+    calls: Vec<(String, String, Option<String>)>,
+    /// Each tool result in a user message: (call id, succeeded).
+    results: Vec<(String, bool)>,
+}
+
+/// The edit calls and tool results in one transcript line. Lines with
+/// neither a `tool_use` nor a `tool_result` are not parsed at all.
+fn read_line(line: &str) -> Line {
+    let mut out = Line::default();
+    if !line.contains("\"tool_use\"") && !line.contains("\"tool_result\"") {
+        return out;
     }
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return Vec::new() };
-    if v.get("type").and_then(|t| t.as_str()) != Some("assistant") {
-        return Vec::new();
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return out };
+    let Some(blocks) = v.pointer("/message/content").and_then(|c| c.as_array()) else { return out };
+    let str_of = |b: &serde_json::Value, key: &str| b.get(key).and_then(|t| t.as_str()).map(str::to_string);
+    let id_of = |b: &serde_json::Value, key: &str| str_of(b, key).filter(|id| !id.is_empty() && id.len() <= ID_MAX);
+    let kind = |b: &serde_json::Value| b.get("type").and_then(|t| t.as_str()).map(str::to_string);
+    match v.get("type").and_then(|t| t.as_str()) {
+        Some("assistant") => {
+            let time = str_of(&v, "timestamp").filter(|t| t.len() <= TIME_MAX);
+            out.calls = blocks
+                .iter()
+                .filter(|b| kind(b).as_deref() == Some("tool_use"))
+                .filter(|b| b.get("name").and_then(|n| n.as_str()).is_some_and(|n| EDIT_TOOLS.contains(&n)))
+                .filter_map(|b| {
+                    let input = b.get("input")?;
+                    let path = input.get("file_path").or_else(|| input.get("notebook_path"))?.as_str()?;
+                    plain_absolute(path).then(|| (id_of(b, "id"), path.to_string(), time.clone()))
+                })
+                .filter_map(|(id, path, time)| Some((id?, path, time)))
+                .collect();
+        }
+        Some("user") => {
+            out.results = blocks
+                .iter()
+                .filter(|b| kind(b).as_deref() == Some("tool_result"))
+                .filter_map(|b| {
+                    let failed = b.get("is_error").and_then(|e| e.as_bool()).unwrap_or(false);
+                    Some((id_of(b, "tool_use_id")?, !failed))
+                })
+                .collect();
+        }
+        _ => {}
     }
-    let Some(blocks) = v.pointer("/message/content").and_then(|c| c.as_array()) else { return Vec::new() };
-    let time = v.get("timestamp").and_then(|t| t.as_str()).filter(|t| t.len() <= TIME_MAX).map(str::to_string);
-    blocks
-        .iter()
-        .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_use"))
-        .filter(|b| b.get("name").and_then(|n| n.as_str()).is_some_and(|n| EDIT_TOOLS.contains(&n)))
-        .filter_map(|b| {
-            let input = b.get("input")?;
-            let path = input.get("file_path").or_else(|| input.get("notebook_path"))?.as_str()?;
-            plain_absolute(path).then(|| (path.to_string(), time.clone()))
-        })
-        .collect()
+    out
+}
+
+/// One line of `r` into `buf`: Some((bytes consumed, kept)), `kept` false
+/// (and `buf` empty) when it is longer than `max`, which is skipped, never
+/// held. None at the end, or on a half-written last line.
+fn next_line(r: &mut impl std::io::BufRead, max: usize, buf: &mut Vec<u8>) -> Option<(u64, bool)> {
+    buf.clear();
+    let mut n: u64 = 0;
+    let mut kept = true;
+    loop {
+        let chunk = r.fill_buf().ok()?;
+        if chunk.is_empty() {
+            return None;
+        }
+        let (take, whole) = match chunk.iter().position(|&b| b == b'\n') {
+            Some(i) => (i + 1, true),
+            None => (chunk.len(), false),
+        };
+        if kept && buf.len() + take <= max {
+            buf.extend_from_slice(&chunk[..take]);
+        } else {
+            kept = false;
+            buf.clear();
+        }
+        r.consume(take);
+        n += take as u64;
+        if whole {
+            return Some((n, kept));
+        }
+    }
 }
 
 /// A regular file, not followed through a link.
@@ -97,10 +162,27 @@ fn regular(p: &Path) -> bool {
 }
 
 /// A session's ledger, read incrementally: a cursor per transcript file.
-#[derive(Default)]
 pub struct Ledger {
     cursors: HashMap<PathBuf, u64>,
+    /// Edit calls awaiting their result: call id -> (path, time); `order`
+    /// holds the ids oldest first (some already answered).
+    pending: HashMap<String, (String, Option<String>)>,
+    order: VecDeque<String>,
+    /// The longest line read (`LINE_MAX`; smaller in tests).
+    pub line_max: usize,
     pub edits: Edits,
+}
+
+impl Default for Ledger {
+    fn default() -> Self {
+        Ledger {
+            cursors: HashMap::new(),
+            pending: HashMap::new(),
+            order: VecDeque::new(),
+            line_max: LINE_MAX,
+            edits: Edits::new(),
+        }
+    }
 }
 
 impl Ledger {
@@ -121,7 +203,7 @@ impl Ledger {
     /// Reads the whole lines added to `file` since its cursor (from the start
     /// again if it shrank). A half-written last line waits for the next read.
     fn read(&mut self, file: &Path) -> bool {
-        use std::io::{BufRead, Seek, SeekFrom};
+        use std::io::{Seek, SeekFrom};
         if !regular(file) {
             return false;
         }
@@ -137,15 +219,19 @@ impl Ledger {
         }
         let mut changed = false;
         let mut buf = Vec::new();
-        loop {
-            buf.clear();
-            match reader.read_until(b'\n', &mut buf) {
-                // Nothing more, or a half-written last line: wait.
-                Ok(0) | Err(_) => break,
-                Ok(_) if buf.last() != Some(&b'\n') => break,
-                Ok(n) => {
-                    from += n as u64;
-                    for (path, time) in edits_in_line(&String::from_utf8_lossy(&buf)) {
+        // Nothing more, or a half-written last line: wait.
+        while let Some((n, kept)) = next_line(&mut reader, self.line_max, &mut buf) {
+            from += n;
+            if !kept {
+                continue;
+            }
+            let line = read_line(&String::from_utf8_lossy(&buf));
+            for (id, path, time) in line.calls {
+                self.await_result(id, path, time);
+            }
+            for (id, ok) in line.results {
+                if let Some((path, time)) = self.pending.remove(&id) {
+                    if ok {
                         changed |= self.add(path, time);
                     }
                 }
@@ -153,6 +239,20 @@ impl Ledger {
         }
         self.cursors.insert(file.to_path_buf(), from);
         changed
+    }
+
+    /// Holds an edit call until its result says whether it succeeded.
+    fn await_result(&mut self, id: String, path: String, time: Option<String>) {
+        if self.order.len() >= 2 * PENDING_MAX {
+            let pending = &self.pending;
+            self.order.retain(|id| pending.contains_key(id));
+        }
+        while self.pending.len() >= PENDING_MAX {
+            let Some(old) = self.order.pop_front() else { break };
+            self.pending.remove(&old);
+        }
+        self.order.push_back(id.clone());
+        self.pending.insert(id, (path, time));
     }
 
     fn add(&mut self, path: String, time: Option<String>) -> bool {
@@ -193,7 +293,7 @@ pub fn config_bases(env_dir: Option<&OsStr>, home: Option<&Path>) -> Vec<PathBuf
                 rd.flatten()
                     .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(".claude-")))
                     .map(|e| e.path())
-                    .filter(|p| p.is_dir())
+                    .filter(|p| real_dir(p))
                     .collect()
             })
             .unwrap_or_default();
@@ -205,8 +305,14 @@ pub fn config_bases(env_dir: Option<&OsStr>, home: Option<&Path>) -> Vec<PathBuf
     out
 }
 
+/// A folder, not followed through a link.
+fn real_dir(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir())
+}
+
 /// `<id>.jsonl` under the first base's `projects` that has it: the folder for
-/// `cwd` first, then any project folder.
+/// `cwd` first, then any project folder. A `projects` or project folder that
+/// is a link is not followed (a base itself is taken as given).
 pub fn find_transcript(bases: &[PathBuf], cwd: Option<&str>, id: &str) -> Option<PathBuf> {
     if !crate::subagent::is_agent_id(id) {
         return None;
@@ -214,14 +320,18 @@ pub fn find_transcript(bases: &[PathBuf], cwd: Option<&str>, id: &str) -> Option
     let name = format!("{id}.jsonl");
     for base in bases {
         let projects = base.join("projects");
+        if !real_dir(&projects) {
+            continue;
+        }
         if let Some(cwd) = cwd {
-            let p = projects.join(crate::subagent::encode_project_dir(cwd)).join(&name);
-            if regular(&p) {
+            let dir = projects.join(crate::subagent::encode_project_dir(cwd));
+            let p = dir.join(&name);
+            if real_dir(&dir) && regular(&p) {
                 return Some(p);
             }
         }
         let Ok(rd) = std::fs::read_dir(&projects) else { continue };
-        let mut dirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        let mut dirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|d| real_dir(d)).collect();
         dirs.sort();
         if let Some(p) = dirs.into_iter().map(|d| d.join(&name)).find(|p| regular(p)) {
             return Some(p);
@@ -288,62 +398,131 @@ const SESSIONS_MAX: usize = 32;
 const PANES_MAX: usize = 64;
 /// A session with no transcript yet is looked for on each of its first
 /// `RETRY_FAST` polls (a new session's file appears with its first prompt),
-/// then every `RETRY_EVERY` polls.
+/// then after `RETRY_EVERY` polls, the gap doubling up to `RETRY_SLOWEST`.
 const RETRY_FAST: u32 = 10;
 const RETRY_EVERY: u32 = 5;
+const RETRY_SLOWEST: u32 = 60;
+/// The edits are grouped again every `REGROUP_EVERY` polls even with no new
+/// edit, so a `git init` or a branch change shows.
+const REGROUP_EVERY: u32 = 5;
 
-/// One tab's ledger, polled: the sessions seen in its panes (kept after they
-/// end, so the list doesn't vanish), each session's transcript and ledger.
+/// Whether a transcript not found `miss` times is looked for this poll.
+fn retry_due(miss: u32) -> bool {
+    if miss <= RETRY_FAST {
+        return true;
+    }
+    let (mut at, mut gap) = (RETRY_FAST, RETRY_EVERY);
+    while gap < RETRY_SLOWEST {
+        at += gap;
+        if at >= miss {
+            return at == miss;
+        }
+        gap *= 2;
+    }
+    (miss - at) % RETRY_SLOWEST == 0
+}
+
+/// Pane (pty id) -> the sessions it has: id -> cwd, as Agent status had it.
+pub type Panes = BTreeMap<u32, BTreeMap<String, Option<String>>>;
+
+/// A ledger repository's top level -> its ledger files, repository-relative:
+/// all the tab's trail may read there unless the trail has the root anyway.
+pub type LedgerRoots = BTreeMap<PathBuf, BTreeSet<String>>;
+
+/// One tab's ledger, polled: each pane's current sessions (a pane's last ones
+/// kept after they end, so the list doesn't vanish, until the pane starts
+/// another or the session runs in a pane outside the tab), each session's
+/// transcript and ledger.
 pub struct Watch {
     bases: Vec<PathBuf>,
     home: Option<PathBuf>,
-    /// Session id -> its cwd, as Agent status last had it.
-    pub sessions: BTreeMap<String, Option<String>>,
+    pub panes: Panes,
     transcripts: HashMap<String, PathBuf>,
     misses: HashMap<String, u32>,
     ledgers: HashMap<PathBuf, Ledger>,
     cache: HashMap<PathBuf, (PathBuf, PathBuf)>,
     last: Option<SessionLedger>,
-    /// The repositories of the last ledger sent, for `TrailRegistry::set_ledger`.
-    pub roots: Vec<PathBuf>,
+    polls: u32,
+    /// The repositories and files of the last ledger sent, for
+    /// `TrailRegistry::set_ledger`.
+    pub roots: LedgerRoots,
 }
 
 impl Watch {
-    pub fn new(bases: Vec<PathBuf>, home: Option<PathBuf>, sessions: BTreeMap<String, Option<String>>) -> Self {
+    pub fn new(bases: Vec<PathBuf>, home: Option<PathBuf>, panes: Panes) -> Self {
         Watch {
             bases,
             home,
-            sessions,
+            panes,
             transcripts: HashMap::new(),
             misses: HashMap::new(),
             ledgers: HashMap::new(),
             cache: HashMap::new(),
             last: None,
-            roots: Vec::new(),
+            polls: 0,
+            roots: LedgerRoots::new(),
         }
     }
 
-    /// One poll, `live` the panes' sessions now. The ledger when it differs
-    /// from the last one returned (always on the first poll).
-    pub fn tick(&mut self, live: Vec<(String, Option<String>)>) -> Option<SessionLedger> {
-        let mut changed = self.last.is_none();
-        for (id, cwd) in live {
-            if !crate::subagent::is_agent_id(&id) {
-                continue;
-            }
-            if !self.sessions.contains_key(&id) && self.sessions.len() >= SESSIONS_MAX {
-                continue;
-            }
-            if self.sessions.get(&id) != Some(&cwd) {
-                self.sessions.insert(id, cwd);
-                changed = true;
+    /// The sessions followed: each pane's, once.
+    fn current(&self) -> BTreeMap<String, Option<String>> {
+        let mut out = BTreeMap::new();
+        for sessions in self.panes.values() {
+            for (id, cwd) in sessions {
+                out.entry(id.clone()).or_insert_with(|| cwd.clone());
             }
         }
-        for (id, cwd) in &self.sessions {
+        out
+    }
+
+    pub fn sessions(&self) -> usize {
+        self.current().len()
+    }
+
+    /// One poll. `live`: the tab's panes' sessions now, as (pane, id, cwd);
+    /// `elsewhere(id)`: the session is live in a pane outside the tab. The
+    /// ledger when it differs from the last one returned (always on the
+    /// first poll).
+    pub fn tick(&mut self, live: Vec<(u32, String, Option<String>)>, elsewhere: impl Fn(&str) -> bool) -> Option<SessionLedger> {
+        let mut changed = self.last.is_none();
+        // A pane with a live session follows that session only; one without
+        // keeps its last, unless another tab's pane now runs it.
+        let mut now = Panes::new();
+        for (pty, id, cwd) in live {
+            if crate::subagent::is_agent_id(&id) {
+                now.entry(pty).or_default().insert(id, cwd);
+            }
+        }
+        let mut next = Panes::new();
+        for (pty, sessions) in &self.panes {
+            if !now.contains_key(pty) {
+                let kept: BTreeMap<String, Option<String>> = sessions.iter().filter(|(id, _)| !elsewhere(id)).map(|(i, c)| (i.clone(), c.clone())).collect();
+                if !kept.is_empty() {
+                    next.insert(*pty, kept);
+                }
+            }
+        }
+        next.extend(now);
+        let mut ids = BTreeSet::new();
+        for sessions in next.values_mut() {
+            sessions.retain(|id, _| ids.contains(id) || ids.len() < SESSIONS_MAX && ids.insert(id.clone()));
+        }
+        next.retain(|_, sessions| !sessions.is_empty());
+        if next != self.panes {
+            self.panes = next;
+            changed = true;
+        }
+        let current = self.current();
+        // A session no longer followed is forgotten, with its ledger.
+        self.transcripts.retain(|id, _| current.contains_key(id));
+        self.misses.retain(|id, _| current.contains_key(id));
+        let transcripts = &self.transcripts;
+        self.ledgers.retain(|t, _| transcripts.values().any(|v| v == t));
+        for (id, cwd) in &current {
             if !self.transcripts.contains_key(id) {
                 let miss = self.misses.entry(id.clone()).or_insert(0);
-                *miss += 1;
-                if *miss > RETRY_FAST && (*miss - RETRY_FAST) % RETRY_EVERY != 0 {
+                *miss = miss.saturating_add(1);
+                if !retry_due(*miss) {
                     continue;
                 }
                 let Some(t) = find_transcript(&self.bases, cwd.as_deref(), id) else { continue };
@@ -352,7 +531,8 @@ impl Watch {
             let t = &self.transcripts[id];
             changed |= self.ledgers.entry(t.clone()).or_default().follow(t);
         }
-        if !changed {
+        self.polls = self.polls.wrapping_add(1);
+        if !changed && self.polls % REGROUP_EVERY != 0 {
             return None;
         }
         let mut edits = Edits::new();
@@ -368,56 +548,82 @@ impl Watch {
             }
         }
         let (repos, outside) = group(&edits, self.home.as_deref(), &mut self.cache);
-        let out = SessionLedger { sessions: self.sessions.len(), repos, outside };
+        let out = SessionLedger { sessions: current.len(), repos, outside };
         if self.last.as_ref() == Some(&out) {
             return None;
         }
-        self.roots = out.repos.iter().map(|r| PathBuf::from(&r.root)).collect();
+        self.roots = out.repos.iter().map(|r| (PathBuf::from(&r.root), r.files.iter().map(|f| f.path.clone()).collect())).collect();
         self.last = Some(out.clone());
         Some(out)
     }
 }
 
-/// The ledger watches, and the sessions each tab has seen (so a remount, or
-/// a session that ended, keeps its list).
+/// The ledger watches, and the sessions each tab's panes last had (so a
+/// remount, or a session that ended, keeps its list).
 #[derive(Default)]
 pub struct SessionLedgers {
     next: AtomicU32,
-    /// Watch id -> its tab and stop flag.
-    stops: Mutex<HashMap<u32, (String, Arc<AtomicBool>)>>,
-    seen: Mutex<HashMap<String, BTreeMap<String, Option<String>>>>,
+    /// Watch id -> its tab, its webview's label and its stop flag.
+    stops: Mutex<HashMap<u32, (String, String, Arc<AtomicBool>)>>,
+    seen: Mutex<HashMap<String, Panes>>,
 }
 
 impl SessionLedgers {
-    /// The sessions `tab` has seen; first drops the tabs `is_open` says are closed.
-    fn seed(&self, tab: &str, is_open: impl Fn(&str) -> bool) -> BTreeMap<String, Option<String>> {
+    /// The sessions `tab`'s panes `ptys` last had; first drops the tabs
+    /// `is_open` says are closed.
+    fn seed(&self, tab: &str, ptys: &[u32], is_open: impl Fn(&str) -> bool) -> Panes {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         seen.retain(|t, _| t == tab || is_open(t));
-        seen.get(tab).cloned().unwrap_or_default()
+        let mut panes = seen.get(tab).cloned().unwrap_or_default();
+        panes.retain(|p, _| ptys.contains(p));
+        panes
     }
 
-    fn record(&self, tab: &str, sessions: BTreeMap<String, Option<String>>) {
-        self.seen.lock().unwrap_or_else(|e| e.into_inner()).insert(tab.to_string(), sessions);
+    fn record(&self, tab: &str, panes: Panes) {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).insert(tab.to_string(), panes);
     }
 
-    /// A new watch for `tab`: its id and stop flag. The tab's earlier watches
-    /// stop, so a late one can't overwrite this one's roots or sessions.
-    fn start(&self, tab: &str) -> (u32, Arc<AtomicBool>) {
+    /// A new watch for `tab`, in the webview `webview`: its id and stop flag.
+    /// The tab's earlier watches stop, so a late one can't overwrite this
+    /// one's roots or sessions.
+    fn start(&self, tab: &str, webview: &str) -> (u32, Arc<AtomicBool>) {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let stop = Arc::new(AtomicBool::new(false));
         let mut stops = self.stops.lock().unwrap_or_else(|e| e.into_inner());
-        stops.retain(|_, (t, flag)| {
+        stops.retain(|_, (t, _, flag)| {
             if t == tab {
                 flag.store(true, Ordering::Relaxed);
             }
             t != tab
         });
-        stops.insert(id, (tab.to_string(), stop.clone()));
+        stops.insert(id, (tab.to_string(), webview.to_string(), stop.clone()));
         (id, stop)
     }
 
+    /// Runs `publish` (register the roots, record the sessions) unless the
+    /// watch was stopped, checked under the lock that stops it: a watch a
+    /// newer one replaced never overwrites it. What `publish` returns, or
+    /// false when stopped.
+    fn publish(&self, stop: &AtomicBool, publish: impl FnOnce() -> bool) -> bool {
+        let _stops = self.stops.lock().unwrap_or_else(|e| e.into_inner());
+        if stop.load(Ordering::Relaxed) {
+            return false;
+        }
+        publish()
+    }
+
+    /// A page load in webview `label` (a reload sends no unwatch) stops its watches.
+    pub fn page_loaded(&self, label: &str) {
+        self.stops.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, (_, w, flag)| {
+            if w == label {
+                flag.store(true, Ordering::Relaxed);
+            }
+            w != label
+        });
+    }
+
     fn stop(&self, id: u32) {
-        if let Some((_, stop)) = self.stops.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
+        if let Some((_, _, stop)) = self.stops.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
             stop.store(true, Ordering::Relaxed);
         }
     }
@@ -425,7 +631,7 @@ impl SessionLedgers {
     /// Forgets a finished watch, unless a newer one took its id's place.
     fn end(&self, id: u32, stop: &Arc<AtomicBool>) {
         let mut stops = self.stops.lock().unwrap_or_else(|e| e.into_inner());
-        if stops.get(&id).is_some_and(|(_, s)| Arc::ptr_eq(s, stop)) {
+        if stops.get(&id).is_some_and(|(_, _, s)| Arc::ptr_eq(s, stop)) {
             stops.remove(&id);
         }
     }
@@ -434,13 +640,15 @@ impl SessionLedgers {
 /// How often a watch polls: the trail updates within 2 s of an edit.
 const POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// Story CT9: streams the tab's edit ledger, from the sessions of `pty_ids`
-/// (the tab's panes), on `on_event`: at once, then on each change. Ends on
-/// `session_ledger_unwatch`, when the tab's trail closes, or when the
-/// channel is gone. Each ledger repository is registered for the tab's trail.
+/// Story CT9: streams the tab's edit ledger, from the current sessions of
+/// `pty_ids` (the tab's panes), on `on_event`: at once, then on each change.
+/// Ends on `session_ledger_unwatch`, when the tab's trail closes, when its
+/// webview loads a page, or when the channel is gone. Each ledger repository
+/// is registered for the tab's trail, limited to the ledger's files there.
 #[tauri::command]
 pub fn session_ledger_watch(
     app: tauri::AppHandle,
+    webview: tauri::Webview,
     state: tauri::State<'_, SessionLedgers>,
     tab_id: String,
     pty_ids: Vec<u32>,
@@ -456,8 +664,8 @@ pub fn session_ledger_watch(
     }
     let home = crate::env_home();
     let bases = config_bases(std::env::var_os("CLAUDE_CONFIG_DIR").as_deref(), home.as_deref());
-    let seed = state.seed(&tab_id, |t| trail.is_open(t));
-    let (id, stop) = state.start(&tab_id);
+    let seed = state.seed(&tab_id, &pty_ids, |t| trail.is_open(t));
+    let (id, stop) = state.start(&tab_id, webview.label());
     let handle = app.clone();
     let ours = stop.clone();
     let spawned = std::thread::Builder::new().name("session-ledger".into()).spawn(move || {
@@ -467,21 +675,23 @@ pub fn session_ledger_watch(
             if !trail.is_open(&tab_id) {
                 break;
             }
-            let live: Vec<(String, Option<String>)> = handle
-                .try_state::<AgentStatus>()
-                .map(|status| pty_ids.iter().flat_map(|p| status.pane_sessions(*p)).collect())
+            let status = handle.try_state::<AgentStatus>().map(|s| s.inner());
+            let live: Vec<(u32, String, Option<String>)> = status
+                .map(|s| pty_ids.iter().flat_map(|p| s.pane_sessions(*p).into_iter().map(move |(id, cwd)| (*p, id, cwd))).collect())
                 .unwrap_or_default();
-            if let Some(out) = watch.tick(live) {
-                // A newer watch for the tab owns its roots and sessions now.
-                if stop.load(Ordering::Relaxed) {
-                    break;
-                }
-                // Registered before it is sent, so the trail can read them.
-                if !trail.set_ledger(&tab_id, watch.roots.clone()) {
-                    break;
-                }
-                handle.state::<SessionLedgers>().record(&tab_id, watch.sessions.clone());
-                if on_event.send(out).is_err() {
+            let elsewhere = |sid: &str| status.is_some_and(|s| s.session_ptys(sid).iter().any(|p| !pty_ids.contains(p)));
+            if let Some(out) = watch.tick(live, elsewhere) {
+                let ledgers = handle.state::<SessionLedgers>();
+                // Registered before it is sent, so the trail can read them;
+                // never by a watch a newer one replaced.
+                let published = ledgers.publish(&stop, || {
+                    let open = trail.set_ledger(&tab_id, watch.roots.clone());
+                    if open {
+                        ledgers.record(&tab_id, watch.panes.clone());
+                    }
+                    open
+                });
+                if !published || on_event.send(out).is_err() {
                     break;
                 }
             }
@@ -523,15 +733,31 @@ mod tests {
         std::fs::OpenOptions::new().append(true).open(path).unwrap().write_all(text.as_bytes()).unwrap();
     }
 
-    /// An assistant line calling `tool` with `input`, at `ts`.
-    fn call(tool: &str, input: serde_json::Value, ts: &str) -> String {
+    /// An assistant line calling `tool` with `input`, at `ts`, as call `id`.
+    fn use_line(id: &str, tool: &str, input: serde_json::Value, ts: &str) -> String {
         serde_json::json!({
             "type": "assistant",
             "timestamp": ts,
-            "message": { "content": [ { "type": "tool_use", "id": "t", "name": tool, "input": input } ] }
+            "message": { "content": [ { "type": "tool_use", "id": id, "name": tool, "input": input } ] }
         })
         .to_string()
             + "\n"
+    }
+
+    /// The user line answering call `id`: `is_error` as given (None: absent).
+    fn result_line(id: &str, is_error: Option<bool>) -> String {
+        let mut block = serde_json::json!({ "type": "tool_result", "tool_use_id": id, "content": "done" });
+        if let Some(e) = is_error {
+            block["is_error"] = serde_json::Value::Bool(e);
+        }
+        serde_json::json!({ "type": "user", "message": { "content": [ block ] } }).to_string() + "\n"
+    }
+
+    /// A call of `tool` with `input` at `ts` that succeeded: its line and its result's.
+    fn call(tool: &str, input: serde_json::Value, ts: &str) -> String {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let id = format!("toolu_{}", NEXT.fetch_add(1, Ordering::Relaxed));
+        use_line(&id, tool, input, ts) + &result_line(&id, None)
     }
 
     fn paths(l: &Ledger) -> Vec<&str> {
@@ -758,22 +984,23 @@ mod tests {
         let proj = home.join(".claude/projects/-w");
         write(&proj.join("s1.jsonl"), &call("Edit", serde_json::json!({"file_path": "/w/one.rs"}), "2026-12-03T01:00:00Z"));
         write(&proj.join("s2.jsonl"), &call("Edit", serde_json::json!({"file_path": "/w/two.rs"}), "2026-12-03T01:00:00Z"));
-        let mut w = Watch::new(config_bases(None, Some(&home)), Some(home.clone()), BTreeMap::new());
+        let mut w = Watch::new(config_bases(None, Some(&home)), Some(home.clone()), Panes::new());
+        let nowhere = |_: &str| false;
         // No session: an answer saying so (the folder view).
-        assert_eq!(w.tick(vec![]), Some(SessionLedger::default()));
-        assert_eq!(w.tick(vec![]), None);
+        assert_eq!(w.tick(vec![], nowhere), Some(SessionLedger::default()));
+        assert_eq!(w.tick(vec![], nowhere), None);
         // A session: its edits ("/w" is in no repository here, so outside).
-        let one = w.tick(vec![("s1".into(), Some("/w".into()))]).unwrap();
+        let one = w.tick(vec![(1, "s1".into(), Some("/w".into()))], nowhere).unwrap();
         assert_eq!((one.sessions, one.outside), (1, 1));
-        assert_eq!(w.tick(vec![("s1".into(), Some("/w".into()))]), None, "no change, nothing sent");
-        // It ends; it is still counted.
-        assert_eq!(w.tick(vec![]), None);
+        assert_eq!(w.tick(vec![(1, "s1".into(), Some("/w".into()))], nowhere), None, "no change, nothing sent");
+        // It ends, and runs nowhere else; it is still counted.
+        assert_eq!(w.tick(vec![], nowhere), None);
         // A new edit arrives.
         append(&proj.join("s1.jsonl"), &call("Write", serde_json::json!({"file_path": "/w/three.rs"}), "2026-12-03T01:00:01Z"));
-        assert_eq!(w.tick(vec![]).unwrap().outside, 2);
+        assert_eq!(w.tick(vec![], nowhere).unwrap().outside, 2);
         // A session id that is not one is never followed.
-        assert_eq!(w.tick(vec![("../s2".into(), None)]), None);
-        assert_eq!(w.sessions.len(), 1);
+        assert_eq!(w.tick(vec![(2, "../s2".into(), None)], nowhere), None);
+        assert_eq!(w.sessions(), 1);
         std::fs::remove_dir_all(home).ok();
     }
 
@@ -784,19 +1011,20 @@ mod tests {
         let home = temp("late");
         let proj = home.join(".claude/projects/-w");
         std::fs::create_dir_all(&proj).unwrap();
-        let mut w = Watch::new(config_bases(None, Some(&home)), Some(home.clone()), BTreeMap::new());
-        let live = || vec![("s1".to_string(), Some("/w".to_string()))];
-        assert_eq!(w.tick(live()).unwrap().outside, 0, "no transcript yet: an empty ledger");
+        let mut w = Watch::new(config_bases(None, Some(&home)), Some(home.clone()), Panes::new());
+        let live = || vec![(1, "s1".to_string(), Some("/w".to_string()))];
+        let nowhere = |_: &str| false;
+        assert_eq!(w.tick(live(), nowhere).unwrap().outside, 0, "no transcript yet: an empty ledger");
         write(&proj.join("s1.jsonl"), &call("Edit", serde_json::json!({"file_path": "/w/a.rs"}), "2026-12-03T01:00:00Z"));
-        assert_eq!(w.tick(live()).map(|l| l.outside), Some(1), "found on the next poll");
+        assert_eq!(w.tick(live(), nowhere).map(|l| l.outside), Some(1), "found on the next poll");
         // Never found for a while: looked for less often, but still found.
-        let mut late = Watch::new(config_bases(None, Some(&home)), Some(home.clone()), BTreeMap::new());
-        let gone = || vec![("s2".to_string(), Some("/w".to_string()))];
+        let mut late = Watch::new(config_bases(None, Some(&home)), Some(home.clone()), Panes::new());
+        let gone = || vec![(1, "s2".to_string(), Some("/w".to_string()))];
         for _ in 0..RETRY_FAST {
-            late.tick(gone());
+            late.tick(gone(), nowhere);
         }
         write(&proj.join("s2.jsonl"), &call("Edit", serde_json::json!({"file_path": "/w/b.rs"}), "2026-12-03T01:00:00Z"));
-        let found = (0..RETRY_EVERY).find_map(|_| late.tick(gone()));
+        let found = (0..RETRY_EVERY).find_map(|_| late.tick(gone(), nowhere));
         assert_eq!(found.map(|l| l.outside), Some(1), "found within RETRY_EVERY polls");
         std::fs::remove_dir_all(home).ok();
     }
@@ -817,25 +1045,27 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
-    /// A tab keeps the sessions it has seen across watches (a remount, an
-    /// ended session); a closed tab's are dropped; a new watch for a tab
-    /// stops the tab's earlier one.
+    /// A tab keeps the sessions its panes last had across watches (a
+    /// remount, an ended session), only for the panes it still has; a closed
+    /// tab's are dropped; a new watch for a tab stops the tab's earlier one.
     #[test]
     fn ct9_seen_and_one_watch_per_tab() {
         let ledgers = SessionLedgers::default();
         let open = |t: &str| t == "a";
-        assert!(ledgers.seed("a", open).is_empty());
-        let sessions: BTreeMap<String, Option<String>> = [("s1".to_string(), Some("/w".to_string()))].into();
-        ledgers.record("a", sessions.clone());
-        ledgers.record("b", sessions.clone());
-        assert_eq!(ledgers.seed("a", open), sessions, "a remount starts from what the tab saw");
-        assert!(ledgers.seed("b", |_| false).is_empty(), "a closed tab's sessions are dropped");
-        let (one, stop_one) = ledgers.start("a");
-        let (two, stop_two) = ledgers.start("a");
+        assert!(ledgers.seed("a", &[1], open).is_empty());
+        let one_pane: BTreeMap<String, Option<String>> = [("s1".to_string(), Some("/w".to_string()))].into();
+        let panes: Panes = [(1, one_pane.clone()), (2, [("s2".to_string(), None)].into())].into();
+        ledgers.record("a", panes.clone());
+        ledgers.record("b", panes.clone());
+        assert_eq!(ledgers.seed("a", &[1, 2], open), panes, "a remount starts from what the tab's panes had");
+        assert_eq!(ledgers.seed("a", &[1, 3], open), Panes::from([(1, one_pane)]), "a pane the tab no longer has is dropped");
+        assert!(ledgers.seed("b", &[1], |_| false).is_empty(), "a closed tab's sessions are dropped");
+        let (one, stop_one) = ledgers.start("a", "main");
+        let (two, stop_two) = ledgers.start("a", "main");
         assert_ne!(one, two);
         assert!(stop_one.load(Ordering::Relaxed), "the tab's earlier watch is stopped");
         assert!(!stop_two.load(Ordering::Relaxed));
-        let (_, stop_other) = ledgers.start("c");
+        let (_, stop_other) = ledgers.start("c", "main");
         assert!(!stop_two.load(Ordering::Relaxed) && !stop_other.load(Ordering::Relaxed), "other tabs' watches run on");
         ledgers.stop(two);
         assert!(stop_two.load(Ordering::Relaxed));
@@ -860,5 +1090,222 @@ mod tests {
         let (repos, outside) = group(&edits, Some(&home), &mut cache);
         assert_eq!((repos.len(), outside), (1, 0), "a repository now");
         std::fs::remove_dir_all(home).ok();
+    }
+
+    /// Adversarial review, 1a: an edit counts only once its result says it
+    /// succeeded; a denied or failed one (`is_error: true`) never does, nor
+    /// one with no result yet, nor a result for no edit.
+    #[test]
+    fn ct9_ledger_denied_or_failed() {
+        let dir = temp("denied");
+        let t = dir.join("s.jsonl");
+        let ts = "2026-12-03T01:00:00Z";
+        let text = [
+            use_line("d1", "Edit", serde_json::json!({"file_path": "/other/.env"}), ts),
+            result_line("d1", Some(true)),
+            use_line("p1", "Write", serde_json::json!({"file_path": "/w/pending.rs"}), ts),
+            use_line("o1", "Edit", serde_json::json!({"file_path": "/w/ok.rs"}), ts),
+            result_line("o1", None),
+            use_line("o2", "Edit", serde_json::json!({"file_path": "/w/ok2.rs"}), ts),
+            result_line("o2", Some(false)),
+            result_line("nobody", None),
+            // A result in an assistant line is not one.
+            serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_result", "tool_use_id": "p1"}]}}).to_string() + "\n",
+        ]
+        .concat();
+        write(&t, &text);
+        let mut l = Ledger::default();
+        assert!(l.follow(&t));
+        assert_eq!(paths(&l), vec!["/w/ok.rs", "/w/ok2.rs"], "denied, failed and unanswered edits don't count");
+        // The result arrives in a later read.
+        append(&t, &result_line("p1", None));
+        assert!(l.follow(&t));
+        assert_eq!(paths(&l), vec!["/w/ok.rs", "/w/ok2.rs", "/w/pending.rs"]);
+        // A second result for the same call adds nothing.
+        append(&t, &result_line("d1", None));
+        assert!(!l.follow(&t));
+        assert!(!l.edits.contains_key("/other/.env"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    fn files_of(out: &SessionLedger) -> Vec<String> {
+        out.repos.iter().flat_map(|r| r.files.iter().map(|f| f.path.clone())).collect()
+    }
+
+    /// One poll of a tab's watch, `live` every pane's sessions in the app.
+    fn poll(w: &mut Watch, live: &BTreeMap<u32, Vec<&str>>, tab: &[u32], cwd: &str) -> Option<SessionLedger> {
+        let mine = tab
+            .iter()
+            .flat_map(|p| live.get(p).into_iter().flatten().map(move |id| (*p, id.to_string(), Some(cwd.to_string()))))
+            .collect();
+        w.tick(mine, |id| live.iter().any(|(p, ids)| !tab.contains(p) && ids.contains(&id)))
+    }
+
+    /// Adversarial review, 2 and 3: two tabs, two sessions in one repository:
+    /// each tab lists only its own session's edits; a session that moves to
+    /// the other tab's pane leaves the first tab, and its new edits never
+    /// show there; a pane that starts another session drops the old one.
+    #[test]
+    fn ct9_two_sessions_one_repo() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let home = temp("two");
+        let repo = home.join("code/app");
+        std::fs::create_dir_all(&repo).unwrap();
+        git_repo(&repo);
+        let cwd = repo.to_string_lossy().to_string();
+        let proj = home.join(".claude/projects").join(crate::subagent::encode_project_dir(&cwd));
+        let edit = |id: &str, file: &str| {
+            let line = call("Edit", serde_json::json!({"file_path": repo.join(file)}), "2026-12-03T01:00:00Z");
+            let t = proj.join(format!("{id}.jsonl"));
+            if t.exists() { append(&t, &line) } else { write(&t, &line) }
+        };
+        edit("sA", "a.rs");
+        edit("sB", "b.rs");
+        let bases = config_bases(None, Some(&home));
+        let mut a = Watch::new(bases.clone(), Some(home.clone()), Panes::new());
+        let mut b = Watch::new(bases.clone(), Some(home.clone()), Panes::new());
+        let mut live: BTreeMap<u32, Vec<&str>> = [(1, vec!["sA"]), (2, vec!["sB"])].into();
+        assert_eq!(files_of(&poll(&mut a, &live, &[1], &cwd).unwrap()), vec!["a.rs"]);
+        assert_eq!(files_of(&poll(&mut b, &live, &[2], &cwd).unwrap()), vec!["b.rs"]);
+        // Both edit again: still apart.
+        edit("sA", "a2.rs");
+        edit("sB", "b2.rs");
+        assert_eq!(files_of(&poll(&mut a, &live, &[1], &cwd).unwrap()), vec!["a.rs", "a2.rs"]);
+        assert_eq!(files_of(&poll(&mut b, &live, &[2], &cwd).unwrap()), vec!["b.rs", "b2.rs"]);
+        // sA ends in pane 1: tab A keeps its list.
+        live.insert(1, vec![]);
+        assert_eq!(poll(&mut a, &live, &[1], &cwd), None);
+        // sA is resumed in tab B's pane and edits c.rs.
+        live.insert(2, vec!["sA"]);
+        edit("sA", "c.rs");
+        let left = poll(&mut a, &live, &[1], &cwd).expect("tab A drops sA");
+        assert_eq!((left.sessions, files_of(&left)), (0, vec![]), "sA now belongs to tab B");
+        let moved = poll(&mut b, &live, &[2], &cwd).unwrap();
+        assert_eq!(files_of(&moved), vec!["a.rs", "a2.rs", "c.rs"], "tab B follows its pane's current session only");
+        edit("sA", "d.rs");
+        assert_eq!(poll(&mut a, &live, &[1], &cwd), None, "sA's new edits never reach tab A");
+        // Pane 1 starts sC: a session pane 1 had before is not followed.
+        edit("sOld", "old.rs");
+        edit("sC", "e.rs");
+        let mut c = Watch::new(bases, Some(home.clone()), Panes::from([(1, BTreeMap::from([("sOld".to_string(), Some(cwd.clone()))]))]));
+        live.insert(1, vec!["sC"]);
+        assert_eq!(files_of(&poll(&mut c, &live, &[1], &cwd).unwrap()), vec!["e.rs"], "a seeded session the pane replaced is dropped");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// Adversarial review, 5: the grouping is redone on a timer, so a folder
+    /// that becomes a repository is seen without a new transcript line.
+    #[test]
+    fn ct9_watch_regroups() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let home = temp("regroup");
+        let dir = home.join("code/new");
+        std::fs::create_dir_all(&dir).unwrap();
+        write(&home.join(".claude/projects/-w/s1.jsonl"), &call("Write", serde_json::json!({"file_path": dir.join("a.rs")}), "2026-12-03T01:00:00Z"));
+        let mut w = Watch::new(config_bases(None, Some(&home)), Some(home.clone()), Panes::new());
+        let live = || vec![(1, "s1".to_string(), Some("/w".to_string()))];
+        assert_eq!(w.tick(live(), |_| false).unwrap().outside, 1);
+        git_repo(&dir);
+        let found = (0..REGROUP_EVERY).find_map(|_| w.tick(live(), |_| false));
+        assert_eq!(found.map(|l| (l.repos.len(), l.outside)), Some((1, 0)), "found within REGROUP_EVERY polls");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// Adversarial review, 7: a `~/.claude-*` folder, a `projects` folder or a
+    /// project folder that is a symbolic link is not followed.
+    #[cfg(unix)]
+    #[test]
+    fn ct9_symlinked_dirs_not_followed() {
+        use std::os::unix::fs::symlink;
+        let home = temp("dirlinks");
+        let elsewhere = temp("dirlinks-target");
+        write(&elsewhere.join("projects/-w/id-a.jsonl"), "");
+        write(&elsewhere.join("-w/id-b.jsonl"), "");
+        std::fs::create_dir_all(home.join(".claude/projects")).unwrap();
+        std::fs::create_dir_all(home.join(".claude-real/projects")).unwrap();
+        symlink(&elsewhere, home.join(".claude-link")).unwrap();
+        let bases = config_bases(None, Some(&home));
+        assert_eq!(bases, vec![home.join(".claude"), home.join(".claude-real")], "a linked ~/.claude-* is not a base");
+        // A linked project folder, by the cwd's name or any name.
+        symlink(elsewhere.join("-w"), home.join(".claude/projects/-w")).unwrap();
+        assert_eq!(find_transcript(&bases, Some("/w"), "id-b"), None);
+        assert_eq!(find_transcript(&bases, None, "id-b"), None);
+        // A linked projects folder.
+        std::fs::remove_dir_all(home.join(".claude-real/projects")).unwrap();
+        symlink(elsewhere.join("projects"), home.join(".claude-real/projects")).unwrap();
+        assert_eq!(find_transcript(&bases, Some("/w"), "id-a"), None);
+        assert_eq!(find_transcript(&bases, None, "id-a"), None);
+        std::fs::remove_dir_all(home).ok();
+        std::fs::remove_dir_all(elsewhere).ok();
+    }
+
+    /// Adversarial review, 8: a stopped watch never publishes, checked under
+    /// the same lock that stops it.
+    #[test]
+    fn ct9_publish_after_stop() {
+        let ledgers = SessionLedgers::default();
+        let (_, old) = ledgers.start("a", "main");
+        let (_, new) = ledgers.start("a", "main");
+        assert!(!ledgers.publish(&old, || panic!("a stopped watch must not publish")));
+        let mut ran = false;
+        assert!(ledgers.publish(&new, || {
+            ran = true;
+            true
+        }));
+        assert!(ran);
+        assert!(!ledgers.publish(&new, || false), "what the publish returns");
+    }
+
+    /// Adversarial review, 9: a page load in a webview stops that webview's
+    /// watches (a reload sends no `trail_close`), and only those.
+    #[test]
+    fn ct9_page_load_stops_watches() {
+        let ledgers = SessionLedgers::default();
+        let (_, a) = ledgers.start("a", "main");
+        let (_, b) = ledgers.start("b", "other");
+        ledgers.page_loaded("main");
+        assert!(a.load(Ordering::Relaxed));
+        assert!(!b.load(Ordering::Relaxed));
+    }
+
+    /// Adversarial review, 10: a line longer than the cap is skipped without
+    /// being held; the lines after it are read.
+    #[test]
+    fn ct9_ledger_long_line_skipped() {
+        let dir = temp("long");
+        let t = dir.join("s.jsonl");
+        let long = call("Write", serde_json::json!({"file_path": "/w/long.rs", "content": "x".repeat(2000)}), "2026-12-03T01:00:00Z");
+        write(&t, &(long + &call("Edit", serde_json::json!({"file_path": "/w/a.rs"}), "2026-12-03T01:00:01Z")));
+        let mut l = Ledger { line_max: 400, ..Ledger::default() };
+        assert!(l.follow(&t));
+        assert_eq!(paths(&l), vec!["/w/a.rs"]);
+        // A long line still being written is skipped once whole, and what follows is read.
+        let big = use_line("big", "Write", serde_json::json!({"file_path": "/w/big.rs", "content": "y".repeat(2000)}), "2026-12-03T01:00:02Z");
+        let (head, tail) = big.split_at(1000);
+        append(&t, head);
+        assert!(!l.follow(&t));
+        append(&t, &(tail.to_string() + &result_line("big", None) + &call("Edit", serde_json::json!({"file_path": "/w/b.rs"}), "2026-12-03T01:00:03Z")));
+        assert!(l.follow(&t));
+        assert_eq!(paths(&l), vec!["/w/a.rs", "/w/b.rs"]);
+        assert_eq!(Ledger::default().line_max, LINE_MAX);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Adversarial review, 10: a transcript never found is looked for each
+    /// poll while new, then ever less often, at most every `RETRY_SLOWEST`.
+    #[test]
+    fn ct9_transcript_retry_backoff() {
+        let due: Vec<u32> = (1..=300).filter(|&m| retry_due(m)).collect();
+        let mut want: Vec<u32> = (1..=RETRY_FAST).collect();
+        want.extend([15, 25, 45, 85, 145, 205, 265]);
+        assert_eq!(due, want);
+        // The count saturates: no overflow however long it runs.
+        retry_due(u32::MAX);
     }
 }

@@ -68,11 +68,14 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
 - Otherwise ledger mode: one section per ledger repository (no added sections, no Add repository…); each lists only
   the session's files, a file with no diff left marked "edited, no uncommitted change"; "N edited files outside the
   repositories the trail can read" when `outside > 0`; "This session hasn't edited a file yet." when there are none;
-  the rest of these repositories' changes behind a collapsed "Other changes in these repos (n)" (region "Other
-  changes"). Opened and Open path work as before (Open path also searches the ledger repositories).
-- Registry: `TabRoots.ledger`, set by `TrailRegistry::set_ledger(tabId, roots)` (each root is the canonical
-  top level of a repository whose edited folder passed `check_added(dir, home, false)`), searched by `root()` after the linked and added roots, kept by `trail_open`, dropped by
-  `trail_close`. Ledger roots' file lists are not cached by `has()`.
+  the rest of the linked and added repositories' changes behind a collapsed "Other changes in these repos (n)" (region
+  "Other changes"; none from a repository only the ledger brings in). Opened and Open path work as before (Open path
+  also searches the ledger repositories).
+- Registry: `TabRoots.ledger: LedgerRoots` (root -> the ledger's repo-relative files there), set by
+  `TrailRegistry::set_ledger(tabId, roots)` (each root is the canonical top level of a repository whose edited folder
+  passed `check_added(dir, home, false)`), searched by `access()` after the linked and added roots, kept by
+  `trail_open`, dropped by `trail_close`. A root the tab has only through the ledger is limited: `read` and
+  `diff_marks` accept only its ledger files and never a gitignored one; `files` lists those, uncached.
 
 ## The root registry (backend, `src-tauri/src/code_trail.rs`)
 

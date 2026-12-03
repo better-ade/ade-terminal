@@ -343,6 +343,7 @@ export default function CodeTrailTab({ tabId, folder, ptyIds }: { tabId: string;
           <RepoSections
             repos={ledgerRepos}
             edited={edited}
+            othersFrom={[...linked, ...added].map((r) => r.root)}
             outside={byLedger.outside}
             skipped={[]}
             overflow={[]}

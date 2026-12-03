@@ -520,6 +520,15 @@ pub fn run() {
         .manage(code_trail::TrailRegistry::default())
         .manage(subagent::SubagentWatcherManager::new())
         .manage(session_ledger::SessionLedgers::default())
+        // Story CT9: a reload sends no unwatch; its page's ledger watches stop.
+        .on_page_load(|webview, payload| {
+            use tauri::Manager;
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                if let Some(ledgers) = webview.try_state::<session_ledger::SessionLedgers>() {
+                    ledgers.page_loaded(webview.label());
+                }
+            }
+        })
         // Agent status's endpoint is listening before the first terminal is
         // created, so every PTY gets its variables (or none, if it can't).
         .setup(|app| {

@@ -23,6 +23,7 @@ use crate::changes::{count_lines, is_binary, READ_MAX_BYTES};
 use crate::changes_search::hunk_header;
 use crate::git::{self, GIT};
 use crate::related_repos::{is_home_or_claude, related_in, repo_at, toplevel, Repo};
+use crate::session_ledger::LedgerRoots;
 
 /// The git subcommands CT1's reads run (CV1's list). `ct_read_only` checks it.
 #[cfg(test)]
@@ -94,10 +95,12 @@ struct TabRoots {
     born: u64,
     dropped: HashMap<PathBuf, u64>,
     removed: HashMap<PathBuf, u64>,
-    /// Story CT9: the repositories of the tab's session edit ledger: each
-    /// the top level of a folder that passed `check_added` (not exact);
-    /// replaced by the ledger watch, kept by a reopen.
-    ledger: Vec<PathBuf>,
+    /// Story CT9: the repositories of the tab's session edit ledger, each
+    /// the top level of a folder that passed `check_added` (not exact), with
+    /// the ledger's files there: in a root the tab has only through the
+    /// ledger, only those may be read, and never a gitignored one. Replaced
+    /// by the ledger watch, kept by a reopen.
+    ledger: LedgerRoots,
 }
 
 impl TabRoots {
@@ -388,10 +391,10 @@ impl TrailRegistry {
         self.roots.lock().unwrap_or_else(|e| e.into_inner()).contains_key(tab_id)
     }
 
-    /// Story CT9: replaces the tab's ledger repositories with `roots`, which
-    /// the caller has passed through `check_added` (exact). False, and nothing
-    /// registered, when the tab has no open trail.
-    pub fn set_ledger(&self, tab_id: &str, roots: Vec<PathBuf>) -> bool {
+    /// Story CT9: replaces the tab's ledger repositories and files with
+    /// `roots`, which the caller has passed through `check_added`. False, and
+    /// nothing registered, when the tab has no open trail.
+    pub fn set_ledger(&self, tab_id: &str, roots: LedgerRoots) -> bool {
         let mut all = self.roots.lock().unwrap_or_else(|e| e.into_inner());
         let Some(tab) = all.get_mut(tab_id) else { return false };
         tab.ledger = roots;
@@ -437,22 +440,37 @@ impl TrailRegistry {
 
     /// `root` when it is registered for `tab_id`.
     fn root(&self, tab_id: &str, root: &str) -> Result<PathBuf, String> {
+        Ok(self.access(tab_id, root)?.0)
+    }
+
+    /// `root` when it is registered for `tab_id`, and what the tab may read
+    /// there: None, any file (a linked or added root); else, the root being
+    /// the ledger's only, the ledger's files there.
+    fn access(&self, tab_id: &str, root: &str) -> Result<(PathBuf, Option<std::collections::BTreeSet<String>>), String> {
         let roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
-        roots
-            .get(tab_id)
-            .and_then(|tab| tab.linked.iter().chain(tab.added.iter()).chain(tab.ledger.iter()).find(|r| r.as_os_str() == root))
-            .cloned()
+        let tab = roots.get(tab_id);
+        if let Some(full) = tab.and_then(|t| t.linked.iter().chain(t.added.iter()).find(|r| r.as_os_str() == root)) {
+            return Ok((full.clone(), None));
+        }
+        tab.and_then(|t| t.ledger.iter().find(|(r, _)| r.as_os_str() == root))
+            .map(|(r, files)| (r.clone(), Some(files.clone())))
             .ok_or_else(|| format!("Not a repository of this Code trail: {root}"))
     }
 
-    /// A registered root's files, from the cache when it has them.
+    /// A registered root's files, from the cache when it has them. In a root
+    /// the tab has only through its ledger: the ledger's files, not ignored.
     pub fn files(&self, tab_id: &str, root: &str) -> Result<TrailFiles, String> {
         self.files_with(tab_id, root, |path| list_files(path, FILES_MAX))
     }
 
     /// `files`, listing with `list` (a test stands a concurrent call in it).
     fn files_with(&self, tab_id: &str, root: &str, list: impl FnOnce(&Path) -> Result<TrailFiles, String>) -> Result<TrailFiles, String> {
-        let path = self.root(tab_id, root)?;
+        let (path, only) = self.access(tab_id, root)?;
+        if let Some(only) = only {
+            // Git runs with the lock free; never cached (the ledger moves).
+            let files = only.into_iter().filter(|f| ledger_listed(&path, f)).collect();
+            return Ok(TrailFiles { files, capped: false });
+        }
         let ticket = {
             let roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(hit) = roots.get(tab_id).and_then(|t| t.files.get(&path)) {
@@ -484,12 +502,24 @@ impl TrailRegistry {
     }
 
     pub fn read(&self, tab_id: &str, root: &str, path: &str) -> Result<TrailFile, String> {
-        read_file(&self.root(tab_id, root)?, path)
+        let (dir, only) = self.access(tab_id, root)?;
+        if only.is_some_and(|only| !only.contains(path) || !ledger_listed(&dir, path)) {
+            return Err(format!("Not a file this session edited: {path}"));
+        }
+        read_file(&dir, path)
     }
 
     pub fn diff_marks(&self, tab_id: &str, root: &str, path: &str) -> Result<Marks, String> {
         Ok(self.read(tab_id, root, path)?.marks)
     }
+}
+
+/// Story CT9: whether a ledger file may be read: git lists it as the trail's
+/// files are listed (tracked, or untracked and not ignored). Git failing
+/// refuses.
+fn ledger_listed(root: &Path, rel: &str) -> bool {
+    git::run(GIT, root, &["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", rel])
+        .is_some_and(|out| out.split('\0').any(|p| p == rel))
 }
 
 /// `dir` resolved (symlinks, `..`), so one folder has one Code trail tab.
@@ -1404,19 +1434,57 @@ mod tests {
         let dir = repo("ct9-own");
         let other = repo("ct9-other");
         let reg = TrailRegistry::default();
-        assert!(!reg.set_ledger("t", vec![other.clone()]), "not open: nothing registered");
+        let a: LedgerRoots = [(other.clone(), ["a.txt".to_string()].into())].into();
+        assert!(!reg.set_ledger("t", a.clone()), "not open: nothing registered");
         reg.open("t", &dir, &[], Some(&fh())).unwrap();
         assert!(reg.is_open("t"));
         assert!(reg.read("t", &s(&other), "a.txt").is_err(), "not before the ledger names it");
-        assert!(reg.set_ledger("t", vec![other.clone()]));
+        assert!(reg.set_ledger("t", a));
         assert!(reg.read("t", &s(&other), "a.txt").is_ok());
         assert!(reg.read("u", &s(&other), "a.txt").is_err(), "another tab");
         reg.open("t", &dir, &[], Some(&fh())).unwrap();
         assert!(reg.read("t", &s(&other), "a.txt").is_ok(), "kept by a reopen");
-        reg.set_ledger("t", vec![]);
+        reg.set_ledger("t", LedgerRoots::new());
         assert!(reg.read("t", &s(&other), "a.txt").is_err(), "replaced, not added to");
         reg.close("t");
         assert!(!reg.is_open("t"));
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(other).ok();
+    }
+
+    /// Story CT9 (adversarial review): a repository only the ledger brought in
+    /// is readable only for the ledger's own files there, and never a
+    /// gitignored one; a root the trail already had keeps its full access.
+    #[test]
+    fn ct9_ledger_root_only_its_files() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct9-own2");
+        let other = repo("ct9-only");
+        write(&other, ".gitignore", ".env\n");
+        write(&other, ".env", "SECRET=x\n");
+        write(&other, "b.txt", "b\n");
+        let reg = TrailRegistry::default();
+        reg.open("t", &dir, &[], Some(&fh())).unwrap();
+        let only = |root: &Path, files: &[&str]| -> LedgerRoots {
+            [(root.to_path_buf(), files.iter().map(|f| f.to_string()).collect())].into()
+        };
+        assert!(reg.set_ledger("t", only(&other, &["a.txt", ".env"])));
+        assert!(reg.read("t", &s(&other), "a.txt").is_ok());
+        assert!(reg.diff_marks("t", &s(&other), "a.txt").is_ok());
+        assert!(reg.read("t", &s(&other), "b.txt").is_err(), "a file the ledger doesn't hold");
+        assert!(reg.read("t", &s(&other), "gone.txt").is_err(), "a tracked file the ledger doesn't hold");
+        assert!(reg.diff_marks("t", &s(&other), "b.txt").is_err());
+        assert!(reg.read("t", &s(&other), ".env").is_err(), "gitignored, even when edited");
+        assert!(reg.diff_marks("t", &s(&other), ".env").is_err());
+        assert_eq!(reg.files("t", &s(&other)).unwrap().files, vec!["a.txt".to_string()], "the list: its files only");
+        // The folder's own repository is unchanged, also when the ledger names it.
+        assert!(reg.set_ledger("t", only(&dir, &["a.txt"])));
+        assert!(reg.read("t", &s(&dir), "gone.txt").is_ok());
+        assert!(reg.files("t", &s(&dir)).unwrap().files.contains(&"gone.txt".to_string()));
+        reg.close("t");
         std::fs::remove_dir_all(dir).ok();
         std::fs::remove_dir_all(other).ok();
     }
