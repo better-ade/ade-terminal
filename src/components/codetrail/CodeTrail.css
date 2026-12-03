@@ -69,3 +69,6 @@
   .ct-tab { flex-direction: column; }
   .ct-tab__side { width: auto; max-height: 40%; border-right: none; border-bottom: 1px solid var(--border); }
 }
+/* Story CT8: the dialog's "Open in a tab", a secondary link. */
+.ct-popup__tab { background: none; border: 0; padding: 2px 4px; font-size: 11px; color: var(--text-secondary); text-decoration: underline; cursor: pointer; flex-shrink: 0; }
+.ct-popup__tab:hover { color: var(--text-primary); }

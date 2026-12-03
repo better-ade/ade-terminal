@@ -34,6 +34,7 @@ export default function CodeView({
   focusOnMount,
   onFocused,
   onOpenInTab,
+  openLabel = "Open in tab",
   onTrace,
   marks,
   foldTo,
@@ -48,7 +49,10 @@ export default function CodeView({
   focusOnMount: boolean;
   /** The editor has taken that focus: the request is spent. */
   onFocused?: () => void;
-  onOpenInTab: () => void;
+  /** The header's open action; absent, the header offers none (CT8's dialog has its own). */
+  onOpenInTab?: () => void;
+  /** Story CT8: the trail's open action is a dialog, so it reads "Pop out". */
+  openLabel?: string;
   /** Story CV2: the source tab's Trace action. The side panel leaves it out. */
   onTrace?: (symbol: PickedSymbol) => void;
   /** Story CT1: the file's changes against HEAD, as gutter marks. */
@@ -112,10 +116,10 @@ export default function CodeView({
             ? <span>Read-only</span>
             : notes.map((n) => <Status key={n} inline>{n}</Status>)}
         </div>
-        {notes.length === 0 && (
+        {notes.length === 0 && onOpenInTab && (
           <button
             onClick={onOpenInTab}
-            title="Open in a tab, where it can be edited"
+            title={openLabel === "Open in tab" ? "Open in a tab, where it can be edited" : openLabel}
             style={{
               background: "none",
               border: "1px solid var(--border)",
@@ -127,7 +131,7 @@ export default function CodeView({
               flexShrink: 0,
             }}
           >
-            Open in tab
+            {openLabel}
           </button>
         )}
       </div>

@@ -246,3 +246,40 @@ textarea.ui-input,
 .ui-row--active:hover:not(.ui-row--disabled) { background: var(--accent-hover); }
 
 .ui-row--disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* PopupDialog (story CT8, shared with CV5): about 90% of the window,
+   centred; --max fills it.
+   ------------------------------------------------------------------ */
+.ui-popup { align-items: center; padding: 5vh 5vw; }
+.ui-popup .ui-overlay__content {
+  width: 90vw;
+  height: 90vh;
+  max-width: none;
+  max-height: none;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+}
+.ui-popup--max { padding: 0; }
+.ui-popup--max .ui-overlay__content { width: 100vw; height: 100vh; border-radius: 0; border: 0; }
+.ui-popup__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.ui-popup__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
+.ui-popup__btn {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.ui-popup__btn[aria-pressed="true"] { color: var(--text-primary); }
+.ui-popup__body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
