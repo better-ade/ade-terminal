@@ -73,6 +73,32 @@ nothing in it writes to the repository, the index or the working tree.
   (`toggleCodeTrail()`); with the trail shown, Changes is closed first, so the trail replaces it.
 - `.cv-body` holds the diff, with story CV2's Trace pane under `.cv-diff` (`.ade/context/trace.md`).
 
+## This session (story CV7, `ChangesPanel.tsx`, `useTabLedgers.ts`)
+
+- **Scope**: `ChangesScope = "session" | "repo"` in `src/lib/changes.ts`. `changesScope(tabId)` (default `"session"`)
+  and `setChangesScope(tabId, scope)` keep the choice **per tab, in memory only** (not saved across restarts).
+- **The switch** (`role="group"`, `aria-label="Scope"`): buttons "This session" / "Whole repo" with `aria-pressed`.
+  Shown only when the active tab's ledger has `sessions > 0` and no `error`; otherwise the panel is Whole repo.
+- **Whole repo** is the CV1 view, unchanged: the active pane's `cwd` repository and its watch.
+- **This session**: the active tab's ledger (`.ade/context/session-ledger.md`) gives repositories and paths. Each
+  ledger repository is read with `changes_status({dir: root})` and watched with `watchRepo`; a row is listed only when
+  the path is in the ledger **and** has a diff against HEAD. Rows sit under a header `li.cv-group` per repository
+  (`role="heading"`, `aria-level=3`: the repository name; then its branch). A repository is first read as the baseline
+  for the unseen dot.
+- **Keys**: a listed file is `root + "\0" + path`; selection, unseen marks, the open diff and search matches use it,
+  so `changes_diff` and Trace are called with the file's own root.
+- **Search** (CV3) calls `changes_search` once per listed repository and keeps matches of listed files only.
+- **Ledgers**: `useTabLedgers()` keeps one `session_ledger_watch` per terminal tab that has a `trailFolder` and at
+  least one pty (active tab first, at most `LEDGER_TABS_MAX` = 16), after `trail_open({tabId, dir, added})`, which the
+  watch requires. All stop when the panel unmounts. The docked trail is never mounted at the same time (ADR 0033), so
+  the two never hold one tab's watch at once.
+- **"also edited by <tab name>"** (`.cv-also`, in the row's button): another tab's ledger (`sessions > 0`, no error)
+  holds the same root and path. This session only. Tab names are `tabLabel(tab, trailFolder)`. Sessions within one tab
+  are merged by CT9, so two sessions in the same tab never mark each other.
+- **No session**: ledger `sessions === 0` shows CT9's line "Turn on Agent status to see only this session's edits" with
+  `AgentStatusToggle`; a ledger `error` shows "Can't list this session's edits: <error>". A tab with no `trailFolder`
+  or no pty asks for no ledger and shows neither.
+
 ## The popup (`src/components/ui/PopupDialog.tsx`, built by story CT8 for CV5 to reuse)
 
 A modal over the window, portalled to `document.body` (a container query, as on the docked trail's `.ct-panel`, would
