@@ -42,6 +42,7 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
 - **Toggle** `toggleCodeTrail()`: the palette's "Toggle Code trail", `⌘⇧E` (`SHORTCUTS.toggleCodeTrail`,
   Ctrl+Alt+Shift+E off macOS), and the Changes header's button (through `requestCodeTrail()` /
   `OPEN_CODE_TRAIL_EVENT`). Trail showing: `"closed"`. Otherwise: every panel closes and the tab's trail is `"open"`.
+  A zoomed pane (nothing on the right on screen): the toggle unzooms and opens the trail (owner, 2026-12-03).
   The panel's Close button (`closeTrailPanel`): `"closed"` on the trail, `"dismissed"` on the empty message.
 - **Auto-open:** an agent start opens the trail when `trailPanel` is unset or `"dismissed"` (never over `"closed"`).
   Signals: the agent picker's launch (`noteAgentLaunch(paneId)`), and, with Agent status on, a PTY joining

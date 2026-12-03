@@ -93,7 +93,9 @@ export default function App() {
   // The trail toggle decides by what is on screen, which a zoomed pane changes.
   const zoomedRef = useRef(false);
   zoomedRef.current = zoomedPane;
-  const toggleTrail = useCallback(() => toggleCodeTrail(zoomedRef.current), []);
+  // Zoomed, the toggle unzooms and shows the trail (owner, 2026-12-03).
+  const unzoom = useCallback(() => { zoomedRef.current = false; setZoomedPane(false); }, []);
+  const toggleTrail = useCallback(() => toggleCodeTrail(zoomedRef.current, unzoom), [unzoom]);
   const [toast, setToast] = useState<GuardToast | null>(null);
   const [recordingPlayerOpen, setRecordingPlayerOpen] = useState(false);
   const fileBrowserOpen = useFileBrowserStore((s) => s.isOpen);
@@ -284,7 +286,7 @@ export default function App() {
     window.addEventListener(OPEN_SOURCE_VIEW_EVENT, onSourceView);
     // The palette's and the Changes panel's "Toggle Code trail" (story CT7):
     // the trail docked on the active terminal tab's right, by what is on screen.
-    const onCodeTrail = () => toggleCodeTrail(zoomedRef.current);
+    const onCodeTrail = () => toggleCodeTrail(zoomedRef.current, unzoom);
     window.addEventListener(OPEN_CODE_TRAIL_EVENT, onCodeTrail);
     return () => {
       window.removeEventListener("contracts-run", onRun);

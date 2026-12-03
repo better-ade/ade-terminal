@@ -165,8 +165,8 @@ describe("ct7_toggle_replaces_tab (frame)", () => {
   it("ct7_toggle_replaces_tab: App listens for the trail event with toggleCodeTrail, and opens no codetrail tab", () => {
     const app = readFileSync(resolve(REPO, "src/App.tsx"), "utf8");
     expect(app).toMatch(/OPEN_CODE_TRAIL_EVENT,\s*onCodeTrail/);
-    // Both the event and ⌘⇧E pass App's zoom, so the toggle decides by what is on screen.
-    expect(app).toMatch(/const onCodeTrail = \(\) => toggleCodeTrail\(zoomedRef\.current\)/);
+    // Both the event and ⌘⇧E pass App's zoom and its unzoom: zoomed, the toggle unzooms and shows the trail.
+    expect(app).toMatch(/const onCodeTrail = \(\) => toggleCodeTrail\(zoomedRef\.current, unzoom\)/);
     expect(app).toMatch(/toggleCodeTrail: toggleTrail/);
     expect(app).not.toMatch(/openCodeTrail/);
     expect(app).toMatch(/<RightPanelFrame zoomed=\{zoomedPane\}/);

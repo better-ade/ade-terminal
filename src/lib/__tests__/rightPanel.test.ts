@@ -290,19 +290,31 @@ describe("ct7_toggle_replaces_tab", () => {
     expect(view(id)).toBe(null);
   });
 
-  it("ct7_toggle_replaces_tab: toggling while a pane is zoomed changes nothing (the frame is hidden there)", () => {
+  it("ct7_toggle_replaces_tab: toggling while a pane is zoomed unzooms and shows the trail (owner 2026-12-03)", () => {
     const a = terminal("/p/a", 1);
-    toggleCodeTrail(true);
-    expect(tab(a).trailPanel).toBeUndefined();
+    const unzoom = vi.fn();
     openExclusive("changes");
-    toggleCodeTrail(true);
-    expect(panels().changes).toBe(true);
-    expect(tab(a).trailPanel).toBeUndefined();
-    closePanel("changes");
-    toggleCodeTrail();
+    toggleCodeTrail(true, unzoom);
+    expect(unzoom).toHaveBeenCalledTimes(1);
     expect(tab(a).trailPanel).toBe("open");
-    toggleCodeTrail(true);
+    expect(panels().changes).toBe(false);
+    // Trail already "open" but hidden by the zoom: it stays open, never closes unseen.
+    toggleCodeTrail(true, unzoom);
+    expect(unzoom).toHaveBeenCalledTimes(2);
     expect(tab(a).trailPanel).toBe("open");
+    // Without a way to unzoom, a zoomed toggle still changes nothing.
+    store().setTrailPanel(a, "closed");
+    toggleCodeTrail(true);
+    expect(tab(a).trailPanel).toBe("closed");
+  });
+
+  it("ct7_toggle_replaces_tab: zoomed on a tab that is not a terminal, the toggle neither unzooms nor opens", () => {
+    terminal("/p/a", 1);
+    const id = store().addBrowserTab("http://x");
+    const unzoom = vi.fn();
+    toggleCodeTrail(true, unzoom);
+    expect(unzoom).not.toHaveBeenCalled();
+    expect(tab(id).trailPanel).toBeUndefined();
   });
 
   it("ct7_toggle_replaces_tab: a zoomed pane hides the frame, never another panel", () => {

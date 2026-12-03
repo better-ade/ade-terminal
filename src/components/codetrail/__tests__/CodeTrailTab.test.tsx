@@ -121,7 +121,7 @@ describe("ct_tab_folder", () => {
     const app = readFileSync(resolve(REPO, "src/App.tsx"), "utf8");
     expect(app).toMatch(/addEventListener\(OPEN_CODE_TRAIL_EVENT/);
     // Story CT7: no codetrail tab is opened any more; the trail docks on the terminal tab.
-    expect(app).toMatch(/const onCodeTrail = \(\) => toggleCodeTrail\(zoomedRef\.current\)/);
+    expect(app).toMatch(/const onCodeTrail = \(\) => toggleCodeTrail\(zoomedRef\.current, unzoom\)/);
     expect(app).toMatch(/activeTab\.type === "codetrail" && activeTab\.trailFolder/);
 
     useTabStore.getState().addCodeTrailTab("/hub/projects/app");

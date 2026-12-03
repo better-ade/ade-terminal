@@ -112,21 +112,26 @@ describe("ct7_toggle_replaces_tab (App)", () => {
     expect(within(trailFrame()!).getByRole("button", { name: "Close Code trail" })).toBeTruthy();
   });
 
-  it("ct7_toggle_replaces_tab: with a pane zoomed, ⌘⇧E changes nothing and leaves Changes open", async () => {
+  it("ct7_toggle_replaces_tab: with a pane zoomed, ⌘⇧E unzooms and shows the trail (owner 2026-12-03)", async () => {
     await mountApp();
     act(() => { window.dispatchEvent(new CustomEvent("toggle-zoom-pane")); });
     act(() => openExclusive("changes"));
     act(() => pressToggleTrail());
-    expect(active().trailPanel).toBeUndefined();
-    expect(panels().changes).toBe(true);
-    act(() => { window.dispatchEvent(new CustomEvent("open-code-trail")); });
-    expect(active().trailPanel).toBeUndefined();
-    expect(panels().changes).toBe(true);
-    // Unzoomed, the same key works.
-    act(() => { window.dispatchEvent(new CustomEvent("toggle-zoom-pane")); });
-    act(() => pressToggleTrail());
     expect(active().trailPanel).toBe("open");
     expect(panels().changes).toBe(false);
+    await waitFor(() => expect(trailFrame()).toBeTruthy());
+  });
+
+  it("ct7_toggle_replaces_tab: with a pane zoomed, the palette's toggle unzooms and shows the trail too", async () => {
+    await mountApp();
+    act(() => { window.dispatchEvent(new CustomEvent("toggle-zoom-pane")); });
+    expect(trailFrame()).toBeNull();
+    act(() => { window.dispatchEvent(new CustomEvent("open-code-trail")); });
+    expect(active().trailPanel).toBe("open");
+    await waitFor(() => expect(trailFrame()).toBeTruthy());
+    // Unzoomed now: the same key closes it, as on screen.
+    act(() => pressToggleTrail());
+    expect(active().trailPanel).toBe("closed");
   });
 });
 

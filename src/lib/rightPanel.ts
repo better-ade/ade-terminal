@@ -130,15 +130,17 @@ const activeTab = (): Tab | undefined => {
  * The palette's "Toggle Code trail", ⌘⇧E and the Changes panel's trail
  * button, on the active tab, by what is on screen: the trail showing →
  * "closed"; otherwise → "open" and every other panel closes. Nothing on a
- * tab that is not a terminal, and nothing while a pane is `zoomed` (App's
- * zoom): the frame is hidden there, so a toggle could only change state the
- * user can't see, or close a panel and leave the right side blank.
+ * tab that is not a terminal. While a pane is `zoomed` (App's zoom) the frame
+ * is hidden, so nothing is on screen: the toggle calls `unzoom` and shows the
+ * trail (owner, 2026-12-03); with no `unzoom` it does nothing.
  */
-export function toggleCodeTrail(zoomed = false): void {
+export function toggleCodeTrail(zoomed = false, unzoom?: () => void): void {
   const tab = activeTab();
-  if (zoomed || !isTerminalTab(tab)) return;
+  if (!isTerminalTab(tab)) return;
+  if (zoomed && !unzoom) return;
+  if (zoomed) unzoom!();
   const { setTrailPanel } = useTabStore.getState();
-  if (rightSideView(tab, useRightPanelStore.getState()) === "trail") {
+  if (!zoomed && rightSideView(tab, useRightPanelStore.getState()) === "trail") {
     setTrailPanel(tab.id, "closed");
     return;
   }
