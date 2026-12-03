@@ -1,7 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ChangedFile } from "../../lib/changes";
-import { bestTail, keepRanges, parseOpenPath, type TrailFile, type TrailFiles, type TrailRepos } from "../../lib/codeTrail";
+import {
+  bestTail, keepRanges, parseOpenPath, watchSessionLedger,
+  type LedgerFile, type SessionLedger, type TrailFile, type TrailFiles, type TrailRepos,
+} from "../../lib/codeTrail";
 import { containingRoot, type Repo } from "../../lib/relatedRepos";
 import { IS_MAC, matches, SHORTCUTS } from "../../lib/shortcuts";
 import { createTextSource, createTsSource, isTsPath, type TraceSource } from "../../lib/trace";
@@ -14,6 +17,7 @@ import { attachTrailLinks } from "./trailEditorLinks";
 import { useTabStore, type PreviewReveal } from "../../stores/tabStore";
 import { Centered, Status } from "../viewer/shared";
 import PopupDialog from "../ui/PopupDialog";
+import AgentStatusToggle from "../AgentStatusToggle";
 import RepoSections, { type TrailPick } from "./RepoSections";
 import TraceColumn, { type TraceAt } from "./TraceColumn";
 import type { PickedSymbol } from "../../lib/traceAction";
@@ -61,6 +65,11 @@ function lineCount(text: string): number {
  * Story CT8: the file's open action ("Pop out") shows it in a modal dialog
  * instead of a tab; the dialog's "Open in a tab" keeps the old path.
  *
+ * Story CT9 (`.ade/context/session-ledger.md`): given the tab's panes
+ * (`ptyIds`), the trail lists only the files their agent sessions edited,
+ * grouped by repository; the other changes sit behind "Other changes". With
+ * no session (Agent status off) it falls back to the folder view.
+ *
  * Story CT3: ⌘-click on a name or a path jumps; every open is a step of the
  * tab's history (← → and ⌥← ⌥→), shown as the one trail.
  *
@@ -71,8 +80,9 @@ function lineCount(text: string): number {
  * Story CT10: selected lines take a comment; the pending comments make one
  * prompt, sent to the terminal (typed, never submitted) or the scratchpad.
  */
-export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder: string }) {
+export default function CodeTrailTab({ tabId, folder, ptyIds }: { tabId: string; folder: string; ptyIds?: number[] }) {
   const [related, setRelated] = useState<TrailRepos | null>(null);
+  const [ledger, setLedger] = useState<SessionLedger | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [choices, setChoices] = useState<Choice[] | null>(null);
@@ -131,6 +141,19 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
     return () => { alive = false; };
   }, [tabId, folder]);
 
+  // Story CT9: the panes' sessions' edits, once the trail is open (the
+  // backend registers their repositories under this tab id).
+  const panes = ptyIds?.join(",") ?? null;
+  const isOpen = related !== null;
+  // A new tab starts blank; a pane change keeps the last ledger until the
+  // new watch answers, so the list doesn't blink.
+  useEffect(() => { setLedger(null); }, [tabId]);
+  useEffect(() => {
+    if (panes === null) { setLedger(null); return; }
+    if (!isOpen) return;
+    return watchSessionLedger(tabId, panes ? panes.split(",").map(Number) : [], setLedger);
+  }, [tabId, panes, isOpen]);
+
   const read = useCallback((pick: TrailPick) => {
     const id = ++asked.current;
     invoke<TrailFile>("trail_read", { tabId, root: pick.root, path: pick.path }).then(
@@ -176,7 +199,19 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
 
   const linked = related ? [...(related.own ? [related.own] : []), ...related.repos] : [];
   const added = related?.added ?? [];
-  const repos = [...linked, ...added];
+  // Ledger mode: a session is known. Until the first answer, nothing is listed.
+  const waiting = ptyIds !== undefined && ledger === null;
+  const byLedger = ledger && ledger.sessions > 0 ? ledger : null;
+  const ledgerRepos: Repo[] = byLedger ? byLedger.repos.map(({ root, name, branch }) => ({ root, name, branch })) : [];
+  const edited = useMemo(() => {
+    if (!byLedger) return undefined;
+    const m: Record<string, LedgerFile[]> = {};
+    for (const r of byLedger.repos) m[r.root] = r.files;
+    return m;
+  }, [byLedger]);
+  const repos = byLedger
+    ? [...ledgerRepos, ...[...linked, ...added].filter((r) => !ledgerRepos.some((l) => l.root === r.root))]
+    : [...linked, ...added];
   const reposRef = useRef(repos);
   reposRef.current = repos;
 
@@ -498,7 +533,33 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
         <div className="ct-tab__folder" title={folder}>{folder}</div>
         {openError && <Status>Can't open this folder: {openError}</Status>}
         {addError && <div className="ct-sec__note ct-add-error" role="alert">{addError}</div>}
-        {related && repos.length === 0 && (
+        {related && ledger?.error && (
+          <div className="ct-sec__note" role="alert">Can't list this session's edits: {ledger.error}</div>
+        )}
+        {related && ledger && !ledger.error && ledger.sessions === 0 && (
+          <div className="ct-sec__note ct-ledger-off">
+            <span>Turn on Agent status to see only this session's edits</span>
+            <AgentStatusToggle cwd={folder} />
+          </div>
+        )}
+        {related && byLedger && byLedger.repos.length === 0 && (
+          <div className="ct-sec__note">This session hasn't edited a file yet.</div>
+        )}
+        {related && byLedger && (
+          <RepoSections
+            repos={ledgerRepos}
+            edited={edited}
+            othersFrom={[...linked, ...added].map((r) => r.root)}
+            outside={byLedger.outside}
+            skipped={[]}
+            overflow={[]}
+            opened={notChanged}
+            selected={selected}
+            onOpen={open}
+            onStatus={onStatus}
+          />
+        )}
+        {related && !waiting && !byLedger && repos.length === 0 && (
           <Centered>
             <div className="ct-empty">
               <div>Not a git repository and no ACCESS.md</div>
@@ -506,7 +567,7 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
             </div>
           </Centered>
         )}
-        {related && repos.length > 0 && (
+        {related && !waiting && !byLedger && repos.length > 0 && (
           <RepoSections
             repos={linked}
             added={added}

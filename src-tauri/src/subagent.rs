@@ -237,7 +237,7 @@ fn step_event(file: &Path, step: CurrentStep) -> Option<SubagentEvent> {
 }
 
 /// The sub-agent transcripts of a session transcript (`<session>.jsonl`).
-fn subagent_transcripts(transcript: &Path) -> Vec<PathBuf> {
+pub(crate) fn subagent_transcripts(transcript: &Path) -> Vec<PathBuf> {
     let dir = transcript.with_extension("").join("subagents");
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     rd.flatten().map(|e| e.path()).filter(|p| is_subagent_transcript(p)).collect()
@@ -368,7 +368,7 @@ fn notified_task(v: &serde_json::Value) -> Option<(String, Option<String>)> {
 
 /// An agent id is a short run of letters, digits, `-` and `_`; it becomes part
 /// of a file name (`stale_background`), so nothing else is accepted.
-fn is_agent_id(id: &str) -> bool {
+pub(crate) fn is_agent_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 

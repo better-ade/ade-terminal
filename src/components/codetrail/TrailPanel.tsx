@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import CodeTrailTab from "./CodeTrailTab";
 import { claimKeyboard } from "../../lib/keyboardOwner";
+import { allTabPanes, useTabStore } from "../../stores/tabStore";
 
 /**
  * Story CT7: the Code trail docked on a terminal tab's right. Lazy: it, and
@@ -16,6 +17,13 @@ export default function TrailPanel({ tabId, folder, refused }: { tabId: string; 
   const drop = () => { release.current?.(); release.current = null; };
   // A tab switch remounts the list and drops its focused node with no blur: release then too.
   useEffect(() => drop, [tabId]);
+  // Story CT9: the tab's panes, whose agent sessions the trail lists. A key,
+  // so a store change elsewhere doesn't restart the ledger watch.
+  const paneKey = useTabStore((s) => {
+    const tab = s.tabs.find((t) => t.id === tabId);
+    return tab ? allTabPanes(tab).flatMap((p) => (p.ptyId === null ? [] : [p.ptyId])).join(",") : "";
+  });
+  const ptyIds = useMemo(() => (paneKey ? paneKey.split(",").map(Number) : []), [paneKey]);
   return (
     <div
       className="ct-panel"
@@ -24,7 +32,7 @@ export default function TrailPanel({ tabId, folder, refused }: { tabId: string; 
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) drop(); }}
     >
       {folder ? (
-        <CodeTrailTab key={tabId} tabId={tabId} folder={folder} />
+        <CodeTrailTab key={tabId} tabId={tabId} folder={folder} ptyIds={ptyIds} />
       ) : refused ? (
         <p className="ct-panel__note">Code trail is off for this folder</p>
       ) : null}

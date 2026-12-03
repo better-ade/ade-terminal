@@ -57,6 +57,26 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
   320 px (`useDragWidth` options `storageKey`, `initialFraction`, `keep`). Under 700 px the trail stacks (a container
   query on `.ct-panel`).
 
+## This session's edits (story CT9, `.ade/context/session-ledger.md`)
+
+- `TrailPanel` passes `CodeTrailTab` the tab's pane PTY ids (`ptyIds`, from `allTabPanes`); with them, once
+  `trail_open` answered, the tab runs `watchSessionLedger(tabId, ptyIds, onLedger)` and stops it on unmount. A
+  `CodeTrailTab` given no `ptyIds` (a saved `codetrail` tab) never asks and shows the folder view.
+- Until the first ledger arrives nothing is listed; a pane change keeps the last ledger until the new watch answers.
+  A failed watch: the folder view plus "Can't list this session's edits: <error>". `sessions === 0`: the folder view (below) plus "Turn on Agent
+  status to see only this session's edits" and `AgentStatusToggle({ cwd: folder })`.
+- Otherwise ledger mode: one section per ledger repository (no added sections, no Add repository…); each lists only
+  the session's files, a file with no diff left marked "edited, no uncommitted change"; "N edited files outside the
+  repositories the trail can read" when `outside > 0`; "This session hasn't edited a file yet." when there are none;
+  the rest of the linked and added repositories' changes behind a collapsed "Other changes in these repos (n)" (region
+  "Other changes"; none from a repository only the ledger brings in). Opened and Open path work as before (Open path
+  also searches the ledger repositories).
+- Registry: `TabRoots.ledger: LedgerRoots` (root -> the ledger's repo-relative files there), set by
+  `TrailRegistry::set_ledger(tabId, roots)` (each root is the canonical top level of a repository whose edited folder
+  passed `check_added(dir, home, false)`), searched by `access()` after the linked and added roots, kept by
+  `trail_open`, dropped by `trail_close`. A root the tab has only through the ledger is limited: `read` and
+  `diff_marks` accept only its ledger files and never a gitignored one; `files` lists those, uncached.
+
 ## The root registry (backend, `src-tauri/src/code_trail.rs`)
 
 `TrailRegistry` (managed state): tab id -> the canonical roots that tab may read. The webview never supplies a list of
