@@ -711,6 +711,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "FT2: needs a quiet fseventsd; run in CI with --ignored"]
     fn watch_file_reports_only_its_file() {
         let d = file_dir("only");
         let witness = Witness::new(&d);
@@ -753,6 +754,7 @@ mod tests {
     /// Either way a `removed` for the file must arrive; on macOS it comes
     /// only from reporting folder events as the file's removal.
     #[test]
+    #[ignore = "FT2: needs a quiet fseventsd; run in CI with --ignored"]
     fn watch_file_reports_the_folder_going() {
         let base = file_dir("going");
         let d = base.join("dist");
