@@ -326,6 +326,16 @@ export function __resetGpuForTests() {
   gpuFailures = 0;
 }
 
+/**
+ * Story CT10: whether the program in pane `paneId` has turned bracketed paste
+ * on (DECSET 2004), so pasted newlines are text, not Enter. Null when the
+ * pane has no terminal here.
+ */
+export function bracketedPasteOn(paneId: string): boolean | null {
+  const inst = instances.get(paneId);
+  return inst ? inst.term.modes.bracketedPasteMode : null;
+}
+
 /** Test seam: put an instance in the pane map. */
 export function __setInstanceForTests(paneId: string, inst: TerminalInstance) {
   instances.set(paneId, inst);
