@@ -120,6 +120,12 @@ impl Core {
         self.sessions.iter().filter(|((p, _), _)| *p == pty).map(|(_, s)| s.state()).max()
     }
 
+    /// Story CT9: the pane's live sessions, as (session id, cwd), for its
+    /// edit ledger (`.ade/context/session-ledger.md`).
+    pub fn pane_sessions(&self, pty: u32) -> Vec<(String, Option<String>)> {
+        self.sessions.iter().filter(|((p, _), _)| *p == pty).map(|((_, id), s)| (id.clone(), s.cwd.clone())).collect()
+    }
+
     /// Every pane with a live session, and its state.
     pub fn snapshot(&self) -> BTreeMap<u32, AgentState> {
         let mut out = BTreeMap::new();
@@ -649,6 +655,11 @@ impl AgentStatus {
         self.0.core.lock().unwrap().snapshot()
     }
 
+    /// Story CT9: `Core::pane_sessions` for the pane `pty`.
+    pub fn pane_sessions(&self, pty: u32) -> Vec<(String, Option<String>)> {
+        self.0.core.lock().unwrap_or_else(|e| e.into_inner()).pane_sessions(pty)
+    }
+
     #[cfg(test)]
     pub(crate) fn port(&self) -> u16 {
         *self.0.port.as_ref().unwrap()
@@ -859,6 +870,23 @@ mod tests {
 
     const P: u32 = 3;
     const S: &str = "s1";
+
+    /// Story CT9: the session ids (and cwd) of a pane's live sessions, for its
+    /// edit ledger; another pane's never, an ended one never.
+    #[test]
+    fn ct9_pane_sessions() {
+        let mut c = Core::default();
+        assert!(c.pane_sessions(P).is_empty());
+        c.apply(P, &HookEvent { cwd: Some("/w/a".into()), ..named("SessionStart", S) });
+        c.apply(P, &named("UserPromptSubmit", "s2"));
+        c.apply(9, &named("SessionStart", "other"));
+        assert_eq!(c.pane_sessions(P), vec![(S.to_string(), Some("/w/a".to_string())), ("s2".to_string(), None)]);
+        assert_eq!(c.pane_sessions(9), vec![("other".to_string(), None)]);
+        c.apply(P, &named("SessionEnd", "s2"));
+        assert_eq!(c.pane_sessions(P), vec![(S.to_string(), Some("/w/a".to_string()))]);
+        c.forget_pty(P);
+        assert!(c.pane_sessions(P).is_empty());
+    }
 
     fn working() -> Core {
         let mut c = Core::default();

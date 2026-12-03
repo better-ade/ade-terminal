@@ -5,8 +5,56 @@
  * right): the palette and the Changes panel only ask, with
  * OPEN_CODE_TRAIL_EVENT (`codeTrailOpen.ts`), and `lib/rightPanel.ts` answers.
  */
+import { invoke, Channel } from "@tauri-apps/api/core";
 import type { LineArea } from "./monacoHidden";
 import type { RelatedRepos, Repo } from "./relatedRepos";
+
+/** Story CT9: one file a session edited, repository-relative, with its first and last edit time. */
+export interface LedgerFile {
+  path: string;
+  first: string | null;
+  last: string | null;
+}
+
+/** A repository holding files the session edited. */
+export interface LedgerRepo extends Repo {
+  files: LedgerFile[];
+}
+
+/**
+ * `session_ledger_watch` (story CT9, `.ade/context/session-ledger.md`): the
+ * files the tab's agent sessions and their sub-agents edited. `sessions` 0:
+ * no session known for the tab's panes, so the trail shows the folder view.
+ */
+export interface SessionLedger {
+  sessions: number;
+  repos: LedgerRepo[];
+  outside: number;
+  /** Frontend only: the watch command failed, so there is no ledger. */
+  error?: string;
+}
+
+/**
+ * Streams the tab's session ledger: at once, then on each change. The trail
+ * must be open (`trail_open`) first. Returns the stop function.
+ */
+export function watchSessionLedger(tabId: string, ptyIds: number[], onLedger: (ledger: SessionLedger) => void): () => void {
+  let closed = false;
+  let id: number | null = null;
+  const channel = new Channel<SessionLedger>();
+  channel.onmessage = (ledger) => { if (!closed) onLedger(ledger); };
+  invoke<number>("session_ledger_watch", { tabId, ptyIds, onEvent: channel }).then(
+    (watchId) => {
+      if (closed) invoke("session_ledger_unwatch", { id: watchId }).catch(() => {});
+      else id = watchId;
+    },
+    (e) => { if (!closed) onLedger({ sessions: 0, repos: [], outside: 0, error: String(e) }); },
+  );
+  return () => {
+    closed = true;
+    if (id !== null) invoke("session_ledger_unwatch", { id }).catch(() => {});
+  };
+}
 
 /**
  * `trail_open` (story CT2): CT1's repositories, plus the added roots that

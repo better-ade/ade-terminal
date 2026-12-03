@@ -17,6 +17,7 @@ mod platform;
 mod hook_forward;
 mod pty;
 mod related_repos;
+mod session_ledger;
 mod ptysink;
 mod source;
 mod state;
@@ -518,6 +519,7 @@ pub fn run() {
         .manage(watcher::WatcherManager::new())
         .manage(code_trail::TrailRegistry::default())
         .manage(subagent::SubagentWatcherManager::new())
+        .manage(session_ledger::SessionLedgers::default())
         // Agent status's endpoint is listening before the first terminal is
         // created, so every PTY gets its variables (or none, if it can't).
         .setup(|app| {
@@ -575,6 +577,8 @@ pub fn run() {
             code_trail::trail_remove_repo,
             code_trail::trail_files,
             code_trail::trail_files_drop,
+            session_ledger::session_ledger_watch,
+            session_ledger::session_ledger_unwatch,
             contracts::contracts_detect,
             contracts::contracts_tools,
             contracts::contracts_exec,

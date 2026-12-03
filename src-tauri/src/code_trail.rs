@@ -94,6 +94,10 @@ struct TabRoots {
     born: u64,
     dropped: HashMap<PathBuf, u64>,
     removed: HashMap<PathBuf, u64>,
+    /// Story CT9: the repositories of the tab's session edit ledger: each
+    /// the top level of a folder that passed `check_added` (not exact);
+    /// replaced by the ledger watch, kept by a reopen.
+    ledger: Vec<PathBuf>,
 }
 
 impl TabRoots {
@@ -275,7 +279,7 @@ fn list_files(root: &Path, cap: usize) -> Result<TrailFiles, String> {
 /// `is_home_or_claude`, on the path as given, resolved, and its top level),
 /// in a git repository. Its top level, canonical. `exact`: the folder must be
 /// that top level itself (a restored root, so it can't grow to a parent).
-fn check_added(path: &Path, home: Option<&Path>, exact: bool) -> Result<PathBuf, String> {
+pub(crate) fn check_added(path: &Path, home: Option<&Path>, exact: bool) -> Result<PathBuf, String> {
     let shown = path.display();
     if home.is_none() {
         return Err(format!("Not added: {shown}: home is unknown, so it cannot be checked"));
@@ -355,6 +359,7 @@ impl TrailRegistry {
         if let Some(prev) = roots.remove(tab_id) {
             tab.dropped = prev.dropped;
             tab.removed = prev.removed;
+            tab.ledger = prev.ledger;
         }
         for (top, repo) in passed {
             if tab.removed.get(&top).is_some_and(|&at| at > ticket) {
@@ -376,6 +381,21 @@ impl TrailRegistry {
     /// Moves the clock on; called with `roots` locked.
     fn next(&self) -> u64 {
         self.tick.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Whether `tab_id` has an open trail.
+    pub fn is_open(&self, tab_id: &str) -> bool {
+        self.roots.lock().unwrap_or_else(|e| e.into_inner()).contains_key(tab_id)
+    }
+
+    /// Story CT9: replaces the tab's ledger repositories with `roots`, which
+    /// the caller has passed through `check_added` (exact). False, and nothing
+    /// registered, when the tab has no open trail.
+    pub fn set_ledger(&self, tab_id: &str, roots: Vec<PathBuf>) -> bool {
+        let mut all = self.roots.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(tab) = all.get_mut(tab_id) else { return false };
+        tab.ledger = roots;
+        true
     }
 
     pub fn close(&self, tab_id: &str) {
@@ -420,7 +440,7 @@ impl TrailRegistry {
         let roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
         roots
             .get(tab_id)
-            .and_then(|tab| tab.linked.iter().chain(tab.added.iter()).find(|r| r.as_os_str() == root))
+            .and_then(|tab| tab.linked.iter().chain(tab.added.iter()).chain(tab.ledger.iter()).find(|r| r.as_os_str() == root))
             .cloned()
             .ok_or_else(|| format!("Not a repository of this Code trail: {root}"))
     }
@@ -1370,5 +1390,34 @@ mod tests {
         assert!(reg.read("t", &own, "a.txt").is_ok());
         std::fs::remove_dir_all(dir).ok();
         std::fs::remove_dir_all(picked).ok();
+    }
+
+    /// Story CT9: a repository the session's ledger holds becomes readable for
+    /// the tab (registered by the ledger watch), only while the tab is open,
+    /// and survives a reopen; never on a closed or unknown tab.
+    #[test]
+    fn ct9_ledger_roots_readable() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("ct9-own");
+        let other = repo("ct9-other");
+        let reg = TrailRegistry::default();
+        assert!(!reg.set_ledger("t", vec![other.clone()]), "not open: nothing registered");
+        reg.open("t", &dir, &[], Some(&fh())).unwrap();
+        assert!(reg.is_open("t"));
+        assert!(reg.read("t", &s(&other), "a.txt").is_err(), "not before the ledger names it");
+        assert!(reg.set_ledger("t", vec![other.clone()]));
+        assert!(reg.read("t", &s(&other), "a.txt").is_ok());
+        assert!(reg.read("u", &s(&other), "a.txt").is_err(), "another tab");
+        reg.open("t", &dir, &[], Some(&fh())).unwrap();
+        assert!(reg.read("t", &s(&other), "a.txt").is_ok(), "kept by a reopen");
+        reg.set_ledger("t", vec![]);
+        assert!(reg.read("t", &s(&other), "a.txt").is_err(), "replaced, not added to");
+        reg.close("t");
+        assert!(!reg.is_open("t"));
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(other).ok();
     }
 }

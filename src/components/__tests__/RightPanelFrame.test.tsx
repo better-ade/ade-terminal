@@ -98,7 +98,8 @@ describe("ct7_plain_shell_empty (frame)", () => {
   it("ct7_plain_shell_empty: the toggle loads the trail for the tab's folder, with one trail_open", async () => {
     render(<RightPanelFrame zoomed={false} />);
     act(() => toggleCodeTrail());
-    await waitFor(() => expect(calls("trail_open")).toHaveLength(1));
+    // The file's first lazy load of the trail chunk: slow when the whole suite runs.
+    await waitFor(() => expect(calls("trail_open")).toHaveLength(1), { timeout: 5000 });
     expect(calls("trail_open")[0][1]).toMatchObject({ tabId: active().id, dir: "/p/app" });
     expect(screen.queryByText(EMPTY_TRAIL_MESSAGE)).toBeNull();
   });
