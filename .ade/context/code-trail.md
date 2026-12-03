@@ -179,7 +179,7 @@ type TrailHistory = { steps: TrailStep[]; at: number };   // at = -1 when empty;
   the oldest goes. Back, Forward and a trail step's click move `at` and push nothing.
 - Back / Forward: the toolbar's "History" group (← →) and ⌥← / ⌥→ (Alt+Left / Alt+Right off macOS) anywhere in the
   tab except a text input (caught before Monaco, which would move by word).
-- The trail (`section` "Trail", in `.ct-tab__main` until CT4's right column): one button per step, `symbol` or
+- The trail (`section` "Trail", last in the Trace column since story CT4): one button per step, `symbol` or
   `name:line`, the current one `aria-current="step"`; "Copy trail" copies `formatTrailSteps` (`repo/path:line`, one
   per line). TracePane's own trail is hidden here (`showTrail={false}`); one trail per tab.
 - **Links** (`src/components/codetrail/trailEditorLinks.ts`, `src/lib/trailLinks.ts`): ⌘-click (Ctrl-click off macOS)
@@ -194,3 +194,27 @@ type TrailHistory = { steps: TrailStep[]; at: number };   // at = -1 when empty;
   - Under the key, a name is underlined on hover, a path once it resolves (`.ct-link`).
 - The tab holds one root's TS project at a time (`acquireTsProject`, `.ade/context/trace.md` "Worker ownership"),
   released when it moves to another root or closes.
+
+## The Trace column (story CT4)
+
+`_bmad-output/initiative-light-db-source/CT4-trace-column-across-repos.md`. `src/components/codetrail/TraceColumn.tsx`.
+
+- The tab's right column (`aside` "Trace column", `.ct-trace`): CV2's TracePane (lazy, `showTrail={false}`), then
+  "In other repositories", then the Trail.
+- It traces a name from ⌥⇧H or the context menu's Trace in the tab's CodeView (`onTrace`), and after a ⌘-click name
+  jump that found a definition (the name clicked, at the click). The popped-out dialog's CodeView has no Trace.
+- **Root**: `containingRoot(<file's absolute path>, registered roots)` (the longest wins), else the file's section
+  root; `target.path` is relative to that root, and `changed` is that root's changed set from the sections.
+- A pane row opens `go({ root: trace.root, path }, { line })`: shown and a history step.
+- **In other repositories**: collapsed by default, and nothing runs while it is (or while the column is collapsed).
+  Opened, it runs `trace_grep({ root, name })` on every registered root but the traced one and those nested with it
+  either way (a root that holds the traced one, or sits inside it, is not listed: its matches would repeat the traced
+  repo's), again when the target changes. One `role="group"` per root, named by the repo; rows `path:line`, "text match" and the line, at most
+  `TRACE_MAX_ROWS` (200); a cut root says "Cut: showing the first 200 matches." (`role="status"`); a failed root
+  "Couldn't search <name>: <error>". A row is a history step marked text match.
+- **Width**: dragged by the left edge (`separator` "Resize Trace column", `useDragWidth`), 300 px default, clamped
+  200 to 600 px, saved under `ade-codetrail-trace-width` (localStorage, app-wide, in `PERSISTED_KEYS`). "Collapse
+  Trace column" leaves a strip with "Show Trace column"; a collapsed column doesn't mount the pane (no TS project
+  held). The collapse is not saved. Under the docked panel's 700 px container query the column stacks below.
+- The pane holds its own `acquireTsProject` reference beside the tab's (`.ade/context/trace.md` "Worker ownership").
+- `src/components/trace/` is in `docs/perf-budget.json` `mustBeLazy`.

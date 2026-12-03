@@ -15,6 +15,8 @@ import { useTabStore, type PreviewReveal } from "../../stores/tabStore";
 import { Centered, Status } from "../viewer/shared";
 import PopupDialog from "../ui/PopupDialog";
 import RepoSections, { type TrailPick } from "./RepoSections";
+import TraceColumn, { type TraceAt } from "./TraceColumn";
+import type { PickedSymbol } from "../../lib/traceAction";
 import "./CodeTrail.css";
 
 // Monaco stays out of this chunk until a file is opened.
@@ -58,6 +60,10 @@ function lineCount(text: string): number {
  *
  * Story CT3: ⌘-click on a name or a path jumps; every open is a step of the
  * tab's history (← → and ⌥← ⌥→), shown as the one trail.
+ *
+ * Story CT4: the right column traces a name (⌥⇧H, the context menu's Trace,
+ * or a ⌘-click jump) in the repository that holds its file, and holds the
+ * Trail.
  */
 export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder: string }) {
   const [related, setRelated] = useState<TrailRepos | null>(null);
@@ -96,6 +102,7 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
   historyRef.current = history;
   const [textMatch, setTextMatch] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [trace, setTrace] = useState<TraceAt | null>(null);
   const exists = useRef(new Map<string, Promise<boolean>>());
   const ts = useRef<{ root: string; source: Promise<TraceSource>; release: () => void } | null>(null);
   useEffect(() => () => {
@@ -302,6 +309,19 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
     return source;
   }, []);
 
+  /** Traces `name` at a place in `from`, in the registered repository that holds the file. */
+  const traceFrom = useCallback((from: TrailPick, name: string, line: number, column: number) => {
+    const abs = `${from.root}/${from.path}`;
+    const root = containingRoot(abs, reposRef.current.map((r) => r.root)) ?? from.root;
+    setTrace({ root, target: { name, path: abs.slice(root.length + 1), line, column } });
+  }, []);
+
+  /** ⌥⇧H or the context menu's Trace on the open file. */
+  const onTrace = useCallback((sym: PickedSymbol) => {
+    const from = selectedRef.current;
+    if (from) traceFrom(from, sym.name, sym.line, sym.column);
+  }, [traceFrom]);
+
   /** ⌘-click on a name: its definition (TS/JS exact, else text match); several are a choice. */
   const onName = useCallback(async (name: string, line: number, column: number) => {
     const from = selectedRef.current;
@@ -314,6 +334,7 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
       const defs = await source.definitions({ name, path: from.path, line, column });
       if (id !== resolving.current) return;
       if (defs.length === 0) return setPathNote(`No definition of ${name} found`);
+      traceFrom(from, name, line, column);
       const byText = defs[0].textMatch;
       if (defs.length === 1) return go({ root: from.root, path: defs[0].path }, { line: defs[0].line }, undefined, name, byText);
       const repo = reposRef.current.find((r) => r.root === from.root)?.name ?? from.root;
@@ -323,7 +344,7 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
     } catch (err) {
       if (id === resolving.current) setPathNote(String(err));
     }
-  }, [go, tsSource]);
+  }, [go, tsSource, traceFrom]);
 
   /** ⌘-click on a path: where it resolves; a location that doesn't falls back to Open path. */
   const onPath = useCallback(async (link: PathLink) => {
@@ -534,12 +555,23 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
                 marks={file.marks}
                 foldTo={foldTo}
                 links={links}
+                onTrace={onTrace}
                 reveal={reveal}
                 onRevealed={(n) => setReveal((r) => (r && r.nonce === n ? null : r))}
               />
             </Suspense>
           )}
         </div>
+      </div>
+      <TraceColumn
+        trace={trace}
+        // Roots nested with the traced one either way would repeat its matches.
+        others={trace ? repos.filter((r) => !containingRoot(trace.root, [r.root]) && !containingRoot(r.root, [trace.root])) : repos}
+        changed={trace ? changedByRoot[trace.root] : undefined}
+        onOpen={(path, line) => { if (trace) go({ root: trace.root, path }, { line }); }}
+        onOpenOther={(root, path, line) => go({ root, path }, { line }, undefined, undefined, true)}
+        onClose={() => setTrace(null)}
+      >
         {history.steps.length > 0 && (
           <section className="ct-trail" aria-label="Trail">
             <div className="ct-trail__head">
@@ -558,7 +590,7 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
             </ol>
           </section>
         )}
-      </div>
+      </TraceColumn>
       {popped && selected && file && (
         <PopupDialog
           title={<span title={`${selected.root}/${selected.path}`}>{selected.path}</span>}
