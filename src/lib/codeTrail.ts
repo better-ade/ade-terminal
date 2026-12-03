@@ -1,11 +1,10 @@
 /**
- * Code trail (story CT1, `.ade/context/code-trail.md`): a tab of a folder's
+ * Code trail (story CT1, `.ade/context/code-trail.md`): a folder's
  * repositories, each file read whole with its changes against HEAD marked.
- * Loaded lazily, with the tab: the palette and the Changes panel only ask,
- * with OPEN_CODE_TRAIL_EVENT (`codeTrailOpen.ts`).
+ * Loaded lazily, with the trail (story CT7 docks it on a terminal tab's
+ * right): the palette and the Changes panel only ask, with
+ * OPEN_CODE_TRAIL_EVENT (`codeTrailOpen.ts`), and `lib/rightPanel.ts` answers.
  */
-import { invoke } from "@tauri-apps/api/core";
-import { useTabStore } from "../stores/tabStore";
 import type { LineArea } from "./monacoHidden";
 import type { RelatedRepos, Repo } from "./relatedRepos";
 
@@ -104,29 +103,6 @@ export const NO_MARKS: Marks = { added: [], changed: [], removedAfter: [], delet
 
 /** Lines of context kept around a change in "Changes only". */
 export const CONTEXT_LINES = 1;
-
-function notify(body: string) {
-  window.dispatchEvent(new CustomEvent("agent-notification", { detail: { title: "Code trail", body } }));
-}
-
-/** Opens (or focuses) the Code trail of `cwd`, the active pane's folder. */
-export async function openCodeTrail(cwd: string | null): Promise<void> {
-  if (!cwd) {
-    notify("No folder to trace: open a terminal in a folder first.");
-    return;
-  }
-  try {
-    const folder = await invoke<string>("canonical_dir", { dir: cwd });
-    useTabStore.getState().addCodeTrailTab(folder || cwd);
-  } catch (err) {
-    notify(`Could not open this folder: ${err}`);
-  }
-}
-
-/** Drops the tab's registered roots. */
-export function closeTrail(tabId: string): void {
-  invoke("trail_close", { tabId }).catch(() => {});
-}
 
 type Decoration = {
   range: LineArea;

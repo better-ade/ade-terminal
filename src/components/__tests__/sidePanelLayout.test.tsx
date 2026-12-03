@@ -52,3 +52,27 @@ describe("side panels with file browser and Preview both open", () => {
     expect(total).toBeLessThanOrEqual(DEFAULT_WINDOW);
   });
 });
+
+/**
+ * Story CT7 (ADR 0033): the Code trail frame takes the right side when no
+ * other panel is open, so the right side holds one panel at a time: the
+ * frame or Preview, never both. The file browser, the larger of the two
+ * minimums and the terminal area fit the default window.
+ */
+describe("side panels with file browser and the Code trail frame open", () => {
+  it("lets the frame shrink to a stated minimum, and fits the default window", async () => {
+    const { useTabStore } = await import("../../stores/tabStore");
+    const { default: RightPanelFrame } = await import("../RightPanelFrame");
+    useTabStore.setState({ tabs: [], activeTabId: "" });
+    useTabStore.getState().addTab();
+    const { container: fb } = render(<FileBrowser />);
+    const { container: fr } = render(<RightPanelFrame zoomed={false} />);
+    const { container: pv } = render(<PreviewPanel onClose={vi.fn()} />);
+    const frame = outer(fr);
+    expect(frame.getAttribute("aria-label")).toBe("Code trail");
+    expect(frame.style.flexShrink).toBe("1");
+    expect(parseFloat(frame.style.minWidth)).toBeGreaterThan(0);
+    const right = Math.max(parseFloat(frame.style.minWidth), parseFloat(outer(pv).style.minWidth));
+    expect(terminalMinWidth() + parseFloat(outer(fb).style.minWidth) + right).toBeLessThanOrEqual(DEFAULT_WINDOW);
+  });
+});

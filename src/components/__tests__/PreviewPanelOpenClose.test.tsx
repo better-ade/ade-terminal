@@ -13,6 +13,7 @@ import { stub } from "../editor/__tests__/monacoStub";
 import PreviewPanel from "../PreviewPanel";
 import { useTabStore } from "../../stores/tabStore";
 import { usePreviewPanel } from "../../lib/previewFocus";
+import { useRightPanelStore } from "../../lib/rightPanel";
 
 /** What App does with the hook: the panel is mounted only while open. */
 let api: ReturnType<typeof usePreviewPanel>;
@@ -26,6 +27,8 @@ let term: HTMLTextAreaElement;
 
 beforeEach(() => {
   stub.reset();
+  // Story CT7: the panel's state is app-wide, in the store.
+  useRightPanelStore.setState({ changes: false, preview: false, artifact: false, focusRequest: 0 });
   useTabStore.setState({ tabs: [], activeTabId: "" });
   useTabStore.getState().addTab();
   term = document.createElement("textarea");

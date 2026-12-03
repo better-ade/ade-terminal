@@ -67,5 +67,8 @@ nothing in it writes to the repository, the index or the working tree.
   - The first load of a repository is the baseline.
   - A file is marked when its `signature` differs from the one recorded when it was last opened or in sight.
 - Opening the panel: the toolbar button, the palette entry, `⌘⇧C` (`SHORTCUTS.changes`), or the window event
-  `toggle-changes`.
+  `toggle-changes`. Its open flag lives in `useRightPanelStore` (`src/lib/rightPanel.ts`, story CT7, ADR 0033):
+  opening it closes Preview and Artifact and hides the Code trail panel (its `trailPanel` is not written).
+- The header's "Code trail" button (`requestCodeTrail()`) **toggles** the active terminal tab's docked trail
+  (`toggleCodeTrail()`); with the trail shown, Changes is closed first, so the trail replaces it.
 - `.cv-body` holds the diff, with story CV2's Trace pane under `.cv-diff` (`.ade/context/trace.md`).

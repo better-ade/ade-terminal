@@ -33,6 +33,7 @@ const PERSISTED_KEYS = new Set([
   "ade-recent-projects", // the New tab dialog's recent list
   "ade-changes-view", // the Changes panel's Inline / Side by side (story CV1)
   "ade-changes-list-split", // the Changes panel's file list / diff divider (story CV6)
+  "ade-trail-panel-width", // the Code trail panel's width, app-wide (story CT7)
   "ade-artifact-tabs", // the Artifact panel's tab URLs (story AV1)
 ]);
 

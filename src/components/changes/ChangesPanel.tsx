@@ -342,7 +342,7 @@ export default function ChangesPanel({ cwd, onClose }: ChangesPanelProps) {
         <span className="cv-title">Changes</span>
         <span className="cv-live" data-live={live} title={live ? "Live: follows the working tree" : "Not watching"}>Live</span>
         <div className="cv-spacer" />
-        <button type="button" className="cv-trail-btn" onClick={requestCodeTrail} title="Open Code trail: every repository's changes, each file whole">
+        <button type="button" className="cv-trail-btn" onClick={requestCodeTrail} title="Toggle Code trail: every repository's changes, each file whole">
           Code trail
         </button>
         <div className="cv-toggle" role="group" aria-label="Diff layout">

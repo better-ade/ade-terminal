@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { invoke } from "@tauri-apps/api/core";
 import { usePaneCwd } from "./paneMetaStore";
 
 export type SplitDirection = "horizontal" | "vertical";
@@ -59,10 +60,24 @@ export interface Tab {
   contractsRoot?: string;
   /** Project root of a source view tab (story SV1). */
   sourceRoot?: string;
-  /** Folder of a Code trail tab (story CT1): the pane's cwd, canonical. */
+  /**
+   * Folder of a Code trail: a `codetrail` tab's (story CT1), or a terminal
+   * tab's right-hand trail (story CT7). The pane's cwd, canonical; once set it
+   * stays fixed.
+   */
   trailFolder?: string;
-  /** Repositories added to a Code trail tab (story CT2), re-validated on restore. */
+  /** Repositories added to a Code trail (story CT2), re-validated on restore. */
   trailAdded?: string[];
+  /**
+   * A terminal tab's Code trail panel (story CT7, rules in lib/rightPanel.ts):
+   * unset shows the empty message, "open" the trail; "closed" (the user hid
+   * the trail) and "dismissed" (the user closed the empty message) show
+   * nothing. Only the toggle and the panel's Close button write it, and an
+   * agent start opens it from unset or "dismissed".
+   */
+  trailPanel?: TrailPanelState;
+  /** The tab's folder is one Code trail refuses (home, `/`, `~/.claude*`); resolved again later. */
+  trailFolderRefused?: boolean;
   browserUrl?: string;
   editorFilePath?: string;
   /**
@@ -140,8 +155,24 @@ export interface PreviewReveal {
 
 let revealNonce = 0;
 
+export type TrailPanelState = "open" | "closed" | "dismissed";
+
+const TRAIL_PANEL_STATES = new Set<unknown>(["open", "closed", "dismissed"]);
+
+/** The Code trail fields a terminal tab keeps across save/load and ⌘⇧T (story CT7). */
+type TrailFields = Pick<Tab, "trailPanel" | "trailFolder" | "trailFolderRefused" | "trailAdded">;
+
+function trailFields(t: TrailFields): TrailFields {
+  const out: TrailFields = {};
+  if (TRAIL_PANEL_STATES.has(t.trailPanel)) out.trailPanel = t.trailPanel;
+  if (typeof t.trailFolder === "string" && t.trailFolder) out.trailFolder = t.trailFolder;
+  if (t.trailFolderRefused === true) out.trailFolderRefused = true;
+  if (Array.isArray(t.trailAdded)) out.trailAdded = t.trailAdded.filter((r): r is string => typeof r === "string");
+  return out;
+}
+
 /** What reopening a closed terminal tab brings back. */
-export interface ClosedTab {
+export interface ClosedTab extends TrailFields {
   name: string;
   cwd: string | null;
   color?: string;
@@ -166,6 +197,13 @@ interface TabStore {
   addCodeTrailTab: (folder: string) => string;
   /** The roots added to a Code trail tab, saved with it (story CT2). */
   setTrailAdded: (id: string, roots: string[]) => void;
+  /** A terminal tab's Code trail panel state (story CT7). */
+  setTrailPanel: (id: string, state: TrailPanelState) => void;
+  /**
+   * A terminal tab's resolved trail folder (story CT7): a folder clears the
+   * refused flag; null leaves the folder unset, refused or failed.
+   */
+  setTrailFolder: (id: string, folder: string | null, refused?: boolean) => void;
   addEditorTab: (filePath: string) => string;
   closeTab: (id: string) => void;
   setActiveTab: (id: string) => void;
@@ -416,6 +454,15 @@ export const useTabStore = create<TabStore>((set, get) => {
       openTab({ name: `Trail: ${folder.split("/").pop() || folder}`, type: "codetrail", trailFolder: folder }),
     setTrailAdded: (id, roots) =>
       set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, trailAdded: roots } : t)) })),
+    setTrailPanel: (id, trailPanel) =>
+      set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, trailPanel } : t)) })),
+    setTrailFolder: (id, folder, refused = false) =>
+      set((s) => ({
+        tabs: s.tabs.map((t) => {
+          if (t.id !== id) return t;
+          return folder ? { ...t, trailFolder: folder, trailFolderRefused: false } : { ...t, trailFolderRefused: refused };
+        }),
+      })),
 
     addEditorTab: (filePath) =>
       focusExisting((t) => t.type === "editor" && t.editorFilePath === filePath) ??
@@ -429,7 +476,7 @@ export const useTabStore = create<TabStore>((set, get) => {
         const own = ownView(tab);
         const pane = findAllPanes(own.root).find((p) => p.id === own.activePaneId) ?? findAllPanes(own.root)[0];
         const cwd = (pane && usePaneCwd.getState().cwds[pane.id]) || pane?.savedCwd || pane?.initialCwd || null;
-        const closed = [...state.closedTabs, { name: tab.name, cwd, color: tab.color }].slice(-MAX_CLOSED);
+        const closed = [...state.closedTabs, { name: tab.name, cwd, color: tab.color, ...trailFields(tab) }].slice(-MAX_CLOSED);
         set({ closedTabs: closed });
       }
       if (tab) {
@@ -437,8 +484,12 @@ export const useTabStore = create<TabStore>((set, get) => {
         import("../hooks/useTerminal").then(({ destroyInstance }) => {
           for (const pane of allTabPanes(tab)) destroyInstance(pane.id, pane.ptyId);
         });
-        // Its readable roots go with it (lazily: Code trail's code loads with its tab).
-        if (tab.type === "codetrail") import("../lib/codeTrail").then(({ closeTrail }) => closeTrail(tab.id));
+        // Its Code trail's readable roots go with it (story CT7: a terminal
+        // tab's right panel, or an old codetrail tab). Called directly: importing
+        // lib/codeTrail would load Code trail's chunk.
+        if (!tab.type || tab.type === "terminal" || tab.type === "codetrail") {
+          invoke("trail_close", { tabId: tab.id }).catch(() => {});
+        }
       }
       const idx = state.tabs.findIndex((t) => t.id === id);
       const newTabs = state.tabs.filter((t) => t.id !== id);
@@ -479,7 +530,7 @@ export const useTabStore = create<TabStore>((set, get) => {
       const last = closed[closed.length - 1];
       if (!last) return;
       set({ closedTabs: closed.slice(0, -1) });
-      openTab({ name: last.name, color: last.color }, createDefaultPane(last.cwd ?? undefined));
+      openTab({ name: last.name, color: last.color, ...trailFields(last) }, createDefaultPane(last.cwd ?? undefined));
     },
 
     sortTabsBy: (key) =>
@@ -670,6 +721,8 @@ interface SavedTab {
   sourceRoot?: string;
   trailFolder?: string;
   trailAdded?: string[];
+  trailPanel?: string;
+  trailFolderRefused?: boolean;
   color?: string;
   /** Only for a tab with sub-terminals, in viewOrder; absent otherwise. */
   subViews?: SavedView[];
@@ -786,6 +839,8 @@ async function saveSession(): Promise<void> {
       root: serializePaneNode(own.root, paneData),
       activePaneId: own.activePaneId,
       color: tab.color,
+      // Story CT7: the tab's Code trail panel.
+      ...trailFields(tab),
     };
     // A tab with one view writes exactly what it wrote before sub-terminals.
     if (tab.viewOrder.length > 1) {
@@ -916,8 +971,7 @@ function loadSession(): boolean {
         previewPath: saved.previewPath,
         contractsRoot: saved.contractsRoot,
         sourceRoot: saved.sourceRoot,
-        trailFolder: saved.trailFolder,
-        trailAdded: saved.trailAdded,
+        ...trailFields(saved as TrailFields),
         color: saved.color,
       };
     });
