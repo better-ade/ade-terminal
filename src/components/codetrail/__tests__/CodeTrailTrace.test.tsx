@@ -51,7 +51,8 @@ vi.mock("../../../hooks/useTerminal", () => ({
 Element.prototype.scrollIntoView = vi.fn();
 
 import { invoke } from "@tauri-apps/api/core";
-import { stub, type FakeEditor } from "../../editor/__tests__/monacoStub";
+import { stub, mouseAt, type FakeEditor } from "../../editor/__tests__/monacoStub";
+import { IS_MAC } from "../../../lib/shortcuts";
 import CodeTrailTab from "../CodeTrailTab";
 import { useTabStore } from "../../../stores/tabStore";
 import type { TrailRepos } from "../../../lib/codeTrail";
@@ -269,6 +270,75 @@ describe("tc_other_repos", () => {
     await waitFor(() => expect(within(column()).getByRole("region", { name: "Trace" })).toBeTruthy());
     expect(within(column()).queryByRole("group", { name: "api" })).toBeNull();
     expect(calls("trace_grep")).toHaveLength(0);
+  });
+});
+
+describe("tc_other_repos_nested", () => {
+  it("a registered root that holds the traced one (or sits inside it) isn't listed: its matches would repeat the traced repo's", async () => {
+    h.handlers.trail_open = async () => ({
+      ...OPENED, own: { root: HUB, name: "hub", branch: "main" },
+      repos: [{ root: API, name: "api", branch: "dev" }, { root: WEB, name: "web", branch: "main" }],
+    });
+    changedIn[HUB] = ["api/src-tauri/src/main.rs"];
+    render(<CodeTrailTab tabId="t1" folder={HUB} />);
+    const hub = await screen.findByRole("region", { name: "hub" });
+    fireEvent.click(await within(hub).findByTitle("api/src-tauri/src/main.rs"));
+    await waitFor(() => expect(last()?.getValue()).toBe(DISK[HUB]["api/src-tauri/src/main.rs"]));
+    await waitFor(() => expect(last().actions.length).toBeGreaterThan(0));
+    traceAt(last(), where(HUB, "api/src-tauri/src/main.rs", "read_changes"));
+    await within(column()).findByRole("region", { name: "Trace" });
+
+    fireEvent.click(within(column()).getByRole("button", { name: /In other repositories/ }));
+    await within(column()).findByRole("group", { name: "web" });
+    expect(within(column()).queryByRole("group", { name: "hub" })).toBeNull();
+    expect(within(column()).queryByRole("group", { name: "api" })).toBeNull();
+    const roots = calls("trace_grep").map((c) => (c[1] as { root: string }).root);
+    expect(roots).toContain(WEB);
+    expect(roots).not.toContain(HUB);
+  });
+});
+
+describe("tc_other_repo_error", () => {
+  it("a root whose search fails says so; the other roots still list their rows", async () => {
+    const grep = h.handlers.trace_grep;
+    h.handlers.trace_grep = async (args) => {
+      if (args.root === WEB) throw new Error("git grep failed");
+      return grep(args);
+    };
+    const ed = await openFile(APP, "src/components/BinaryView.tsx");
+    traceAt(ed, where(APP, "src/components/BinaryView.tsx", "viewerKind(path)"));
+    await within(column()).findByRole("region", { name: "Trace" });
+    fireEvent.click(within(column()).getByRole("button", { name: /In other repositories/ }));
+    const web = await within(column()).findByRole("group", { name: "web" });
+    await waitFor(() => expect(within(web).getByRole("status").textContent).toMatch(/Couldn't search web: .*git grep failed/));
+    expect(within(web).queryByRole("button")).toBeNull();
+    const api = await within(column()).findByRole("group", { name: "api" });
+    await within(api).findByText("src-tauri/src/main.rs:2");
+    expect(within(api).getByText("src-tauri/src/git.rs:1")).toBeTruthy();
+  });
+});
+
+describe("tc_cmd_click_traces", () => {
+  const MOD = IS_MAC ? { metaKey: true } : { ctrlKey: true };
+  const cmdClick = async (ed: FakeEditor, p: { lineNumber: number; column: number }) => {
+    await waitFor(() => expect((ed as unknown as { listeners: Record<string, unknown[]> }).listeners.onMouseDown?.length ?? 0).toBeGreaterThan(0));
+    act(() => { ed.fire("onMouseDown", mouseAt(p.lineNumber, p.column + 1, MOD)); });
+  };
+
+  it("a ⌘-click on a name with a definition traces that name in the column", async () => {
+    const ed = await openFile(APP, "src/components/BinaryView.tsx");
+    await cmdClick(ed, where(APP, "src/components/BinaryView.tsx", "viewerKind(path)"));
+    await waitFor(() => expect(shownPath()).toBe(`${APP}/src/lib/viewerKind.ts`));
+    const pane = await within(column()).findByRole("region", { name: "Trace" });
+    expect(within(pane).getByText("viewerKind", { selector: "code" })).toBeTruthy();
+    await within(pane).findByText("BinaryView()");
+  });
+
+  it("a ⌘-click on a name with no definition traces nothing", async () => {
+    const ed = await openFile(API, "src-tauri/src/main.rs");
+    await cmdClick(ed, where(API, "src-tauri/src/main.rs", "main"));
+    await screen.findByText("No definition of main found");
+    expect(within(column()).queryByRole("region", { name: "Trace" })).toBeNull();
   });
 });
 

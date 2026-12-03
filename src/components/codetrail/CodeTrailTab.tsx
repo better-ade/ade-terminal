@@ -565,7 +565,8 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
       </div>
       <TraceColumn
         trace={trace}
-        others={repos.filter((r) => r.root !== trace?.root)}
+        // Roots nested with the traced one either way would repeat its matches.
+        others={trace ? repos.filter((r) => !containingRoot(trace.root, [r.root]) && !containingRoot(r.root, [trace.root])) : repos}
         changed={trace ? changedByRoot[trace.root] : undefined}
         onOpen={(path, line) => { if (trace) go({ root: trace.root, path }, { line }); }}
         onOpenOther={(root, path, line) => go({ root, path }, { line }, undefined, undefined, true)}

@@ -207,8 +207,9 @@ type TrailHistory = { steps: TrailStep[]; at: number };   // at = -1 when empty;
   root; `target.path` is relative to that root, and `changed` is that root's changed set from the sections.
 - A pane row opens `go({ root: trace.root, path }, { line })`: shown and a history step.
 - **In other repositories**: collapsed by default, and nothing runs while it is (or while the column is collapsed).
-  Opened, it runs `trace_grep({ root, name })` on every registered root but the traced one, again when the target
-  changes. One `role="group"` per root, named by the repo; rows `path:line`, "text match" and the line, at most
+  Opened, it runs `trace_grep({ root, name })` on every registered root but the traced one and those nested with it
+  either way (a root that holds the traced one, or sits inside it, is not listed: its matches would repeat the traced
+  repo's), again when the target changes. One `role="group"` per root, named by the repo; rows `path:line`, "text match" and the line, at most
   `TRACE_MAX_ROWS` (200); a cut root says "Cut: showing the first 200 matches." (`role="status"`); a failed root
   "Couldn't search <name>: <error>". A row is a history step marked text match.
 - **Width**: dragged by the left edge (`separator` "Resize Trace column", `useDragWidth`), 300 px default, clamped
