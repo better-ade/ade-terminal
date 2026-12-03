@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   createTextSource, createTsSource, formatTrail, isTsPath, TRACE_MAX_ROWS,
@@ -19,6 +19,11 @@ export interface TracePaneProps {
   target: TraceTarget;
   /** Paths (relative to `root`) the Changes panel lists; without it the pane asks `changes_status`. */
   changed?: ReadonlySet<string>;
+  /**
+   * Shows the pane's own trail (default). The Code trail tab hides it: its
+   * history is the one trail there (story CT3).
+   */
+  showTrail?: boolean;
   onOpen: (path: string, line: number) => void;
   onClose: () => void;
 }
@@ -46,7 +51,7 @@ async function changedUnder(root: string): Promise<Set<string>> {
   return out;
 }
 
-export default function TracePane({ root, target, changed, onOpen, onClose }: TracePaneProps) {
+export default function TracePane({ root, target, changed, showTrail = true, onOpen, onClose }: TracePaneProps) {
   const [mode, setMode] = useState<TraceMode>("callers");
   const [source, setSource] = useState<TraceSource | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
@@ -57,32 +62,40 @@ export default function TracePane({ root, target, changed, onOpen, onClose }: Tr
   const [trailEnd, setTrailEnd] = useState(ROOT);
   const [ownChanged, setOwnChanged] = useState<ReadonlySet<string>>(new Set());
   const [copied, setCopied] = useState(false);
-  const usedTs = useRef(false);
   const ts = isTsPath(target.path);
 
   // The source: the TypeScript project for TS and JS, text matches otherwise.
+  // The pane holds its root's project while it shows it, and releases only
+  // its own reference when it closes or moves on (`.ade/context/trace.md`).
   useEffect(() => {
     let stale = false;
+    let release: (() => void) | null = null;
     setSource(null);
     setSourceError(null);
     if (!ts) {
       setSource(createTextSource(root));
       return;
     }
-    usedTs.current = true;
     import("../../lib/traceWorker")
-      .then((m) => m.loadTsProject(root))
+      .then((m) => {
+        const handle = m.acquireTsProject(root);
+        if (stale) {
+          handle.release();
+          handle.project.catch(() => {});
+          return null;
+        }
+        release = handle.release;
+        return handle.project;
+      })
       .then(
-        (project) => { if (!stale) setSource(createTsSource(project, root)); },
+        (project) => { if (!stale && project) setSource(createTsSource(project, root)); },
         (e) => { if (!stale) setSourceError(String(e)); },
       );
-    return () => { stale = true; };
+    return () => {
+      stale = true;
+      release?.();
+    };
   }, [root, target, ts]);
-
-  // Closing the pane ends the TypeScript worker.
-  useEffect(() => () => {
-    if (usedTs.current) import("../../lib/traceWorker").then((m) => m.disposeTsProject(), () => {});
-  }, []);
 
   // The source tab has no list of changed files: ask for one.
   useEffect(() => {
@@ -222,7 +235,7 @@ export default function TracePane({ root, target, changed, onOpen, onClose }: Tr
         <button type="button" className="tr-close" aria-label="Close Trace" onClick={onClose}>✕</button>
       </header>
 
-      <div className="tr-trail" aria-label="Trail">
+      {showTrail && <div className="tr-trail" aria-label="Trail">
         {trail.map((step, i) => (
           <span key={step.id} className="tr-step">
             {i > 0 && <span className="tr-arrow">{mode === "callers" ? "←" : "→"}</span>}
@@ -233,7 +246,7 @@ export default function TracePane({ root, target, changed, onOpen, onClose }: Tr
         ))}
         <span className="tr-spacer" />
         <button type="button" className="tr-copy" onClick={copyTrail}>{copied ? "Copied" : "Copy trail"}</button>
-      </div>
+      </div>}
 
       <div className="tr-scroll">
         {sourceError && <div className="tr-notice" role="status">Couldn't load the TypeScript project: {sourceError}</div>}

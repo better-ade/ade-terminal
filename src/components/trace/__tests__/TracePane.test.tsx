@@ -14,6 +14,7 @@ type Handler = (args: Record<string, unknown>) => unknown;
 const h = vi.hoisted(() => ({
   handlers: {} as Record<string, Handler>,
   diffMounts: [] as ((ed: unknown, monaco: unknown) => void)[],
+  released: [] as string[],
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -26,8 +27,10 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("../../../lib/traceWorker", async () => {
   const { tsProject, FIXTURE } = await import("../../../lib/__tests__/traceFixture");
   return {
-    loadTsProject: vi.fn(async (root: string) => tsProject(FIXTURE, root)),
-    disposeTsProject: vi.fn(),
+    acquireTsProject: vi.fn((root: string) => ({
+      project: Promise.resolve(tsProject(FIXTURE, root)),
+      release: vi.fn(() => { h.released.push(root); }),
+    })),
   };
 });
 vi.mock("@monaco-editor/react", () => ({
@@ -44,7 +47,7 @@ import { invoke } from "@tauri-apps/api/core";
 import TracePane from "../TracePane";
 import ChangesPanel from "../../changes/ChangesPanel";
 import { openFileFromTerminal } from "../../../lib/openFile";
-import { disposeTsProject } from "../../../lib/traceWorker";
+import { acquireTsProject } from "../../../lib/traceWorker";
 import { at, ROOT } from "../../../lib/__tests__/traceFixture";
 
 const target = (path: string, needle: string, nth = 0) => ({ name: needle, path, ...at(path, needle, nth) });
@@ -56,6 +59,7 @@ beforeEach(() => {
   vi.mocked(invoke).mockClear();
   vi.mocked(openFileFromTerminal).mockClear();
   h.diffMounts = [];
+  h.released = [];
   h.handlers = { changes_status: () => null };
 });
 afterEach(() => cleanup());
@@ -66,9 +70,9 @@ describe("tr_follow_up", () => {
   // 1 s wait for the first callers in a loaded full `npm test`. Answering
   // one query here leaves each test the work it is about.
   beforeAll(async () => {
-    const { loadTsProject } = await import("../../../lib/traceWorker");
+    const { acquireTsProject } = await import("../../../lib/traceWorker");
     const { createTsSource } = await import("../../../lib/trace");
-    await createTsSource(await loadTsProject(ROOT), ROOT).callers(VIEWER_KIND());
+    await createTsSource(await acquireTsProject(ROOT).project, ROOT).callers(VIEWER_KIND());
   });
 
   it("expanding a caller lists that caller's callers; the trail shows the path and a step goes back to it", async () => {
@@ -99,7 +103,7 @@ describe("tr_follow_up", () => {
     expect(trail()).toEqual(["viewerKind"]);
   });
 
-  it("copies the trail as text, opens a clicked row at its line, and ends the worker on close", async () => {
+  it("copies the trail as text, opens a clicked row at its line, and releases its project on close", async () => {
     const writeText = vi.fn(async () => {});
     Object.assign(navigator, { clipboard: { writeText } });
     const onOpen = vi.fn();
@@ -115,7 +119,36 @@ describe("tr_follow_up", () => {
     expect(onOpen).toHaveBeenLastCalledWith("src/lib/viewerKind.ts", 3);
 
     unmount();
-    await waitFor(() => expect(disposeTsProject).toHaveBeenCalled());
+    await waitFor(() => expect(h.released).toEqual([ROOT]));
+  });
+});
+
+describe("ln_worker_refcount (the pane's part)", () => {
+  it("each pane holds its own reference and closing it releases only that one", async () => {
+    vi.mocked(acquireTsProject).mockClear();
+    const a = render(<TracePane root={ROOT} target={VIEWER_KIND()} changed={new Set()} onOpen={vi.fn()} onClose={vi.fn()} />);
+    await waitFor(() => expect(acquireTsProject).toHaveBeenCalledTimes(1));
+    const b = render(<TracePane root={ROOT} target={VIEWER_KIND()} changed={new Set()} onOpen={vi.fn()} onClose={vi.fn()} />);
+    await waitFor(() => expect(acquireTsProject).toHaveBeenCalledTimes(2));
+    a.unmount();
+    await waitFor(() => expect(h.released).toEqual([ROOT]));
+    const [, second] = vi.mocked(acquireTsProject).mock.results.map((r) => r.value as { release: ReturnType<typeof vi.fn> });
+    expect(second.release).not.toHaveBeenCalled();
+    b.unmount();
+    await waitFor(() => expect(h.released).toEqual([ROOT, ROOT]));
+  });
+});
+
+describe("ln_trail (the pane's part)", () => {
+  it("showTrail={false} hides the pane's own trail; the default shows it", async () => {
+    const { unmount } = render(<TracePane root={ROOT} target={VIEWER_KIND()} changed={new Set()} showTrail={false} onOpen={vi.fn()} onClose={vi.fn()} />);
+    await screen.findByText("BinaryView()");
+    expect(screen.queryByLabelText("Trail")).toBeNull();
+    expect(screen.queryByText("Copy trail")).toBeNull();
+    unmount();
+    render(<TracePane root={ROOT} target={VIEWER_KIND()} changed={new Set()} onOpen={vi.fn()} onClose={vi.fn()} />);
+    await screen.findByText("BinaryView()");
+    expect(screen.getByLabelText("Trail")).toBeTruthy();
   });
 });
 
