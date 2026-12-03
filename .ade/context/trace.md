@@ -38,12 +38,26 @@ repository's files and runs `git grep`. It never runs the project's own code or 
     `getReferencesAtPosition` and `getNavigationTree`.
   - `createTextSource(root)` uses `trace_grep` and `trace_calls_text`. Its rows are `textMatch`.
   - A target in a TS/JS file (`isTsPath`) uses the exact source; every other file uses text matches.
-- `src/lib/traceWorker.ts` (only `import()`ed) runs `loadTsProject(root)`, which calls `trace_sources` and loads the
-  files as extra libs.
+  - `definitions(target)` (story CT3) returns every definition, not just the first: `definition` is `definitions[0]`.
+    The text source puts definitions in the target's own file first (only those, when there are any).
+- `src/lib/traceWorker.ts` (only `import()`ed) loads a root's files with `trace_sources` as extra libs of a worker.
   - The worker is the app's `ts.worker`, started through `MonacoEnvironment.getWorker`, so there is no second worker
     bundle.
-  - One worker is shared. A new trace refreshes its files with `updateExtraLibs`, and `disposeTsProject()` (the pane
-    closing) ends it. A load still reading `trace_sources` when the pane closes rejects and starts no worker.
+
+### Worker ownership (story CT3)
+
+```ts
+acquireTsProject(root): { project: Promise<TsProject>; release(): void }   // TS_PROJECTS_MAX = 2
+```
+
+- One project (one worker) per root, shared by every user of that root: a Trace pane, the Code trail tab. Each user
+  acquires a handle and releases it when done (the pane closing, the tab closing or moving to another root).
+  `release` is idempotent; `project.dispose()` is the same release.
+- A new user of a root with a worker refreshes its files (`updateExtraLibs`); it never restarts it.
+- A project nobody holds stays warm in an LRU of `TS_PROJECTS_MAX` (2) unreferenced projects; past that, the least
+  recently used unreferenced one is disposed. A held project is never disposed, however many roots are open.
+- A handle released while `trace_sources` is still reading rejects ("The trace was closed") and starts no worker.
+- `loadTsProject`, `disposeTsProject`, `worker` and `generation` are gone; `disposeAllTsProjects()` is for tests.
 - `src/lib/traceAction.ts`: `addTraceAction(editor, monaco, onTrace)` adds the Monaco action `ade.trace`, labelled
   "Trace", with ⌥⇧H and the context menu (`navigation`). It traces the selection when that is a name, else the word
   at the cursor or at the selection's start.
@@ -52,5 +66,7 @@ repository's files and runs `git grep`. It never runs the project's own code or 
     rows with `openFileFromTerminal`.
   - The source tab mounts it under its file. It has no `changed`, so the pane calls `changes_status` itself and maps
     the paths to the tab's root.
+  - The Code trail tab's Trace column (story CT4, `.ade/context/code-trail.md`) mounts it with `showTrail={false}` and
+    the traced repository's changed set.
 - Editors with Trace: the diff's modified side (`ChangesDiff`), and the source tab's CodeView through
   `MonacoWrapper`'s `onTrace`. The side panel's CodeView has no Trace.

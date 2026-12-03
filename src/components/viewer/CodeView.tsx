@@ -38,6 +38,7 @@ export default function CodeView({
   onTrace,
   marks,
   foldTo,
+  links,
 }: {
   path: string;
   head: TextHead;
@@ -59,6 +60,8 @@ export default function CodeView({
   marks?: Marks;
   /** Story CT1: the line ranges to keep; the rest is folded away. Absent: the whole file. */
   foldTo?: [number, number][] | null;
+  /** Story CT3: hooks the Code trail's links up to the editor; returns the unhook. */
+  links?: (editor: monacoEditor.IStandaloneCodeEditor) => () => void;
 }) {
   const name = path.split("/").pop() || path;
   const mine = reveal && reveal.path === path ? reveal : undefined;
@@ -84,6 +87,10 @@ export default function CodeView({
     const lines = editor.getModel()?.getLineCount() ?? lineCount(text);
     setHiddenAreas(editor, hiddenAreas(foldTo, lines));
   }, [editor, foldTo, text]);
+  useEffect(() => {
+    if (!editor || !links) return;
+    return links(editor);
+  }, [editor, links]);
 
   if (head.binary) {
     return <Status>Binary file ({formatSize(head.size)}), not shown.</Status>;
@@ -147,7 +154,7 @@ export default function CodeView({
           onRevealed={onRevealed}
           ariaLabel={`${name}, read-only`}
           onTrace={onTrace}
-          onEditor={marks || foldTo !== undefined ? setEditor : undefined}
+          onEditor={marks || foldTo !== undefined || links ? setEditor : undefined}
         />
       </div>
     </div>

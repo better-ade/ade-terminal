@@ -33,6 +33,9 @@
     "src/components/artifact/",
     "src/lib/artifactViewer.ts",
     "src/components/codetrail/",
-    "src/lib/codeTrail.ts"
+    "src/lib/codeTrail.ts",
+    "src/lib/trailHistory.ts",
+    "src/lib/trailLinks.ts",
+    "src/components/trace/"
   ]
 }

@@ -20,6 +20,8 @@ import { expect } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 
 type Position = { lineNumber: number; column: number };
+type LineRange = { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number };
+type Listener = (e: unknown) => void;
 type ViewState = { scrollTop: number; position: Position };
 
 export interface FakeEditor {
@@ -36,7 +38,11 @@ export interface FakeEditor {
   setPosition(p: Position): void;
   revealLineInCenter(line: number): void;
   layout(): void;
-  getModel(): { getLineCount(): number };
+  getModel(): {
+    getLineCount(): number;
+    getLineContent(n: number): string;
+    getWordAtPosition(p: Position): { word: string; startColumn: number; endColumn: number } | null;
+  };
   setScrollTop(n: number): void;
   getScrollTop(): number;
   focus(): void;
@@ -47,6 +53,34 @@ export interface FakeEditor {
   /** Arguments of every setPosition and revealLineInCenter call. */
   positions: Position[];
   revealed: number[];
+  /**
+   * Story CT3: what the Code trail's links use. None of these is logged in
+   * `calls`. `visible` is what getVisibleRanges reports (default: every
+   * line); `fire` calls the listeners of an `on…` event; `decorationSets`
+   * holds each collection's current decorations; `disposedContributions` the
+   * ids whose contribution was disposed.
+   */
+  visible: LineRange[] | null;
+  listeners: Record<string, Listener[]>;
+  fire(event: string, e?: unknown): void;
+  getVisibleRanges(): LineRange[];
+  onMouseDown(l: Listener): { dispose(): void };
+  onMouseMove(l: Listener): { dispose(): void };
+  onMouseLeave(l: Listener): { dispose(): void };
+  onKeyUp(l: Listener): { dispose(): void };
+  onDidScrollChange(l: Listener): { dispose(): void };
+  createDecorationsCollection(d?: unknown[]): { set(d: unknown[]): void; clear(): void };
+  decorationSets: unknown[][];
+  getContribution(id: string): { dispose(): void } | null;
+  disposedContributions: string[];
+}
+
+/** A Monaco editor mouse event at a line and column, as the links read it. */
+export function mouseAt(lineNumber: number, column: number, keys: { metaKey?: boolean; ctrlKey?: boolean } = {}) {
+  return {
+    target: { position: { lineNumber, column } },
+    event: { metaKey: !!keys.metaKey, ctrlKey: !!keys.ctrlKey, leftButton: true, preventDefault() {}, stopPropagation() {} },
+  };
 }
 
 export function makeFakeEditor(initial: string): FakeEditor {
@@ -80,12 +114,47 @@ export function makeFakeEditor(initial: string): FakeEditor {
     setPosition(p) { ed.calls.push("setPosition"); ed.positions.push({ ...p }); ed.position = { ...p }; },
     revealLineInCenter(line) { ed.calls.push("revealLineInCenter"); ed.revealed.push(line); },
     layout() { ed.calls.push("layout"); },
-    getModel() { return { getLineCount: () => ed.value.split("\n").length }; },
+    getModel() {
+      const line = (n: number) => ed.value.split("\n")[n - 1] ?? "";
+      return {
+        getLineCount: () => ed.value.split("\n").length,
+        getLineContent: line,
+        getWordAtPosition: ({ lineNumber, column }) => {
+          for (const m of line(lineNumber).matchAll(/[A-Za-z_$][\w$]*/g)) {
+            const start = m.index + 1;
+            if (column >= start && column <= start + m[0].length) return { word: m[0], startColumn: start, endColumn: start + m[0].length };
+          }
+          return null;
+        },
+      };
+    },
     setScrollTop(n) { ed.scrollTop = n; },
     getScrollTop() { return ed.scrollTop; },
     focus() { ed.calls.push("focus"); ed.focusCount += 1; },
     addAction(a) { ed.calls.push("addAction"); ed.actions.push(a); },
+    visible: null,
+    listeners: {},
+    fire(event, e) { for (const l of [...(ed.listeners[event] ?? [])]) l(e); },
+    getVisibleRanges() {
+      return ed.visible ?? [{ startLineNumber: 1, startColumn: 1, endLineNumber: ed.value.split("\n").length, endColumn: 1 }];
+    },
+    onMouseDown: (l) => listen("onMouseDown", l),
+    onMouseMove: (l) => listen("onMouseMove", l),
+    onMouseLeave: (l) => listen("onMouseLeave", l),
+    onKeyUp: (l) => listen("onKeyUp", l),
+    onDidScrollChange: (l) => listen("onDidScrollChange", l),
+    decorationSets: [],
+    createDecorationsCollection(d = []) {
+      const i = ed.decorationSets.push([...d]) - 1;
+      return { set: (n: unknown[]) => { ed.decorationSets[i] = [...n]; }, clear: () => { ed.decorationSets[i] = []; } };
+    },
+    disposedContributions: [],
+    getContribution(id) { return { dispose: () => { ed.disposedContributions.push(id); } }; },
   };
+  function listen(event: string, l: Listener) {
+    (ed.listeners[event] ??= []).push(l);
+    return { dispose: () => { ed.listeners[event] = (ed.listeners[event] ?? []).filter((x) => x !== l); } };
+  }
   return ed;
 }
 
