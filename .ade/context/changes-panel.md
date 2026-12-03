@@ -72,3 +72,28 @@ nothing in it writes to the repository, the index or the working tree.
 - The header's "Code trail" button (`requestCodeTrail()`) **toggles** the active terminal tab's docked trail
   (`toggleCodeTrail()`); with the trail shown, Changes is closed first, so the trail replaces it.
 - `.cv-body` holds the diff, with story CV2's Trace pane under `.cv-diff` (`.ade/context/trace.md`).
+
+## The popup (`src/components/ui/PopupDialog.tsx`, built by story CT8 for CV5 to reuse)
+
+A modal over the window, portalled to `document.body` (a container query, as on the docked trail's `.ct-panel`, would
+otherwise contain its fixed backdrop). Built on `Overlay` (`role="dialog"`, `aria-modal="true"`, labelled by the
+title, focus moved in and trapped, backdrop click closes); Esc goes through `useEscapeToClose` (capture, topmost only),
+not Overlay's own.
+
+```ts
+interface PopupDialogProps {
+  title: ReactNode;                      // header title and the dialog's accessible name
+  onClose: () => void;                   // Close (aria-label "Close"), backdrop click, Esc
+  actions?: ReactNode;                   // extra header controls, before Maximize and Close
+  defaultMaximized?: boolean;            // start full-window (CV5: read `ade-changes-popup-max` here)
+  onMaximizedChange?: (max: boolean) => void; // each toggle (CV5: write `ade-changes-popup-max` here)
+  children: ReactNode;                   // the body, a flex column that fills the rest
+}
+```
+
+- Size: `.ui-popup`, about 90% of the window, centred; `.ui-popup--max` (on the backdrop) fills it.
+- **Maximize** (aria-label "Maximize", `aria-pressed`) and `SHORTCUTS.zoomPane` (⌘⇧↵, Ctrl+Alt+Shift+Enter off macOS)
+  pressed inside toggle it; the key is stopped there, so the app's pane zoom never sees it. Its title shows
+  `shortcutLabel("zoomPane")`.
+- Returning focus to what opened it is the caller's: Overlay restores the element focused before, and the caller moves
+  it on (CT8 focuses the trail's file row after the popup has closed).

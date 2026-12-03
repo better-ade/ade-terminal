@@ -6,6 +6,7 @@ import { containingRoot, type Repo } from "../../lib/relatedRepos";
 import { matches, SHORTCUTS } from "../../lib/shortcuts";
 import { useTabStore, type PreviewReveal } from "../../stores/tabStore";
 import { Centered, Status } from "../viewer/shared";
+import PopupDialog from "../ui/PopupDialog";
 import RepoSections, { type TrailPick } from "./RepoSections";
 import "./CodeTrail.css";
 
@@ -44,6 +45,9 @@ function lineCount(text: string): number {
  *
  * Story CT2 adds the Open path box (⌘P in the tab), which resolves against
  * the registered roots, and Add repository…, whose folder the backend picks.
+ *
+ * Story CT8: the file's open action ("Pop out") shows it in a modal dialog
+ * instead of a tab; the dialog's "Open in a tab" keeps the old path.
  */
 export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder: string }) {
   const [related, setRelated] = useState<TrailRepos | null>(null);
@@ -73,6 +77,9 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
   const selectedRef = useRef<TrailPick | null>(null);
   selectedRef.current = selected;
   const asked = useRef(0);
+  const [popped, setPopped] = useState(false);
+  const side = useRef<HTMLDivElement>(null);
+  const wasPopped = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -265,10 +272,23 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
   const openInTab = () => {
     if (selected) useTabStore.getState().addEditorTab(`${selected.root}/${selected.path}`);
   };
+  // Story CT8: once the dialog is gone, focus goes back to the file's row.
+  useEffect(() => {
+    if (popped) {
+      wasPopped.current = true;
+    } else if (wasPopped.current) {
+      wasPopped.current = false;
+      side.current?.querySelector<HTMLElement>('.ct-file[aria-current="true"]')?.focus();
+    }
+  }, [popped]);
+  // A file that can no longer be shown (a failed re-read) closes the dialog.
+  useEffect(() => {
+    if (popped && !file) setPopped(false);
+  }, [popped, file]);
 
   return (
     <div className="ct-tab" onKeyDown={onTabKey}>
-      <div className="ct-tab__side">
+      <div className="ct-tab__side" ref={side}>
         <div className="ct-tab__folder" title={folder}>{folder}</div>
         {openError && <Status>Can't open this folder: {openError}</Status>}
         {addError && <div className="ct-sec__note ct-add-error" role="alert">{addError}</div>}
@@ -344,7 +364,8 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
                 path={`${selected.root}/${selected.path}`}
                 head={{ text: file.text, size: file.text.length, truncated: false, binary: false, lossy: false }}
                 focusOnMount={false}
-                onOpenInTab={openInTab}
+                onOpenInTab={() => setPopped(true)}
+                openLabel="Pop out"
                 marks={file.marks}
                 foldTo={foldTo}
                 reveal={reveal}
@@ -354,6 +375,24 @@ export default function CodeTrailTab({ tabId, folder }: { tabId: string; folder:
           )}
         </div>
       </div>
+      {popped && selected && file && (
+        <PopupDialog
+          title={<span title={`${selected.root}/${selected.path}`}>{selected.path}</span>}
+          onClose={() => setPopped(false)}
+          actions={
+            <button type="button" className="ct-popup__tab" onClick={() => { openInTab(); setPopped(false); }}>Open in a tab</button>
+          }
+        >
+          <Suspense fallback={null}>
+            <CodeView
+              path={`${selected.root}/${selected.path}`}
+              head={{ text: file.text, size: file.text.length, truncated: false, binary: false, lossy: false }}
+              focusOnMount={false}
+              marks={file.marks}
+            />
+          </Suspense>
+        </PopupDialog>
+      )}
     </div>
   );
 }

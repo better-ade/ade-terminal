@@ -102,6 +102,12 @@ type TrailFile = { text: string; marks: Marks; truncated: boolean };
 - `setHiddenAreas(editor, areas)`: the one typed wrapper for Monaco's untyped `setHiddenAreas`; a no-op returning
   false when the method is missing or throws.
 - The tab opens on **File** (the whole file); **Changes only** is a toggle.
+- **Open action (story CT8):** the view's header button reads **Pop out** (`CodeView`'s `openLabel`) and shows the
+  picked file in `PopupDialog` (`.ade/context/changes-panel.md`), not a tab: the whole file, its marks, read-only (no
+  fold, whatever the toggle says). The dialog's header has **Open in a tab**, which calls
+  `addEditorTab(`${root}/${path}`)` and closes it. Esc, Close or a click outside closes it, and focus goes back to the
+  file's row (`.ct-file[aria-current="true"]`). A single click on a row still only selects it. A re-read that fails
+  closes the dialog. `CodeView`'s `onOpenInTab` is optional now: without it the header has no open button.
 
 ## The sections (`src/components/codetrail/RepoSections.tsx`, reused by CV4)
 
