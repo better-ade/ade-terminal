@@ -120,3 +120,25 @@
 .ct-others__loc { font-family: var(--font-mono); font-size: 11px; color: var(--text-primary); }
 .ct-others__match { padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 10px; color: var(--yellow); }
 .ct-others__line { flex-basis: 100%; min-width: 0; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Story CT10: comments on selected lines, and the prompt they make. */
+.ct-comments { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 5; }
+.ct-comments > * { pointer-events: auto; }
+.ct-comment-btn { position: absolute; right: 18px; background: var(--bg-secondary); border: 1px solid var(--yellow); border-radius: var(--radius-sm); padding: 1px 8px; font-size: 11px; color: var(--text-primary); cursor: pointer; }
+.ct-comment-box { position: absolute; right: 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; background: var(--bg-secondary); border: 1px solid var(--yellow); border-radius: var(--radius-sm); }
+.ct-comment-box__head { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-comment-box textarea { flex: 1; min-height: 0; resize: none; background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px 6px; font-size: 12px; font-family: inherit; }
+.ct-comment-box__actions { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
+.ct-comment-box__hint { flex: 1; font-size: 10px; color: var(--text-muted); }
+.ct-comment-box__actions button, .ct-prompt__head button { background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px 8px; font-size: 11px; color: var(--text-secondary); cursor: pointer; }
+.ct-comment-box__actions .ct-comment-box__add { color: var(--text-primary); border-color: var(--yellow); }
+.ct-comment-mark { background: var(--yellow); width: 3px !important; margin-left: 3px; }
+.ct-comment-line { background: rgba(229, 192, 123, 0.08); }
+.ct-prompt { flex-shrink: 0; max-height: 40%; display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--border); background: var(--bg-secondary); }
+.ct-prompt__head { display: flex; align-items: center; gap: 6px; padding: 4px 12px; font-size: 11px; color: var(--text-muted); flex-wrap: wrap; }
+.ct-prompt__title { color: var(--text-primary); }
+.ct-prompt__count { flex: 1; }
+.ct-prompt__head button:disabled { opacity: 0.5; cursor: default; }
+.ct-prompt__note { padding: 0 12px 4px; font-size: 11px; color: var(--yellow); }
+.ct-prompt__text { margin: 0; padding: 4px 12px 8px; overflow: auto; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); white-space: pre-wrap; }
+.ct-popup__code { flex: 1; min-height: 0; }

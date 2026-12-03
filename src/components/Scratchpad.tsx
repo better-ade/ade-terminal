@@ -6,6 +6,7 @@ import { readImage } from "@tauri-apps/plugin-clipboard-manager";
 import { useTabStore } from "../stores/tabStore";
 import { isPaneActive } from "../hooks/useTerminal";
 import { PtyStartingError, writePty } from "../lib/terminalCommands";
+import { SCRATCHPAD_APPEND_EVENT } from "../lib/scratchpadAppend";
 import { compactText, estimateTokens, type CompactResult } from "../lib/compactText";
 import { fmtInt } from "../lib/tokenUsage";
 import { lintPrompt } from "../lib/promptLint";
@@ -51,6 +52,8 @@ export interface ScratchpadHandle {
   focus: () => void;
   close: () => void;
   saveNote: () => void;
+  /** Story CT10: add `text` to the draft (after a blank line) and open the scratchpad. */
+  append: (text: string) => void;
   isOpen: boolean;
   isFocused: () => boolean;
 }
@@ -742,6 +745,20 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
   const focus = useCallback(() => textareaRef.current?.focus(), []);
   const close = useCallback(() => setIsOpen(false), []);
   const isFocused = useCallback(() => document.activeElement === textareaRef.current, []);
+  const append = useCallback((value: string) => {
+    setText((t) => (t ? `${t}\n\n${value}` : value));
+    setIsOpen(true);
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }, []);
+  // Story CT10: from code that can't reach the handle (the lazy Code trail).
+  useEffect(() => {
+    const onAppend = (e: Event) => {
+      const text = (e as CustomEvent<{ text?: unknown }>).detail?.text;
+      if (typeof text === "string" && text) append(text);
+    };
+    window.addEventListener(SCRATCHPAD_APPEND_EVENT, onAppend);
+    return () => window.removeEventListener(SCRATCHPAD_APPEND_EVENT, onAppend);
+  }, [append]);
 
   useImperativeHandle(ref, () => ({
     toggle,
@@ -750,9 +767,10 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
     focus,
     close,
     saveNote,
+    append,
     isFocused,
     get isOpen() { return isOpen; },
-  }), [toggle, send, copy, focus, close, saveNote, isFocused, isOpen]);
+  }), [toggle, send, copy, focus, close, saveNote, append, isFocused, isOpen]);
 
   // Focus on reopen, but not on the initial mount.
   useEffect(() => {

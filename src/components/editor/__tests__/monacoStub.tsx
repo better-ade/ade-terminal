@@ -73,6 +73,32 @@ export interface FakeEditor {
   decorationSets: unknown[][];
   getContribution(id: string): { dispose(): void } | null;
   disposedContributions: string[];
+  /**
+   * Story CT10: what the line comments use. Lines are `LINE_HEIGHT` (19 px)
+   * tall; `zones` holds the view zones added and not removed, by id.
+   */
+  onDidChangeCursorSelection(l: Listener): { dispose(): void };
+  getTopForLineNumber(n: number): number;
+  getBottomForLineNumber(n: number): number;
+  getLayoutInfo(): { contentLeft: number };
+  changeViewZones(cb: (acc: {
+    addZone(z: { afterLineNumber: number; heightInPx?: number; domNode: HTMLElement }): string;
+    removeZone(id: string): void;
+  }) => void): void;
+  zones: Map<string, { afterLineNumber: number; heightInPx?: number }>;
+}
+
+export const LINE_HEIGHT = 19;
+
+/** Story CT10: a Monaco cursor-selection event over lines `from` to `to` (an empty one when no `to`). */
+export function selectionOf(from: number, to?: number) {
+  const empty = to === undefined;
+  return {
+    selection: {
+      startLineNumber: from, startColumn: 1,
+      endLineNumber: empty ? from : to, endColumn: empty ? 1 : 5,
+    },
+  };
 }
 
 /** A Monaco editor mouse event at a line and column, as the links read it. */
@@ -84,6 +110,7 @@ export function mouseAt(lineNumber: number, column: number, keys: { metaKey?: bo
 }
 
 export function makeFakeEditor(initial: string): FakeEditor {
+  let zoneIds = 0;
   const ed: FakeEditor = {
     value: initial,
     scrollTop: 0,
@@ -150,6 +177,17 @@ export function makeFakeEditor(initial: string): FakeEditor {
     },
     disposedContributions: [],
     getContribution(id) { return { dispose: () => { ed.disposedContributions.push(id); } }; },
+    onDidChangeCursorSelection: (l) => listen("onDidChangeCursorSelection", l),
+    getTopForLineNumber: (n) => (n - 1) * LINE_HEIGHT,
+    getBottomForLineNumber: (n) => n * LINE_HEIGHT,
+    getLayoutInfo: () => ({ contentLeft: 40 }),
+    zones: new Map(),
+    changeViewZones(cb) {
+      cb({
+        addZone: (z) => { const id = `z${++zoneIds}`; ed.zones.set(id, { afterLineNumber: z.afterLineNumber, heightInPx: z.heightInPx }); return id; },
+        removeZone: (id) => { ed.zones.delete(id); },
+      });
+    },
   };
   function listen(event: string, l: Listener) {
     (ed.listeners[event] ??= []).push(l);

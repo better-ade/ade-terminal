@@ -21,6 +21,9 @@ import AgentStatusToggle from "../AgentStatusToggle";
 import RepoSections, { type TrailPick } from "./RepoSections";
 import TraceColumn, { type TraceAt } from "./TraceColumn";
 import type { PickedSymbol } from "../../lib/traceAction";
+import { QUOTE_MAX, type LineComment } from "../../lib/linePrompt";
+import LineComments from "./LineComments";
+import PromptTray from "./PromptTray";
 import "./CodeTrail.css";
 
 // Monaco stays out of this chunk until a file is opened.
@@ -73,6 +76,9 @@ function lineCount(text: string): number {
  * Story CT4: the right column traces a name (⌥⇧H, the context menu's Trace,
  * or a ⌘-click jump) in the repository that holds its file, and holds the
  * Trail.
+ *
+ * Story CT10: selected lines take a comment; the pending comments make one
+ * prompt, sent to the terminal (typed, never submitted) or the scratchpad.
  */
 export default function CodeTrailTab({ tabId, folder, ptyIds }: { tabId: string; folder: string; ptyIds?: number[] }) {
   const [related, setRelated] = useState<TrailRepos | null>(null);
@@ -113,6 +119,7 @@ export default function CodeTrailTab({ tabId, folder, ptyIds }: { tabId: string;
   const [textMatch, setTextMatch] = useState(false);
   const [copied, setCopied] = useState(false);
   const [trace, setTrace] = useState<TraceAt | null>(null);
+  const [comments, setComments] = useState<LineComment[]>([]);
   const exists = useRef(new Map<string, Promise<boolean>>());
   const ts = useRef<{ root: string; source: Promise<TraceSource>; release: () => void } | null>(null);
   useEffect(() => () => {
@@ -424,7 +431,7 @@ export default function CodeTrailTab({ tabId, folder, ptyIds }: { tabId: string;
   const onTabKeyCapture = (e: React.KeyboardEvent) => {
     if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    if (e.target instanceof HTMLInputElement) return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     e.preventDefault();
     e.stopPropagation();
     travel(e.key === "ArrowLeft" ? goBack : goForward);
@@ -483,6 +490,26 @@ export default function CodeTrailTab({ tabId, folder, ptyIds }: { tabId: string;
     () => (file && mode === "changes" ? keepRanges(file.marks, lineCount(file.text)) : null),
     [file, mode],
   );
+  // Story CT10: the comments on the open file, and the overlay that takes them.
+  const shownComments = useMemo(
+    () => (selected ? comments.filter((c) => c.root === selected.root && c.path === selected.path) : []),
+    [comments, selected],
+  );
+  const fileText = file?.text;
+  const overlay = useCallback((editor: Parameters<typeof attachTrailLinks>[0]) => {
+    if (!selected || fileText === undefined) return null;
+    const onAdd = (start: number, end: number, text: string) => {
+      const lines = end - start + 1 <= QUOTE_MAX
+        ? fileText.split("\n").slice(start - 1, end).map((l) => l.replace(/\r$/, ""))
+        : [];
+      const { root, path } = selected;
+      setComments((list) => [...list, { root, path, repo: nameOf(root), start, end, lines, text }]);
+    };
+    return <LineComments key={`${selected.root}\0${selected.path}`} editor={editor} path={selected.path} comments={shownComments} onAdd={onAdd} />;
+  // nameOf reads a ref.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, fileText, shownComments]);
+  const tray = <PromptTray comments={comments} withRepo={repos.length > 1} onClear={() => setComments([])} />;
   const openInTab = () => {
     if (selected) useTabStore.getState().addEditorTab(`${selected.root}/${selected.path}`);
   };
@@ -619,10 +646,12 @@ export default function CodeTrailTab({ tabId, folder, ptyIds }: { tabId: string;
                 onTrace={onTrace}
                 reveal={reveal}
                 onRevealed={(n) => setReveal((r) => (r && r.nonce === n ? null : r))}
+                overlay={overlay}
               />
             </Suspense>
           )}
         </div>
+        {!popped && tray}
       </div>
       <TraceColumn
         trace={trace}
@@ -660,14 +689,18 @@ export default function CodeTrailTab({ tabId, folder, ptyIds }: { tabId: string;
             <button type="button" className="ct-popup__tab" onClick={() => { openInTab(); setPopped(false); }}>Open in a tab</button>
           }
         >
-          <Suspense fallback={null}>
-            <CodeView
-              path={`${selected.root}/${selected.path}`}
-              head={{ text: file.text, size: file.text.length, truncated: false, binary: false, lossy: false }}
-              focusOnMount={false}
-              marks={file.marks}
-            />
-          </Suspense>
+          <div className="ct-popup__code">
+            <Suspense fallback={null}>
+              <CodeView
+                path={`${selected.root}/${selected.path}`}
+                head={{ text: file.text, size: file.text.length, truncated: false, binary: false, lossy: false }}
+                focusOnMount={false}
+                marks={file.marks}
+                overlay={overlay}
+              />
+            </Suspense>
+          </div>
+          {tray}
         </PopupDialog>
       )}
     </div>
