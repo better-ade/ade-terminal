@@ -209,3 +209,29 @@ export interface DiffReveal {
   endColumn: number;
   seq: number;
 }
+
+/**
+ * Story CV7: what the panel lists for a tab with an agent session: "session"
+ * (the session's edited files, CT9's ledger) or "repo" (the folder's whole
+ * repository, as before CV7).
+ */
+export type ChangesScope = "session" | "repo";
+
+/** Story CV7: each tab's choice, kept for the app's life (not saved); unset is "session". */
+const scopes = new Map<string, ChangesScope>();
+
+export function changesScope(tabId: string | null | undefined): ChangesScope {
+  return (tabId && scopes.get(tabId)) || "session";
+}
+
+export function setChangesScope(tabId: string, scope: ChangesScope): void {
+  scopes.set(tabId, scope);
+}
+
+/** For tests: forget every tab's choice. */
+export function __resetChangesScopes(): void {
+  scopes.clear();
+}
+
+/** Story CV7: at most this many tabs' session ledgers are followed at once (the active tab first). */
+export const LEDGER_TABS_MAX = 16;

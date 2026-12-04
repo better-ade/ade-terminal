@@ -2,7 +2,8 @@
 
 Story: `_bmad-output/initiative-light-db-source/CT9-trail-shows-this-sessions-edits.md`. Backend
 `src-tauri/src/session_ledger.rs`; frontend `watchSessionLedger` in `src/lib/codeTrail.ts`, used by the docked trail
-(`CodeTrailTab`, `.ade/context/code-trail.md`).
+(`CodeTrailTab`, `.ade/context/code-trail.md`) and the Changes panel (story CV7, `useTabLedgers`, one watch per terminal
+tab; `.ade/context/changes-panel.md`).
 
 ## Commands
 
