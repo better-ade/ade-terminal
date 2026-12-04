@@ -283,3 +283,15 @@ describe("cv7_other_session", () => {
     await waitFor(() => expect(calls("session_ledger_unwatch").map((c) => c.id).sort()).toEqual([1, 2]));
   });
 });
+
+describe("ct5a_superseded", () => {
+  it("ct5a_superseded: a trail_open superseded by a newer one still starts the ledger watch, with no error", async () => {
+    ledgerFor = { a: ledger({ "/app": ["mine.ts"] }) };
+    h.handlers.trail_open = () => { throw "Superseded by a newer trail_open"; };
+    useTabStore.setState({ tabs: [terminal("a", "agent", 1, "/app")], activeTabId: "a" });
+    openOn("/app");
+    await waitFor(() => expect(listed()).toEqual(["# app", "mine.ts"]));
+    expect(calls("session_ledger_watch")[0]).toMatchObject({ tabId: "a", ptyIds: [1] });
+    expect(screen.queryByText(/Superseded/)).toBeNull();
+  });
+});

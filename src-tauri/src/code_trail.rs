@@ -22,7 +22,7 @@ use std::sync::Mutex;
 use crate::changes::{count_lines, is_binary, READ_MAX_BYTES};
 use crate::changes_search::hunk_header;
 use crate::git::{self, GIT};
-use crate::related_repos::{is_home_or_claude, related_in, repo_at, toplevel, Repo};
+use crate::related_repos::{is_home_or_claude, related_with, repo_at, toplevel, Repo};
 use crate::session_ledger::LedgerRoots;
 
 /// The git subcommands CT1's reads run (CV1's list). `ct_read_only` checks it.
@@ -64,18 +64,40 @@ pub struct TrailFiles {
     pub capped: bool,
 }
 
-/// `trail_open`: `related_repos`' answer, plus the roots added with Add
-/// repository that still pass its checks (`added`) and those that no longer
-/// do (`added_missing`, as saved; not registered).
+/// A repository of the trail and the ACCESS.md it came from (story CT5a):
+/// `via` is relative to the folder (`ACCESS.md` for its own), absolute for
+/// the git top level's; null for `own`.
+#[derive(serde::Serialize, Debug, PartialEq, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TrailRepo {
+    pub root: String,
+    pub name: String,
+    pub branch: String,
+    pub via: Option<String>,
+}
+
+impl TrailRepo {
+    fn of(repo: Repo, via: Option<String>) -> Self {
+        TrailRepo { root: repo.root, name: repo.name, branch: repo.branch, via }
+    }
+}
+
+/// `trail_open`: `related_repos`' answer with hub links (story CT5a), plus
+/// the roots added with Add repository that still pass its checks (`added`)
+/// and those that no longer do (`added_missing`, as saved; not registered).
+/// `hub`: the folder's own ACCESS.md made it a hub and its links were read;
+/// `access_files`: every ACCESS.md read, spelled as `via` is (to watch).
 #[derive(serde::Serialize, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TrailRepos {
-    pub own: Option<Repo>,
-    pub repos: Vec<Repo>,
+    pub own: Option<TrailRepo>,
+    pub repos: Vec<TrailRepo>,
     pub skipped: Vec<String>,
     pub overflow: Vec<String>,
     pub added: Vec<Repo>,
     pub added_missing: Vec<String>,
+    pub hub: bool,
+    pub access_files: Vec<String>,
 }
 
 /// One tab's readable roots, canonical: the folder's own and linked ones
@@ -328,7 +350,8 @@ impl TrailRegistry {
         if is_home_or_claude(dir, home) || is_home_or_claude(&real, home) {
             return Err(format!("Not opened: {} is home, holds home, or is a ~/.claude folder", dir.display()));
         }
-        let mut related = related_in(&real, home);
+        let found = related_with(&real, home, true);
+        let mut related = found.list;
         if related.own.as_ref().is_some_and(|own| is_home_or_claude(Path::new(&own.root), home)) {
             related.own = None;
         }
@@ -337,10 +360,12 @@ impl TrailRegistry {
             ..TabRoots::default()
         };
         let mut out = TrailRepos {
-            own: related.own,
-            repos: related.repos,
+            own: related.own.map(|r| TrailRepo::of(r, None)),
+            repos: related.repos.into_iter().zip(found.via).map(|(r, via)| TrailRepo::of(r, Some(via))).collect(),
             skipped: related.skipped,
             overflow: related.overflow,
+            hub: found.hub,
+            access_files: found.files,
             ..TrailRepos::default()
         };
         // Git runs with the lock free.
@@ -359,6 +384,11 @@ impl TrailRegistry {
         // Registered in one step with the lock held: a root removed since
         // this call began stays removed.
         let mut roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
+        // A newer open registered since this one began: its list is the
+        // current one; this older answer registers nothing (story CT5a).
+        if roots.get(tab_id).is_some_and(|prev| prev.born > ticket) {
+            return Err("Superseded by a newer trail_open".to_string());
+        }
         if let Some(prev) = roots.remove(tab_id) {
             tab.dropped = prev.dropped;
             tab.removed = prev.removed;
@@ -1487,5 +1517,383 @@ mod tests {
         reg.close("t");
         std::fs::remove_dir_all(dir).ok();
         std::fs::remove_dir_all(other).ok();
+    }
+
+    // Story CT5a: hub links.
+
+    /// An ACCESS.md whose `## Code` table names `cells` as checkouts.
+    fn access(cells: &[String]) -> String {
+        let mut t = "# Access\n\n## Code\n| Repo | Checkout |\n|---|---|\n".to_string();
+        for c in cells {
+            t.push_str(&format!("| x | {c} |\n"));
+        }
+        t
+    }
+
+    /// A git repository with no commit: enough to be listed and registered.
+    fn bare(name: &str) -> PathBuf {
+        let dir = temp(name);
+        sh_git(&dir, &["init", "-q", "-b", "main"]);
+        dir
+    }
+
+    fn roots_of(r: &TrailRepos) -> Vec<String> {
+        r.repos.iter().map(|x| x.root.clone()).collect()
+    }
+
+    fn vias(r: &TrailRepos) -> Vec<Option<String>> {
+        r.repos.iter().map(|x| x.via.clone()).collect()
+    }
+
+    fn some(v: &[&str]) -> Vec<Option<String>> {
+        v.iter().map(|x| Some(x.to_string())).collect()
+    }
+
+    fn strings(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+
+    fn not_registered(reg: &TrailRegistry, tab: &str, root: &Path) {
+        let err = reg.read(tab, &s(root), "a.txt").unwrap_err();
+        assert!(err.contains("Not a repository of this Code trail"), "{}: {err}", root.display());
+    }
+
+    /// AC1: a hub's own ACCESS.md, then `projects/*` and `ops/*` sorted by
+    /// bytes, each repo with the file it came from; a repo named twice keeps
+    /// the first.
+    #[test]
+    fn ct5a_hub_links() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let hub = temp("ct5a-hub");
+        let (top, a, b, c) = (bare("ct5a-top"), bare("ct5a-a"), bare("ct5a-b"), bare("ct5a-c"));
+        write(&hub, "ACCESS.md", &access(&[s(&top)]));
+        write(&hub, "projects/b/ACCESS.md", &access(&[s(&b), s(&top)]));
+        write(&hub, "projects/a/ACCESS.md", &access(&[s(&a)]));
+        write(&hub, "ops/c/ACCESS.md", &access(&[s(&c), s(&a), s(&b)]));
+        let reg = TrailRegistry::default();
+        let r = reg.open("t", &hub, &[], Some(&fh())).unwrap();
+        assert_eq!(roots_of(&r), vec![s(&top), s(&a), s(&b), s(&c)]);
+        assert_eq!(vias(&r), some(&["ACCESS.md", "projects/a/ACCESS.md", "projects/b/ACCESS.md", "ops/c/ACCESS.md"]));
+        assert!(r.hub);
+        assert_eq!(r.access_files, strings(&["ACCESS.md", "projects/a/ACCESS.md", "projects/b/ACCESS.md", "ops/c/ACCESS.md"]));
+        for root in [&top, &a, &b, &c] {
+            assert!(reg.files("t", &s(root)).is_ok(), "{}", root.display());
+        }
+        // The shape the webview gets: `via` on each repo, `null` on `own`.
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(json["repos"][1]["via"], "projects/a/ACCESS.md");
+        assert_eq!(json["hub"], true);
+        assert_eq!(json["accessFiles"][0], "ACCESS.md");
+        // Names sort by bytes, not naturally: `10` before `9`.
+        write(&hub, "projects/9/ACCESS.md", &access(&[s(&c)]));
+        write(&hub, "projects/10/ACCESS.md", &access(&[s(&c)]));
+        let r = reg.open("t", &hub, &[], Some(&fh())).unwrap();
+        assert_eq!(roots_of(&r), vec![s(&top), s(&c), s(&a), s(&b)]);
+        assert_eq!(vias(&r), some(&["ACCESS.md", "projects/10/ACCESS.md", "projects/a/ACCESS.md", "projects/b/ACCESS.md"]));
+        assert_eq!(r.access_files[1..3], strings(&["projects/10/ACCESS.md", "projects/9/ACCESS.md"]));
+        for d in [hub, top, a, b, c] {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    /// AC2: no ACCESS.md of its own, no hub links; a hub outside git still
+    /// lists them; a hub in git has `own` with `via: null`.
+    #[test]
+    fn ct5a_not_a_hub() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let plain = temp("ct5a-plain");
+        let a = bare("ct5a-na-a");
+        write(&plain, "projects/a/ACCESS.md", &access(&[s(&a)]));
+        let reg = TrailRegistry::default();
+        let r = reg.open("t", &plain, &[], Some(&fh())).unwrap();
+        assert!(r.repos.is_empty(), "{:?}", r.repos);
+        assert!(!r.hub);
+        assert!(r.access_files.is_empty(), "{:?}", r.access_files);
+        not_registered(&reg, "t", &a);
+        // A symlinked ACCESS.md of its own does not make a hub.
+        #[cfg(unix)]
+        {
+            let elsewhere = temp("ct5a-plain-else");
+            write(&elsewhere, "ACCESS.md", "# Access\n");
+            std::os::unix::fs::symlink(elsewhere.join("ACCESS.md"), plain.join("ACCESS.md")).unwrap();
+            let r = reg.open("t", &plain, &[], Some(&fh())).unwrap();
+            assert!(!r.hub && r.repos.is_empty(), "{:?}", r.repos);
+            not_registered(&reg, "t", &a);
+            std::fs::remove_file(plain.join("ACCESS.md")).unwrap();
+            std::fs::remove_dir_all(elsewhere).ok();
+        }
+        // Its own ACCESS.md makes it a hub; not a repository: `own` null.
+        write(&plain, "ACCESS.md", "# Access\n");
+        let r = reg.open("t", &plain, &[], Some(&fh())).unwrap();
+        assert!(r.hub && r.own.is_none());
+        assert_eq!(roots_of(&r), vec![s(&a)]);
+        assert!(reg.files("t", &s(&a)).is_ok());
+        // A hub that is a repository: `own` first, `via: null`.
+        let git_hub = bare("ct5a-github");
+        write(&git_hub, "ACCESS.md", "# Access\n");
+        write(&git_hub, "projects/a/ACCESS.md", &access(&[s(&a)]));
+        let r = reg.open("g", &git_hub, &[], Some(&fh())).unwrap();
+        let own = r.own.as_ref().expect("its own repository");
+        assert_eq!((own.root.clone(), own.via.clone()), (s(&git_hub), None));
+        assert_eq!(serde_json::to_value(&r).unwrap()["own"]["via"], serde_json::Value::Null);
+        assert_eq!(vias(&r), some(&["projects/a/ACCESS.md"]));
+        for d in [plain, a, git_hub] {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    /// AC3: what the hub scan never reads.
+    #[cfg(unix)]
+    #[test]
+    fn ct5a_bounds() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        use std::os::unix::fs::symlink;
+        let hub = temp("ct5a-bounds");
+        let elsewhere = temp("ct5a-bounds-else");
+        let names = ["sub", "file", "hidden", "big", "deep", "ops", "ok", "edge"];
+        let r: HashMap<&str, PathBuf> = names.iter().map(|n| (*n, bare(&format!("ct5a-b-{n}")))).collect();
+        write(&hub, "ACCESS.md", "# Access\n");
+        // A symlinked sub-folder.
+        write(&elsewhere, "sub/ACCESS.md", &access(&[s(&r["sub"])]));
+        std::fs::create_dir_all(hub.join("projects")).unwrap();
+        symlink(elsewhere.join("sub"), hub.join("projects/s")).unwrap();
+        // A symlinked ACCESS.md.
+        write(&elsewhere, "file.md", &access(&[s(&r["file"])]));
+        std::fs::create_dir_all(hub.join("projects/l")).unwrap();
+        symlink(elsewhere.join("file.md"), hub.join("projects/l/ACCESS.md")).unwrap();
+        // A hidden folder.
+        write(&hub, "projects/.hidden/ACCESS.md", &access(&[s(&r["hidden"])]));
+        // Over 64 KiB; and exactly 64 KiB, which is read.
+        let mut big = access(&[s(&r["big"])]);
+        big.push_str(&" ".repeat(64 * 1024));
+        write(&hub, "projects/big/ACCESS.md", &big);
+        let mut edge = access(&[s(&r["edge"])]);
+        edge.push_str(&" ".repeat(64 * 1024 - edge.len()));
+        assert_eq!(edge.len(), 64 * 1024);
+        write(&hub, "projects/edge/ACCESS.md", &edge);
+        // Deeper than `projects/*/`.
+        write(&hub, "projects/d/deep/ACCESS.md", &access(&[s(&r["deep"])]));
+        // A symlinked `ops/`.
+        write(&elsewhere, "ops/o/ACCESS.md", &access(&[s(&r["ops"])]));
+        symlink(elsewhere.join("ops"), hub.join("ops")).unwrap();
+        write(&hub, "projects/ok/ACCESS.md", &access(&[s(&r["ok"])]));
+        let reg = TrailRegistry::default();
+        let got = reg.open("t", &hub, &[], Some(&fh())).unwrap();
+        assert_eq!(roots_of(&got), vec![s(&r["edge"]), s(&r["ok"])]);
+        assert_eq!(got.access_files, strings(&["ACCESS.md", "projects/edge/ACCESS.md", "projects/ok/ACCESS.md"]));
+        for n in ["sub", "file", "hidden", "big", "deep", "ops"] {
+            not_registered(&reg, "t", &r[n]);
+        }
+        // A symlinked `projects/`.
+        let hub2 = temp("ct5a-bounds2");
+        write(&hub2, "ACCESS.md", "# Access\n");
+        write(&elsewhere, "projects/p/ACCESS.md", &access(&[s(&r["sub"])]));
+        symlink(elsewhere.join("projects"), hub2.join("projects")).unwrap();
+        let got = reg.open("t2", &hub2, &[], Some(&fh())).unwrap();
+        assert!(got.repos.is_empty(), "{:?}", got.repos);
+        not_registered(&reg, "t2", &r["sub"]);
+        // At most 64 files: the 65th (by name) is not read.
+        let many = temp("ct5a-many");
+        let last = bare("ct5a-b-65th");
+        write(&many, "ACCESS.md", "# Access\n");
+        for i in 0..65 {
+            let text = if i == 64 { access(&[s(&last)]) } else { "# Access\n".to_string() };
+            write(&many, &format!("projects/f{i:02}/ACCESS.md"), &text);
+        }
+        let got = reg.open("t3", &many, &[], Some(&fh())).unwrap();
+        assert!(got.repos.is_empty(), "{:?}", got.repos);
+        assert_eq!(got.access_files.len(), 65, "its own and 64 more");
+        assert!(!got.access_files.contains(&"projects/f64/ACCESS.md".to_string()));
+        not_registered(&reg, "t3", &last);
+        // The cap counts files opened, not files that parsed: 100 files that
+        // are not UTF-8, sorted before `z`, use it up.
+        let junk = temp("ct5a-junk");
+        let z = bare("ct5a-b-z");
+        write(&junk, "ACCESS.md", "# Access\n");
+        for i in 0..100 {
+            std::fs::create_dir_all(junk.join(format!("projects/j{i:03}"))).unwrap();
+            std::fs::write(junk.join(format!("projects/j{i:03}/ACCESS.md")), [0xff, 0xfe, 0x00, 0xc3]).unwrap();
+        }
+        write(&junk, "projects/z/ACCESS.md", &access(&[s(&z)]));
+        let got = reg.open("t4", &junk, &[], Some(&fh())).unwrap();
+        assert!(got.repos.is_empty(), "{:?}", got.repos);
+        assert_eq!(got.access_files, strings(&["ACCESS.md"]));
+        not_registered(&reg, "t4", &z);
+        std::fs::remove_dir_all(junk).ok();
+        std::fs::remove_dir_all(z).ok();
+        for d in [hub, hub2, elsewhere, many, last] {
+            std::fs::remove_dir_all(d).ok();
+        }
+        for d in r.into_values() {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    /// AC4: rows naming home, `~/.claude*` (any case), a symlink into it, or
+    /// `..` up to home are not registered; neither is `own` there; and
+    /// `trail_open` refuses those folders and a file.
+    #[cfg(unix)]
+    #[test]
+    fn ct5a_exclusions() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let home = temp("ct5a-home");
+        commit_one(&home); // Home is a repository (dotfiles).
+        let claude = home.join(".claude");
+        std::fs::create_dir_all(&claude).unwrap();
+        commit_one(&claude);
+        let upper = home.join(".CLAUDE-work/x");
+        std::fs::create_dir_all(&upper).unwrap();
+        commit_one(&upper);
+        // `~/.CLAUDE/x`: in `~/.claude` on a volume that ignores case, its own
+        // folder on one that doesn't; a repository either way.
+        let shout = home.join(".CLAUDE/x");
+        std::fs::create_dir_all(&shout).unwrap();
+        commit_one(&shout);
+        let link = temp("ct5a-link");
+        std::fs::remove_dir_all(&link).unwrap();
+        std::os::unix::fs::symlink(&claude, &link).unwrap();
+        let ok = repo("ct5a-ok");
+        let hub = home.join("hub");
+        write(&hub, "ACCESS.md", &access(&["~".to_string(), "~/.claude".to_string()]));
+        let rows = ["~/.CLAUDE/x".to_string(), "~/.CLAUDE-work/x".to_string(), "../../..".to_string(), s(&link), s(&ok)];
+        write(&hub, "projects/a/ACCESS.md", &access(&rows));
+        let reg = TrailRegistry::default();
+        let got = reg.open("t", &hub, &[], Some(&home)).unwrap();
+        assert!(got.own.is_none(), "home's repository is not this folder's: {:?}", got.own);
+        assert_eq!(roots_of(&got), vec![s(&ok)]);
+        assert!(got.overflow.is_empty(), "{:?}", got.overflow);
+        assert_eq!(reg.read("t", &s(&ok), "a.txt").unwrap().text, TEN);
+        for root in [&home, &claude, &shout, &upper, &link] {
+            not_registered(&reg, "t", root);
+        }
+        // `trail_open` itself: home, `~/.claude`, `..` up to home, a file.
+        for (tab, dir) in [("h1", home.clone()), ("h2", claude.clone()), ("h3", hub.join("../")), ("h4", hub.join("projects/a/../../.."))] {
+            let err = reg.open(tab, &dir, &[], Some(&home)).unwrap_err();
+            assert!(err.contains("Not opened"), "{tab}: {err}");
+            assert!(!reg.is_open(tab), "{tab}");
+        }
+        let err = reg.open("h5", &hub.join("ACCESS.md"), &[], Some(&home)).unwrap_err();
+        assert!(err.contains("Not a directory"), "{err}");
+        // A hub outside home whose own repository is in `~/.claude*`.
+        let outside = temp("ct5a-own-out");
+        std::fs::write(outside.join(".git"), format!("gitdir: {}\n", upper.join(".git").display())).unwrap();
+        sh_git(&upper, &["config", "core.worktree", &s(&upper)]);
+        write(&outside, "ACCESS.md", &access(&[s(&ok)]));
+        let got = reg.open("o", &outside, &[], Some(&home)).unwrap();
+        assert!(got.own.is_none(), "{:?}", got.own);
+        not_registered(&reg, "o", &upper);
+        for d in [home, link, ok, outside] {
+            std::fs::remove_dir_all(&d).ok();
+            std::fs::remove_file(&d).ok();
+        }
+    }
+
+    /// AC5: opening again rebuilds the linked roots from the files now; a
+    /// root added with Add repository survives.
+    #[test]
+    fn ct5a_refresh() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let hub = temp("ct5a-refresh");
+        let (a, b, extra) = (repo("ct5a-r-a"), repo("ct5a-r-b"), repo("ct5a-r-extra"));
+        write(&hub, "ACCESS.md", "# Access\n");
+        write(&hub, "projects/a/ACCESS.md", &access(&[s(&a), s(&b)]));
+        let reg = TrailRegistry::default();
+        let added = [s(&extra)];
+        reg.open("t", &hub, &added, Some(&fh())).unwrap();
+        for root in [&a, &b, &extra] {
+            assert!(reg.read("t", &s(root), "a.txt").is_ok(), "{}", root.display());
+        }
+        write(&hub, "projects/a/ACCESS.md", &access(&[s(&b)]));
+        let got = reg.open("t", &hub, &added, Some(&fh())).unwrap();
+        assert_eq!(roots_of(&got), vec![s(&b)]);
+        not_registered(&reg, "t", &a);
+        assert!(reg.read("t", &s(&b), "a.txt").is_ok());
+        assert!(reg.read("t", &s(&extra), "a.txt").is_ok(), "an added root survives");
+        // An older open that finishes last is refused: it never brings back a
+        // row a newer open dropped.
+        write(&hub, "projects/a/ACCESS.md", &access(&[s(&a), s(&b)]));
+        reg.open("t", &hub, &added, Some(&fh())).unwrap();
+        let err = reg
+            .open_with("t", &hub, &added, Some(&fh()), || {
+                write(&hub, "projects/a/ACCESS.md", &access(&[s(&b)]));
+                reg.open("t", &hub, &added, Some(&fh())).unwrap();
+            })
+            .unwrap_err();
+        assert_eq!(err, "Superseded by a newer trail_open");
+        not_registered(&reg, "t", &a);
+        assert!(reg.read("t", &s(&b), "a.txt").is_ok());
+        assert!(reg.read("t", &s(&extra), "a.txt").is_ok());
+        for d in [hub, a, b, extra] {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    /// AC6: a root found through `projects/a/ACCESS.md` reads; nothing else.
+    #[test]
+    fn ct5a_registry_hub() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let hub = temp("ct5a-reg");
+        let (a, hidden, never) = (repo("ct5a-reg-a"), repo("ct5a-reg-hidden"), repo("ct5a-reg-never"));
+        write(&hub, "ACCESS.md", "# Access\n");
+        write(&hub, "projects/a/ACCESS.md", &access(&[s(&a), s(&hub.join("missing"))]));
+        write(&hub, "projects/.h/ACCESS.md", &access(&[s(&hidden)]));
+        let reg = TrailRegistry::default();
+        let got = reg.open("t", &hub, &[], Some(&fh())).unwrap();
+        assert_eq!(roots_of(&got), vec![s(&a)]);
+        assert_eq!(got.skipped, vec![s(&hub.join("missing"))]);
+        assert_eq!(reg.read("t", &s(&a), "a.txt").unwrap().text, TEN);
+        assert!(reg.read("t", &s(&a), "../ct5a-reg-never/a.txt").is_err());
+        for root in [&hidden, &never, &hub, &hub.join("projects/a"), &hub.join("missing")] {
+            not_registered(&reg, "t", root);
+        }
+        not_registered(&reg, "other-tab", &a);
+        for d in [hub, a, hidden, never] {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    /// AC8: 14 linked repositories give 12 and 2 in `overflow`, in the fixed
+    /// order; an overflowed root is not registered.
+    #[test]
+    fn ct5a_overflow() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let hub = temp("ct5a-over");
+        let all: Vec<PathBuf> = (0..14).map(|i| bare(&format!("ct5a-over-{i:02}"))).collect();
+        let cells = |r: std::ops::Range<usize>| all[r].iter().map(|p| s(p)).collect::<Vec<_>>();
+        write(&hub, "ACCESS.md", &access(&cells(0..4)));
+        write(&hub, "ops/z/ACCESS.md", &access(&cells(10..14)));
+        write(&hub, "projects/a/ACCESS.md", &access(&cells(4..10)));
+        let reg = TrailRegistry::default();
+        let got = reg.open("t", &hub, &[], Some(&fh())).unwrap();
+        assert_eq!(roots_of(&got), cells(0..12));
+        assert_eq!(got.overflow, cells(12..14));
+        assert_eq!(vias(&got)[11], Some("ops/z/ACCESS.md".to_string()));
+        not_registered(&reg, "t", &all[12]);
+        not_registered(&reg, "t", &all[13]);
+        std::fs::remove_dir_all(hub).ok();
+        for d in all {
+            std::fs::remove_dir_all(d).ok();
+        }
     }
 }

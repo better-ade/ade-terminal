@@ -207,6 +207,127 @@ fn resolve(cell: &str, base: &Path, home: Option<&Path>) -> Option<PathBuf> {
 /// The repositories for `dir`, with `home` for `~`: the `ACCESS.md` in `dir`,
 /// then the one in its git top level when that is another folder.
 pub(crate) fn related_in(dir: &Path, home: Option<&Path>) -> RelatedRepos {
+    related_with(dir, home, false).list
+}
+
+/// Story CT5a: a hub reads at most this many `projects/*` and `ops/*`
+/// ACCESS.md files, each at most `HUB_FILE_MAX` bytes.
+pub const HUB_FILES_MAX: usize = 64;
+pub const HUB_FILE_MAX: u64 = 64 * 1024;
+
+/// `related_with`'s answer: the list, and for Code trail what it came from.
+#[derive(Debug, Default)]
+pub(crate) struct Related {
+    pub list: RelatedRepos,
+    /// The ACCESS.md each of `list.repos` came from (same order): relative to
+    /// `dir` when under it, else absolute (the git top level's).
+    pub via: Vec<String>,
+    /// `dir` is a hub (its own ACCESS.md is a regular file) and hub links
+    /// were asked for.
+    pub hub: bool,
+    /// The ACCESS.md files read, in order, spelled as `via` is.
+    pub files: Vec<String>,
+}
+
+/// `file` spelled relative to `dir` when it is under it, else whole.
+fn shown_from(dir: &Path, file: &Path) -> String {
+    match file.strip_prefix(dir) {
+        Ok(rel) => rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/"),
+        Err(_) => file.to_string_lossy().into_owned(),
+    }
+}
+
+/// A folder's entries' names, sorted by bytes.
+fn sorted_names(dir: &Path) -> Vec<std::ffi::OsString> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut names: Vec<std::ffi::OsString> = entries.flatten().map(|e| e.file_name()).collect();
+    names.sort_by(|a, b| a.as_encoded_bytes().cmp(b.as_encoded_bytes()));
+    names
+}
+
+/// Story CT5a: the hub's `projects/*/ACCESS.md` then `ops/*/ACCESS.md`, as
+/// (path, text), `dir` canonical. Nothing that is, or is reached through, a
+/// symlink; no hidden folder; only a regular file of at most `HUB_FILE_MAX`
+/// bytes whose canonical path is under `dir`, read from the one handle that
+/// was checked; at most `HUB_FILES_MAX` files opened (whether or not they
+/// parse).
+fn hub_files(dir: &Path) -> Vec<(PathBuf, String)> {
+    let is_dir = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir());
+    let mut out = Vec::new();
+    let mut tried = 0;
+    for group in ["projects", "ops"] {
+        let g = dir.join(group);
+        if !is_dir(&g) {
+            continue;
+        }
+        for name in sorted_names(&g) {
+            if tried >= HUB_FILES_MAX {
+                return out;
+            }
+            if name.as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
+            let sub = g.join(&name);
+            if !is_dir(&sub) {
+                continue;
+            }
+            let file = sub.join("ACCESS.md");
+            if !std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
+                continue;
+            }
+            tried += 1;
+            if let Some(text) = read_bounded(dir, &file) {
+                out.push((file, text));
+            }
+        }
+    }
+    out
+}
+
+/// `file`'s text when it is a regular file (not a symlink) of at most
+/// `HUB_FILE_MAX` bytes, under `dir` (canonical) once resolved. Opened once,
+/// read-only, and read from that handle; the handle must be the very file
+/// `file` names without following a symlink (`symlink_metadata`) and its
+/// canonical path names, so a symlink or a swap between the checks is refused.
+fn read_bounded(dir: &Path, file: &Path) -> Option<String> {
+    use std::io::Read;
+    if !std::fs::symlink_metadata(file).ok()?.file_type().is_file() {
+        return None;
+    }
+    let handle = std::fs::File::open(file).ok()?;
+    let meta = handle.metadata().ok()?;
+    if !meta.is_file() || meta.len() > HUB_FILE_MAX {
+        return None;
+    }
+    let real = std::fs::canonicalize(file).ok()?;
+    if !real.starts_with(dir) || !same_handle(&meta, file) || !same_handle(&meta, &real) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    handle.take(HUB_FILE_MAX + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > HUB_FILE_MAX {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// The open file `meta` describes is the one at `path`.
+#[cfg(unix)]
+fn same_handle(meta: &std::fs::Metadata, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.dev() == meta.dev() && m.ino() == meta.ino())
+}
+
+#[cfg(not(unix))]
+fn same_handle(_: &std::fs::Metadata, _: &Path) -> bool {
+    true
+}
+
+/// `related_in`, and with `hub_links` (Code trail, story CT5a), when `dir`'s
+/// own ACCESS.md is a regular file: also each `projects/*` and `ops/*`
+/// ACCESS.md (`hub_files`), after the two `related_in` reads. Each repo keeps
+/// the first file that named it.
+pub(crate) fn related_with(dir: &Path, home: Option<&Path>, hub_links: bool) -> Related {
     let dir = canonical(dir);
     let top = toplevel(&dir);
     let own_root = top.clone().unwrap_or_else(|| dir.clone());
@@ -214,18 +335,32 @@ pub(crate) fn related_in(dir: &Path, home: Option<&Path>) -> RelatedRepos {
     if let Some(top) = top.as_ref().filter(|t| **t != dir) {
         files.push(top.join("ACCESS.md"));
     }
+    let mut texts: Vec<(PathBuf, String)> =
+        files
+            .into_iter()
+            .filter(|f| std::fs::metadata(f).is_ok_and(|m| m.is_file())) // Not a FIFO: reading one would hang.
+            .filter_map(|f| std::fs::read_to_string(&f).ok().map(|t| (f, t)))
+            .collect();
+    let hub = hub_links && std::fs::symlink_metadata(dir.join("ACCESS.md")).is_ok_and(|m| m.file_type().is_file());
+    if hub {
+        texts.extend(hub_files(&dir));
+    }
 
     let mut out = RelatedRepos { own: top.as_deref().map(repo_at), ..Default::default() };
-    let mut found: Vec<PathBuf> = Vec::new();
-    for file in files {
-        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+    let mut found: Vec<(PathBuf, String)> = Vec::new();
+    let mut read = Vec::new();
+    // Each checkout resolved once: a row naming one again asks git nothing.
+    let mut seen = std::collections::HashSet::new();
+    for (file, text) in texts {
+        let via = shown_from(&dir, &file);
+        read.push(via.clone());
         let base = file.parent().unwrap_or(&dir).to_path_buf();
         for cell in checkout_cells(&text) {
             let Some(path) = resolve(&cell, &base, home) else {
                 out.skipped.push(cell);
                 continue;
             };
-            if is_home_or_claude(&path, home) {
+            if is_home_or_claude(&path, home) || !seen.insert(canonical(&path)) {
                 continue;
             }
             let shown = path.to_string_lossy().into_owned();
@@ -235,20 +370,22 @@ pub(crate) fn related_in(dir: &Path, home: Option<&Path>) -> RelatedRepos {
                 }
                 continue;
             };
-            if is_home_or_claude(&root, home) || root == own_root || found.contains(&root) {
+            if is_home_or_claude(&root, home) || root == own_root || found.iter().any(|(r, _)| *r == root) {
                 continue;
             }
-            found.push(root);
+            found.push((root, via.clone()));
         }
     }
-    for (i, root) in found.iter().enumerate() {
+    let mut via = Vec::new();
+    for (i, (root, from)) in found.iter().enumerate() {
         if i < RELATED_MAX {
             out.repos.push(repo_at(root));
+            via.push(from.clone());
         } else {
             out.overflow.push(root.to_string_lossy().into_owned());
         }
     }
-    out
+    Related { list: out, via, hub, files: read }
 }
 
 #[tauri::command(async)]
@@ -443,6 +580,73 @@ mod tests {
         assert_eq!(RELATED_MAX, 12);
         assert_eq!(roots(&r), names[..12].to_vec());
         assert_eq!(r.overflow, names[12..].to_vec());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Story CT5a, AC7: the Source tab (`related_in`, `related_repos`) never
+    /// reads a hub's `projects/*/ACCESS.md`; only Code trail asks for them.
+    #[test]
+    fn ct5a_source_unchanged() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let base = temp("ct5a-source");
+        let hub = base.join("hub");
+        let (top, a) = (git_init(&base.join("top")), git_init(&base.join("a")));
+        write(&hub.join("ACCESS.md"), &code_table(1, &[&s(&top)]));
+        write(&hub.join("projects/a/ACCESS.md"), &code_table(1, &[&s(&a)]));
+        let home = base.join("home");
+        let r = related_in(&hub, Some(&home));
+        assert_eq!(roots(&r), vec![s(&top)], "projects/a/ACCESS.md is not read");
+        let w = related_with(&hub, Some(&home), false);
+        assert_eq!((roots(&w.list), w.hub, w.files), (vec![s(&top)], false, vec!["ACCESS.md".to_string()]));
+        let r = related_repos(s(&hub)).unwrap();
+        assert!(!roots(&r).contains(&s(&a)), "{:?}", roots(&r));
+        // Asked for, the same folder's hub links are read.
+        let w = related_with(&hub, Some(&home), true);
+        assert_eq!((roots(&w.list), w.hub), (vec![s(&top), s(&a)], true));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Story CT5a (review L2): a FIFO named ACCESS.md is not read, so the
+    /// list comes back rather than hanging.
+    #[cfg(unix)]
+    #[test]
+    fn ct5a_fifo_access() {
+        let base = temp("ct5a-fifo");
+        let out = Command::new("mkfifo").arg(base.join("ACCESS.md")).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir = base.clone();
+        std::thread::spawn(move || {
+            let r = related_with(&dir, Some(&dir.join("home")), true);
+            tx.send((roots(&r.list), r.files)).ok();
+        });
+        let (repos, files) = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("related_with returned");
+        assert!(repos.is_empty() && files.is_empty(), "{repos:?} {files:?}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Story CT5a (review L3): one checkout named several ways is resolved
+    /// once: git is asked about it once, and it is listed once.
+    #[test]
+    fn ct5a_dedupe_before_git() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let base = temp("ct5a-dedupe");
+        let hub = base.join("hub");
+        let a = git_init(&base.join("a"));
+        let cells = [s(&a), format!("{}/.", s(&a)), "../a".to_string(), s(&a)];
+        let cells: Vec<&str> = cells.iter().map(String::as_str).collect();
+        write(&hub.join("ACCESS.md"), &code_table(1, &cells));
+        crate::git::ASKED.with_borrow_mut(Vec::clear);
+        let r = related_in(&hub, Some(&base.join("home")));
+        assert_eq!(roots(&r), vec![s(&a)]);
+        let tops = crate::git::ASKED.with_borrow(|asked| asked.iter().filter(|q| q.starts_with("rev-parse --show-toplevel")).count());
+        assert_eq!(tops, 2, "the hub's own, and a's once");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

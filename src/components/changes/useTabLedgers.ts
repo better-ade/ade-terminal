@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { watchSessionLedger, type SessionLedger } from "../../lib/codeTrail";
+import { isTrailSuperseded, watchSessionLedger, type SessionLedger } from "../../lib/codeTrail";
 import { LEDGER_TABS_MAX } from "../../lib/changes";
 import { tabLabel } from "../../lib/tabDisplay";
 import { allTabPanes, useTabStore, type Tab } from "../../stores/tabStore";
@@ -68,9 +68,11 @@ export function useTabLedgers(): Record<string, TabLedger> {
       let alive = true;
       let stopWatch: (() => void) | null = null;
       const set = (ledger: SessionLedger) => { if (alive) setLedgers((m) => ({ ...m, [tabId]: ledger })); };
+      const watch = () => { if (alive) stopWatch = watchSessionLedger(tabId, t.ptyIds, set); };
       invoke("trail_open", { tabId, dir: t.folder, added: t.added }).then(
-        () => { if (alive) stopWatch = watchSessionLedger(tabId, t.ptyIds, set); },
-        (e) => set({ sessions: 0, repos: [], outside: 0, error: String(e) }),
+        watch,
+        // Story CT5a: a newer open for this tab registered first; the trail is open.
+        (e) => (isTrailSuperseded(e) ? watch() : set({ sessions: 0, repos: [], outside: 0, error: String(e) })),
       );
       map.set(tabId, { sig: JSON.stringify(t), stop: () => { alive = false; stopWatch?.(); } });
     }

@@ -61,8 +61,33 @@ export function watchSessionLedger(tabId: string, ptyIds: number[], onLedger: (l
  * passed re-validation and the ones that didn't (shown as "not found").
  */
 export interface TrailRepos extends RelatedRepos {
+  own: TrailRepo | null;
+  repos: TrailRepo[];
   added: Repo[];
   addedMissing: string[];
+  /** Story CT5a: the folder's own ACCESS.md made it a hub and its links were read. */
+  hub: boolean;
+  /** Story CT5a: every ACCESS.md read, spelled as `via` is (to watch for a refresh). */
+  accessFiles: string[];
+}
+
+/**
+ * Story CT5a: a repository of the trail and the ACCESS.md that named it, relative
+ * to the folder (`ACCESS.md` for its own; absolute for the git top level's).
+ * `null` on `own` ("this folder").
+ */
+export interface TrailRepo extends Repo {
+  via: string | null;
+}
+
+/**
+ * Story CT5a: `trail_open`'s error when a newer `trail_open` for the same tab
+ * registered first. Not a failure: the newer list is in force.
+ */
+export const TRAIL_SUPERSEDED = "Superseded by a newer trail_open";
+
+export function isTrailSuperseded(err: unknown): boolean {
+  return String(err) === TRAIL_SUPERSEDED;
 }
 
 /** `trail_files`: a root's tracked and untracked files, at most 50 000. */
