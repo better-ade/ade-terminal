@@ -170,7 +170,7 @@ const steps = () => within(trail()).queryAllByRole("button").filter((b) => !b.cl
 /** Renders the tab and opens `root/path` with Open path; resolves with its editor. */
 async function openFile(root: string, path: string): Promise<FakeEditor> {
   render(<CodeTrailTab tabId="t1" folder={APP} />);
-  await screen.findByRole("region", { name: "api" });
+  await screen.findByRole("treeitem", { name: "api" });
   fireEvent.change(box(), { target: { value: `${root}/${path}` } });
   fireEvent.keyDown(box(), { key: "Enter" });
   await waitFor(() => expect(last()?.getValue()).toBe(DISK[root][path]));
@@ -224,7 +224,8 @@ describe("tc_in_column", () => {
     // Opened from the hub's section: the file is the hub's, its repository api's.
     changedIn[HUB] = ["api/src-tauri/src/main.rs"];
     render(<CodeTrailTab tabId="t1" folder={HUB} />);
-    const hub = await screen.findByRole("region", { name: "hub" });
+    // In Changes: the tab's Opened (kept per tab id) may list it until the status arrives.
+    const hub = await within(await screen.findByRole("treeitem", { name: "hub" })).findByRole("treeitem", { name: "Changes" });
     fireEvent.click(await within(hub).findByTitle("api/src-tauri/src/main.rs"));
     await waitFor(() => expect(last()?.getValue()).toBe(DISK[HUB]["api/src-tauri/src/main.rs"]));
     await waitFor(() => expect(last().actions.length).toBeGreaterThan(0));
@@ -283,7 +284,8 @@ describe("tc_other_repos_nested", () => {
     });
     changedIn[HUB] = ["api/src-tauri/src/main.rs"];
     render(<CodeTrailTab tabId="t1" folder={HUB} />);
-    const hub = await screen.findByRole("region", { name: "hub" });
+    // In Changes: the tab's Opened (kept per tab id) may list it until the status arrives.
+    const hub = await within(await screen.findByRole("treeitem", { name: "hub" })).findByRole("treeitem", { name: "Changes" });
     fireEvent.click(await within(hub).findByTitle("api/src-tauri/src/main.rs"));
     await waitFor(() => expect(last()?.getValue()).toBe(DISK[HUB]["api/src-tauri/src/main.rs"]));
     await waitFor(() => expect(last().actions.length).toBeGreaterThan(0));
@@ -398,7 +400,7 @@ describe("tc_column_resize", () => {
 
   it("drag resizes within its limits, collapse hides it, and the width is remembered", async () => {
     render(<CodeTrailTab tabId="t1" folder={APP} />);
-    await screen.findByRole("region", { name: "api" });
+    await screen.findByRole("treeitem", { name: "api" });
     expect(width()).toBe("300px");
 
     // The handle is the column's left edge: dragging left widens it.
@@ -425,7 +427,7 @@ describe("tc_column_resize", () => {
     // Remembered: a new tab starts at the saved width.
     cleanup();
     render(<CodeTrailTab tabId="t2" folder={APP} />);
-    await screen.findByRole("region", { name: "api" });
+    await screen.findByRole("treeitem", { name: "api" });
     expect(width()).toBe("320px");
   });
 

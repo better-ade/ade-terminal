@@ -16,8 +16,6 @@
 .ct-sec__toggle::before { content: "▾"; color: var(--text-muted); }
 .ct-sec__toggle[aria-expanded="false"]::before { content: "▸"; }
 .ct-sec__head { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ct-sec__notlive { color: var(--text-muted); flex-shrink: 0; }
-.ct-sec__title { padding: 6px 10px; font-size: 11px; color: var(--text-secondary); }
 .ct-sec__note { padding: 2px 10px 4px 24px; font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct-add { color: var(--green); }
 .ct-del { color: var(--red); }
@@ -25,13 +23,51 @@
 .ct-file { display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 3px 10px 3px 24px; background: none; border: none; text-align: left; font-size: 12px; color: var(--text-primary); cursor: pointer; }
 .ct-file:hover { background: var(--bg-hover, rgba(255, 255, 255, 0.04)); }
 .ct-file[aria-current="true"] { background: var(--bg-active, rgba(124, 143, 255, 0.12)); }
-.ct-file__st { font-family: var(--font-mono); font-size: 10px; width: 10px; flex-shrink: 0; }
 .ct-st-M { color: var(--yellow); }
 .ct-st-A { color: var(--green); }
 .ct-st-D { color: var(--red); }
 .ct-file__name { flex-shrink: 0; }
 .ct-file__dir { flex: 1; min-width: 0; font-size: 10px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ct-file__ct { flex-shrink: 0; font-family: var(--font-mono); font-size: 10px; }
+
+/* Story CT5b: the explorer, one tree of the repositories. */
+.ct-explorer__head { display: flex; flex-direction: column; gap: 4px; padding: 4px 10px 6px; border-top: 1px solid var(--border); }
+.ct-explorer__row { display: flex; align-items: center; gap: 4px; }
+.ct-explorer__title { flex: 1; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+.ct-icon-btn { background: none; border: none; border-radius: var(--radius-sm); padding: 1px 5px; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
+.ct-icon-btn:hover { background: var(--bg-hover, rgba(255, 255, 255, 0.06)); color: var(--text-primary); }
+.ct-filter { width: 100%; box-sizing: border-box; padding: 3px 6px; font-size: 12px; color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.ct-tree, .ct-group { list-style: none; margin: 0; padding: 0; }
+.ct-tree .ct-node { display: block; padding: 0; outline: none; }
+.ct-tree .ct-file { display: block; width: auto; padding: 0; }
+.ct-tree .ct-file:hover, .ct-tree .ct-file[aria-current="true"] { background: none; }
+.ct-row { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 3px 10px 3px calc(8px + var(--d, 0) * 14px); font-size: 12px; color: var(--text-primary); cursor: pointer; white-space: nowrap; }
+.ct-row:hover { background: var(--bg-hover, rgba(255, 255, 255, 0.04)); }
+.ct-node:focus-visible > .ct-row { outline: 1px solid var(--accent, #7c8fff); outline-offset: -1px; }
+.ct-node[aria-current="true"] > .ct-row { background: var(--bg-active, rgba(124, 143, 255, 0.12)); }
+.ct-row__chev { width: 10px; flex-shrink: 0; font-size: 8px; color: var(--text-muted); transition: transform 0.1s; }
+.ct-row__chev--open { transform: rotate(90deg); }
+.ct-row__icon { width: 12px; height: 12px; flex-shrink: 0; border-radius: 2px; opacity: 0.7; }
+.ct-row__icon--dir { background: var(--yellow); opacity: 0.45; }
+.ct-row__icon--file { border: 1px solid var(--text-muted); box-sizing: border-box; opacity: 0.5; }
+.ct-row__icon--changes { background: var(--green); opacity: 0.45; }
+.ct-row__icon--opened { background: var(--text-muted); opacity: 0.45; }
+.ct-row__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ct-row__name small { margin-left: 6px; font-size: 10px; color: var(--text-muted); }
+.ct-row__meta { flex-shrink: 0; margin-left: auto; font-family: var(--font-mono); font-size: 10px; }
+.ct-badge { width: 18px; height: 18px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; font-size: 9px; font-weight: 700; color: #111; }
+.ct-repo > .ct-row { padding-top: 5px; padding-bottom: 5px; }
+.ct-repo__name { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.ct-repo__title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.ct-repo__sub { font-size: 10px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }
+.ct-live { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: var(--green); }
+.ct-live--off { background: var(--yellow); }
+.ct-tree .ct-file__name { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ct-tree .ct-st-D { text-decoration: line-through; }
+.ct-file__note { font-size: 10px; color: var(--text-muted); font-style: italic; }
+.ct-tree__heading { padding: 8px 10px 2px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+.ct-tree__note { display: flex; align-items: center; gap: 6px; padding: 2px 10px 3px 36px; font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-tree__note > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ct-file--flat .ct-row__meta { margin-left: 0; }
 
 /* Gutter marks (Monaco's linesDecorationsClassName). */
 .ct-mark { margin-left: 3px; width: 3px !important; }
@@ -50,7 +86,6 @@
 .ct-open__choices { position: absolute; top: 100%; left: 12px; z-index: 5; min-width: 280px; max-width: 520px; max-height: 240px; overflow: auto; margin: 0; padding: 2px 0; list-style: none; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .ct-open__choices li { padding: 3px 10px; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct-open__choices li:hover { color: var(--text-primary); background: var(--bg-tertiary, var(--bg-primary)); }
-.ct-sections__head { display: flex; align-items: center; justify-content: space-between; padding-right: 8px; }
 .ct-add-repo { background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px 8px; font-size: 11px; color: var(--text-secondary); cursor: pointer; }
 .ct-add-repo:hover { color: var(--text-primary); }
 .ct-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; }

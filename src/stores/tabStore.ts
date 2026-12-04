@@ -69,6 +69,11 @@ export interface Tab {
   /** Repositories added to a Code trail (story CT2), re-validated on restore. */
   trailAdded?: string[];
   /**
+   * The Code trail explorer's expansion (story CT5b): node id -> expanded, only
+   * the nodes the user set; the others take their defaults.
+   */
+  trailTree?: Record<string, boolean>;
+  /**
    * A terminal tab's Code trail panel (story CT7, rules in lib/rightPanel.ts):
    * unset shows the empty message, "open" the trail; "closed" (the user hid
    * the trail) and "dismissed" (the user closed the empty message) show
@@ -160,7 +165,15 @@ export type TrailPanelState = "open" | "closed" | "dismissed";
 const TRAIL_PANEL_STATES = new Set<unknown>(["open", "closed", "dismissed"]);
 
 /** The Code trail fields a terminal tab keeps across save/load and ⌘⇧T (story CT7). */
-type TrailFields = Pick<Tab, "trailPanel" | "trailFolder" | "trailFolderRefused" | "trailAdded">;
+type TrailFields = Pick<Tab, "trailPanel" | "trailFolder" | "trailFolderRefused" | "trailAdded" | "trailTree">;
+
+/** A saved explorer state (story CT5b): an object of boolean values only, else nothing. */
+function trailTree(value: unknown): Record<string, boolean> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const out: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(value)) if (typeof v === "boolean") out[k] = v;
+  return out;
+}
 
 function trailFields(t: TrailFields): TrailFields {
   const out: TrailFields = {};
@@ -168,6 +181,8 @@ function trailFields(t: TrailFields): TrailFields {
   if (typeof t.trailFolder === "string" && t.trailFolder) out.trailFolder = t.trailFolder;
   if (t.trailFolderRefused === true) out.trailFolderRefused = true;
   if (Array.isArray(t.trailAdded)) out.trailAdded = t.trailAdded.filter((r): r is string => typeof r === "string");
+  const tree = trailTree(t.trailTree);
+  if (tree) out.trailTree = tree;
   return out;
 }
 
@@ -197,6 +212,8 @@ interface TabStore {
   addCodeTrailTab: (folder: string) => string;
   /** The roots added to a Code trail tab, saved with it (story CT2). */
   setTrailAdded: (id: string, roots: string[]) => void;
+  /** The Code trail explorer's expansion, saved with the tab (story CT5b). */
+  setTrailTree: (id: string, tree: Record<string, boolean>) => void;
   /** A terminal tab's Code trail panel state (story CT7). */
   setTrailPanel: (id: string, state: TrailPanelState) => void;
   /**
@@ -454,6 +471,8 @@ export const useTabStore = create<TabStore>((set, get) => {
       openTab({ name: `Trail: ${folder.split("/").pop() || folder}`, type: "codetrail", trailFolder: folder }),
     setTrailAdded: (id, roots) =>
       set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, trailAdded: roots } : t)) })),
+    setTrailTree: (id, trailTree) =>
+      set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, trailTree } : t)) })),
     setTrailPanel: (id, trailPanel) =>
       set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, trailPanel } : t)) })),
     setTrailFolder: (id, folder, refused = false) =>
@@ -721,6 +740,7 @@ interface SavedTab {
   sourceRoot?: string;
   trailFolder?: string;
   trailAdded?: string[];
+  trailTree?: unknown;
   trailPanel?: string;
   trailFolderRefused?: boolean;
   color?: string;
@@ -811,6 +831,7 @@ async function saveSession(): Promise<void> {
         sourceRoot: tab.sourceRoot,
         trailFolder: tab.trailFolder,
         trailAdded: tab.trailAdded,
+        trailTree: tab.trailTree,
         color: tab.color,
       });
       continue;

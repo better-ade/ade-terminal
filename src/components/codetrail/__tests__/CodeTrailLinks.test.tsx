@@ -132,7 +132,7 @@ const shownPath = () => document.querySelector(".ct-tab__name")?.getAttribute("t
 /** Renders the tab and opens `root/path` with Open path; resolves with its editor. */
 async function openFile(root: string, path: string): Promise<FakeEditor> {
   render(<CodeTrailTab tabId="t1" folder={APP} />);
-  await screen.findByRole("region", { name: "api" });
+  await screen.findByRole("treeitem", { name: "api" });
   fireEvent.change(box(), { target: { value: `${root}/${path}` } });
   fireEvent.keyDown(box(), { key: "Enter" });
   await waitFor(() => expect(last()?.getValue()).toBe(DISK[root][path]));

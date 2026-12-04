@@ -32,8 +32,9 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
 
 - **Per-tab fields** (`Tab`, saved with the session, kept by Reopen Closed Tab): `trailPanel`: unset | `"open"` |
   `"closed"` | `"dismissed"`; `trailFolder` (canonical, from the tab's pane cwd); `trailFolderRefused` (the folder is
-  one `trail_open` refuses); `trailAdded` (CT2's added repositories). Setters: `setTrailPanel(id, state)`, `setTrailFolder(id, folder | null, refused)`. Only
-  terminal tabs carry them.
+  one `trail_open` refuses); `trailAdded` (CT2's added repositories); `trailTree` (CT5b's explorer expansion, below).
+  Setters: `setTrailPanel(id, state)`, `setTrailFolder(id, folder | null, refused)`, `setTrailTree(id, map)`. Only
+  terminal tabs carry them (a saved `codetrail` tab also keeps `trailAdded` and `trailTree`).
 - **The rule** (`rightSideView(tab, panels, zoomed)` in `src/lib/rightPanel.ts`): an open Changes, Preview or Artifact
   wins (in that order); else, on a terminal tab that is not zoomed, `"open"` shows the trail, unset shows the empty
   message, `"closed"`/`"dismissed"` show nothing. Other tab types show no trail frame.
@@ -132,7 +133,8 @@ enforced in the backend.
   finishes after a newer one for the same tab registered is refused with exactly `Superseded by a newer trail_open`
   and registers nothing; the webview treats it as not an error (`isTrailSuperseded`: the Code trail asks again, at
   most 3 times; the Changes panel's ledger watch starts as on success). A linked repo has no ✕
-  (edit the ACCESS.md). The refresh button and the `accessFiles` watch are wired in the UI by story CT5b.
+  (edit the ACCESS.md). Story CT5b wired the explorer's refresh button (↻). Not built: a watch on `accessFiles`
+  that refreshes when a read ACCESS.md changes (no story has an AC for it).
 
 ## The marks
 
@@ -165,14 +167,37 @@ type TrailFile = { text: string; marks: Marks; truncated: boolean };
   file's row (`.ct-file[aria-current="true"]`). A single click on a row still only selects it. A re-read that fails
   closes the dialog. `CodeView`'s `onOpenInTab` is optional now: without it the header has no open button.
 
-## The sections (`src/components/codetrail/RepoSections.tsx`, reused by CV4)
+## The explorer (story CT5b, `src/components/codetrail/RepoSections.tsx`)
 
-- One `region` per repository in order (`own` first), headed `name · branch · N files · +a −r`, collapsible; "no
-  changes" when clean; "not found: <path>" per skipped checkout; "+N more" for the overflow.
-- Each section has its own `changes_status({ dir: root })` and its own watch, `watchRepo(root, refresh, onLive)`
-  (`src/lib/watchRepo.ts`, the Changes panel's watch extracted: same exclusions and REFRESH_MS throttle), so an event
-  refreshes only that section. "not live" shows once its watch fails or reports an error.
-- **Opened**: files visited in this tab that aren't currently changed, kept per tab id for the session only.
+- One tree (WAI-ARIA tree pattern): `ul role="tree"` "Repositories", nested `li role="treeitem"` (aria-label = the
+  repository name, the group name, the folder name or the file's repo-relative path) with `ul role="group"` children,
+  `aria-expanded` on expandable items, a roving tabindex and the keys on the tree (↑ ↓ Home End move; → opens, or goes
+  to the first child; ← closes, or goes to the parent; Enter and Space open a file or toggle).
+- Order: the own repository ("this folder", or "this folder (hub)"), the heading "Linked repositories", each linked
+  repository ("via <ACCESS.md>"), "not found: <path>" per skipped checkout, "+N more" for the overflow, the added
+  repositories (✕, story CT2) and the added roots that no longer pass. No own repository: the tree starts at the
+  heading. CT9's ledger list (`own` not given) has no heading.
+- A repository row: badge, name, branch (and where), the live dot (aria-label "live" or "not live, ↻ to retry") and
+  totals `+a −r`. Each repository keeps its own `changes_status({ dir: root })` and its own watch, `watchRepo(root,
+  refresh, onLive)` (`src/lib/watchRepo.ts`, the Changes panel's watch extracted: same exclusions and REFRESH_MS
+  throttle), while mounted, also collapsed; an event refreshes only that repository.
+- Groups per repository: **Changes** (status class `ct-st-M|A|D` on the name, "no changes" when clean); **Opened**
+  (files visited in this tab that aren't currently changed, kept per tab id for the session only; hidden when empty);
+  **Files** (`trail_files` through the tab's `filesOf` cache, asked on the first expand only; folders first, byte
+  order; at most 2,000 entries per folder, then "+N more"; "list capped at 50,000" when capped). The open file has
+  `.ct-file` and `aria-current="true"` in every group that lists it (CT8's focus-back reads the first).
+- Header: "Add repository…" (folder view), ↻ "Refresh" (`trail_open` again with the saved added roots, superseded
+  retried as on open; then the tab's cached file lists are dropped and the tree re-watches only the failed roots and
+  lists again the Files already loaded), "Collapse all" (every repository closed) and "Filter files": 150 ms debounce,
+  narrows Changes, Opened and the Files already loaded (never calls `trail_files`); matching folders show open
+  without touching the saved state, so clearing it restores the expansion.
+- **Saved state** `Tab.trailTree` / `SavedTab.trailTree` (`setTrailTree(id, map)`; saved in `trailFields` and in the
+  non-terminal save; sanitised on load to boolean values): a map node id -> expanded, holding only what the user set.
+  Node ids: `repo\t<root>`, `changes\t<root>`, `opened\t<root>`, `files\t<root>`, `dir\t<root>\t<path>`. A node
+  not in it takes its default: a repository is open when it is the own one or holds, or has held in this view, the
+  open file (every one in CT9's ledger list only; a folder with no own repository keeps its linked ones closed);
+  Changes and Opened open; Files and folders closed. In the ledger list, files opened in a repository with no node
+  there sit in a top-level "Opened" group (id `opened`).
 
 ## Open path and Add repository (story CT2)
 
@@ -201,7 +226,7 @@ type TrailFiles = { files: string[]; capped: boolean };
   to `trail_open` on every open, and shows `addedMissing` as dimmed "not found: <root>" (`.ct-sec--missing`) with a ✕
   that forgets it (no backend call: it was never registered). Added sections follow the linked ones and have a ✕
   ("Remove <name>") that calls `trail_remove_repo`, drops the root from `trailAdded`, Opened and the open file.
-- "Add repository…" is in the sections header and in the empty state ("Not a git repository and no ACCESS.md").
+- "Add repository…" is in the explorer header and in the empty state ("Not a git repository and no ACCESS.md").
 
 ### Open path
 

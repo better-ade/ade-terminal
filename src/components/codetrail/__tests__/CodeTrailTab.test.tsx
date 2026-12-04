@@ -54,6 +54,7 @@ import { OPEN_CODE_TRAIL_EVENT } from "../../../lib/codeTrailOpen";
 import { useTabStore, saveSession, loadSession } from "../../../stores/tabStore";
 import type { ChangedFile, Changes } from "../../../lib/changes";
 import type { RelatedRepos } from "../../../lib/relatedRepos";
+import { repoItem } from "./tree";
 
 const REPO = resolve(__dirname, "../../../..");
 const calls = (cmd: string) => vi.mocked(invoke).mock.calls.filter((c) => c[0] === cmd);
@@ -102,8 +103,14 @@ beforeEach(() => {
   };
 });
 
-const section = (name: string) => screen.findByRole("region", { name });
-const header = (el: HTMLElement) => el.querySelector(".ct-sec__head")!.textContent;
+// Story CT5b: a repository is a treeitem of the explorer, expanded here.
+const section = (name: string) => repoItem(name);
+/** A repository row's name, branch (and where), and totals. */
+const header = (el: HTMLElement) => {
+  const row = el.querySelector(":scope > .ct-row")!;
+  return [".ct-repo__title", ".ct-repo__sub", ".ct-row__meta"].map((c) => row.querySelector(c)?.textContent ?? "").join(" · ");
+};
+const notLive = (el: HTMLElement) => within(el.querySelector(":scope > .ct-row") as HTMLElement).queryByRole("img", { name: /not live/ });
 
 describe("ct_tab_folder", () => {
   it("ct_tab_folder: the palette's \"Toggle Code trail\" asks for one (story CT7's label)", () => {
@@ -145,13 +152,14 @@ describe("ct_repo_sections", () => {
     render(<CodeTrailTab tabId="t1" folder="/hub" />);
     await section("api");
     expect(calls("trail_open")).toEqual([["trail_open", { tabId: "t1", dir: "/hub", added: [] }]]);
-    const regions = screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"));
-    expect(regions).toEqual(["hub", "api", "web", "Opened"]);
-    await waitFor(() => expect(header(screen.getByRole("region", { name: "api" }))).toBe("api · dev · 2 files · +6 −3"));
-    expect(header(screen.getByRole("region", { name: "hub" }))).toBe("hub · main · 1 file · +2 −1");
-    const web = screen.getByRole("region", { name: "web" });
+    const tree = screen.getByRole("tree", { name: "Repositories" });
+    const repos = Array.from(tree.querySelectorAll(":scope > [role=treeitem]")).map((r) => r.getAttribute("aria-label"));
+    expect(repos).toEqual(["hub", "api", "web"]);
+    await waitFor(() => expect(header(screen.getByRole("treeitem", { name: "api" }))).toBe("api · dev · +6 −3"));
+    expect(header(screen.getByRole("treeitem", { name: "hub" }))).toBe("hub · main · this folder · +2 −1");
+    const web = await section("web");
     await within(web).findByText("no changes");
-    expect(header(web)).toBe("web · feat/x · 0 files · +0 −0");
+    expect(header(web)).toBe("web · feat/x · +0 −0");
     // Every repository's status is asked for its own root.
     expect(calls("changes_status").map((c) => (c[1] as { dir: string }).dir).sort()).toEqual(["/code/api", "/code/web", "/hub"]);
   });
@@ -167,16 +175,17 @@ describe("ct_repo_sections", () => {
     render(<CodeTrailTab tabId="t1" folder="/hub" />);
     const api = await section("api");
     await within(api).findByText("a.rs");
-    fireEvent.click(within(api).getByRole("button", { expanded: true }));
+    expect(api.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(api);
     expect(within(api).queryByText("a.rs")).toBeNull();
-    expect(within(api).getByRole("button", { expanded: false })).toBeTruthy();
+    expect(api.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("ct_repo_sections: no repository and no ACCESS.md is the empty state", async () => {
     h.handlers.trail_open = async () => ({ own: null, repos: [], skipped: [], overflow: [] });
     render(<CodeTrailTab tabId="t1" folder="/tmp/plain" />);
     await screen.findByText("Not a git repository and no ACCESS.md");
-    expect(screen.queryAllByRole("region")).toEqual([]);
+    expect(screen.queryAllByRole("treeitem")).toEqual([]);
     expect(calls("changes_status")).toEqual([]);
   });
 
@@ -198,7 +207,7 @@ describe("ct_repo_sections", () => {
     // Committed meanwhile: no longer a change, so it moves to Opened.
     status["/code/api"] = { ...status["/code/api"], files: [changed("src/b.rs", 1, 3)] };
     h.watches["/code/api"].onmessage?.({ type: "changed", path: "/code/api/src/a.rs" });
-    const opened = await screen.findByRole("region", { name: "Opened" });
+    const opened = await within(api).findByRole("treeitem", { name: "Opened" }, { timeout: 2000 });
     await within(opened).findByText("a.rs", {}, { timeout: 2000 });
   });
 });
@@ -214,9 +223,9 @@ describe("ct_live_per_repo", () => {
 
     status["/code/web"] = { ...status["/code/web"], files: [changed("index.ts", 4, 0)] };
     h.watches["/code/web"].onmessage?.({ type: "changed", path: "/code/web/index.ts" });
-    const web = screen.getByRole("region", { name: "web" });
+    const web = await section("web");
     await within(web).findByText("index.ts", {}, { timeout: 2000 });
-    expect(header(web)).toBe("web · feat/x · 1 file · +4 −0");
+    expect(header(web)).toBe("web · feat/x · +4 −0");
     expect(calls("changes_status")).toEqual([["changes_status", { dir: "/code/web" }]]);
   });
 
@@ -228,17 +237,17 @@ describe("ct_live_per_repo", () => {
     };
     render(<CodeTrailTab tabId="t1" folder="/hub" />);
     const api = await section("api");
-    await within(api).findByText("not live");
-    expect(within(screen.getByRole("region", { name: "web" })).queryByText("not live")).toBeNull();
+    await waitFor(() => expect(notLive(api)).toBeTruthy());
+    expect(notLive(screen.getByRole("treeitem", { name: "web" }))).toBeNull();
   });
 
   it("ct_live_per_repo: an error from a running watch shows \"not live\"", async () => {
     render(<CodeTrailTab tabId="t1" folder="/hub" />);
     const hub = await section("hub");
     await waitFor(() => expect(h.watches["/hub"]).toBeTruthy());
-    await waitFor(() => expect(within(hub).queryByText("not live")).toBeNull());
+    await waitFor(() => expect(within(hub).getByRole("img", { name: "live" })).toBeTruthy());
     h.watches["/hub"].onmessage?.({ type: "error" });
-    await within(hub).findByText("not live");
+    await waitFor(() => expect(notLive(hub)).toBeTruthy());
   });
 });
 
