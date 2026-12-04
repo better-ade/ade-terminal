@@ -291,6 +291,8 @@ type TrailHistory = { steps: TrailStep[]; at: number };   // at = -1 when empty;
   Comment: the comment
   ```
   `path` is repo-relative. `repo: ` (the repository's name) is added when the trail lists more than one repository.
+  A comment on a pull request's diff (story PR1, `LineComment.pr` set) always heads `PR #97 (repo) path:41-48`
+  (`.ade/context/pull-requests.md`).
 - **Send to terminal** (`sendPromptToTerminal`): the active tab's active pane, through `sendToActiveTerminal(text, false)`,
   as a bracketed paste (`ESC[200~ … ESC[201~`) with control characters other than `\n` and `\t` dropped (`asPaste`), so
   nothing submits it. Refused, the comments kept, when there is no terminal (`"no-terminal"`) or the pane hasn't turned

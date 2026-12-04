@@ -130,7 +130,7 @@ fn entries(mut child: Child, limit: Duration, max: usize) -> Option<(Vec<String>
 /// What `child` printed and how it ended, when it ends within `limit`. One
 /// still running then is killed and reaped, and the answer is `None`, the
 /// "couldn't tell" every caller already has for a machine without git.
-fn finish(mut child: Child, limit: Duration) -> Option<Output> {
+pub(crate) fn finish(mut child: Child, limit: Duration) -> Option<Output> {
     // Both pipes are read on threads, so a command that prints more than a
     // pipe holds can't stall. Over channels rather than join(): a process
     // git left behind can hold a pipe open after git has ended, and waiting

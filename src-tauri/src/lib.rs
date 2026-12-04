@@ -16,6 +16,7 @@ mod orgo_rules;
 mod platform;
 mod hook_forward;
 mod pty;
+mod pull_requests;
 mod related_repos;
 mod session_ledger;
 mod ptysink;
@@ -588,6 +589,9 @@ pub fn run() {
             code_trail::trail_files_drop,
             session_ledger::session_ledger_watch,
             session_ledger::session_ledger_unwatch,
+            pull_requests::pr_list,
+            pull_requests::pr_view,
+            pull_requests::pr_diff,
             contracts::contracts_detect,
             contracts::contracts_tools,
             contracts::contracts_exec,
