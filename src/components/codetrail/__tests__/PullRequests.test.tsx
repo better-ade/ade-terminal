@@ -152,8 +152,9 @@ describe("pr1_opens_dialog", () => {
       ["pr_view", { tabId: "t1", root: "/code/arena", number: 97 }],
       ["pr_diff", { tabId: "t1", root: "/code/arena", number: 97 }],
     ]);
-    expect(within(dialog).getByText("feat/97 → main")).toBeTruthy();
-    expect(within(dialog).getByText("Looks close")).toBeTruthy();
+    // The body renders when pr_view answers, which can be after the dialog opens.
+    expect(await within(dialog).findByText("feat/97 → main")).toBeTruthy();
+    expect(await within(dialog).findByText("Looks close")).toBeTruthy();
     const files = within(dialog).getByRole("list", { name: "Changed files" });
     expect(within(files).getAllByRole("button").map((b) => b.getAttribute("title"))).toEqual(["src/a.ts", "src/b.ts"]);
     await findMountedEditor();
