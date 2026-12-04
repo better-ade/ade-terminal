@@ -1,16 +1,33 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, render } from "@testing-library/react";
+import { act, render, screen, fireEvent, within } from "@testing-library/react";
 import TrailPanel from "../TrailPanel";
 import { keyboardClaimed, __resetKeyboardOwners } from "../../../lib/keyboardOwner";
 import { useTabStore, type Pane, type PaneNode, type Tab } from "../../../stores/tabStore";
 
 // The trail's list loads its own data; the claim and the panes it is given are all this test is about.
-const given = vi.hoisted(() => ({ ptyIds: [] as (number[] | undefined)[] }));
-vi.mock("../CodeTrailTab", () => ({
-  default: ({ tabId, ptyIds }: { tabId: string; ptyIds?: number[] }) => {
-    given.ptyIds.push(ptyIds);
-    return <button>{`trail ${tabId}`}</button>;
-  },
+const given = vi.hoisted(() => ({
+  ptyIds: [] as (number[] | undefined)[],
+  repos: [] as { root: string; name: string; branch: string }[],
+  invoked: [] as [string, unknown][],
+  silent: [] as string[],
+}));
+vi.mock("../CodeTrailTab", async () => {
+  const { useEffect } = await import("react");
+  return {
+    default: ({ tabId, ptyIds, onRepos }: { tabId: string; ptyIds?: number[]; onRepos?: (r: typeof given.repos) => void }) => {
+      given.ptyIds.push(ptyIds);
+      useEffect(() => { if (!given.silent.includes(tabId)) onRepos?.(given.repos); }, [onRepos, tabId]);
+      return <button>{`trail ${tabId}`}</button>;
+    },
+  };
+});
+// Story PR1: the Pull requests view's only backend call here.
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (cmd: string, args: unknown) => {
+    given.invoked.push([cmd, args]);
+    if (cmd === "pr_list") return { repo: "o/api", prs: [] };
+    throw new Error(`unexpected command: ${cmd}`);
+  }),
 }));
 
 afterEach(() => __resetKeyboardOwners());
@@ -54,5 +71,39 @@ describe("ct9_two_sessions_one_repo: the panel hands the trail its tab's panes",
     expect(given.ptyIds[given.ptyIds.length - 1]).toEqual([1, 3]);
     render(<TrailPanel tabId="b" folder="/p/b" />);
     expect(given.ptyIds[given.ptyIds.length - 1]).toEqual([4]);
+  });
+});
+
+describe("pr1_list_session_repos: the panel's two views", () => {
+  it("pr1_list_session_repos: Code trail | Pull requests; Pull requests lists the repos the trail reports, the trail stays mounted", async () => {
+    given.repos = [{ root: "/code/api", name: "api", branch: "dev" }];
+    given.invoked = [];
+    render(<TrailPanel tabId="a" folder="/code/api" />);
+    const tabs = screen.getByRole("tablist", { name: "Right panel view" });
+    expect(within(tabs).getAllByRole("tab").map((t) => [t.textContent, t.getAttribute("aria-selected")]))
+      .toEqual([["Code trail", "true"], ["Pull requests", "false"]]);
+    expect(given.invoked).toEqual([]);
+    fireEvent.click(screen.getByRole("tab", { name: "Pull requests" }));
+    expect(await screen.findByRole("region", { name: "o/api" })).toBeTruthy();
+    expect(given.invoked).toEqual([["pr_list", { tabId: "a", root: "/code/api" }]]);
+    // Hidden, not gone: its repositories stay registered for the PR commands.
+    expect(screen.getByText("trail a", { selector: "button" }).closest("[hidden]")).not.toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Code trail" }));
+    expect(screen.queryByRole("region", { name: "o/api" })).toBeNull();
+  });
+
+  it("pr1_list_session_repos: after a tab switch, the list never asks for the previous tab's repositories", async () => {
+    given.repos = [{ root: "/code/api", name: "api", branch: "dev" }];
+    given.invoked = [];
+    given.silent = ["b"];
+    const { rerender } = render(<TrailPanel tabId="a" folder="/code/api" />);
+    fireEvent.click(screen.getByRole("tab", { name: "Pull requests" }));
+    expect(await screen.findByRole("region", { name: "o/api" })).toBeTruthy();
+    // Tab b's trail has not reported its repositories yet.
+    rerender(<TrailPanel tabId="b" folder="/code/web" />);
+    await act(async () => {});
+    expect(given.invoked.filter(([, a]) => (a as { tabId: string }).tabId === "b")).toEqual([]);
+    expect(screen.getByText("No repository to list pull requests for")).toBeTruthy();
+    given.silent = [];
   });
 });

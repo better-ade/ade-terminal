@@ -236,3 +236,16 @@ describe("ct9_live (review fixes)", () => {
     await waitFor(() => expect(calls("trail_read").map((c) => c[1])).toEqual([{ tabId: "a", root: "/code/other", path: "src/x.rs" }]));
   });
 });
+
+describe("pr1_list_session_repos: the trail reports the session's repositories (story PR1)", () => {
+  it("pr1_list_session_repos: with a session, the ledger's repositories only; with none, the folder's", async () => {
+    ledgerFor = { a: ledgerOf(["src/a.rs"]) };
+    const seen: string[][] = [];
+    render(<CodeTrailTab tabId="a" folder="/hub" ptyIds={[1]} onRepos={(r) => seen.push(r.map((x) => x.root))} />);
+    await waitFor(() => expect(seen[seen.length - 1]).toEqual(["/code/api"]));
+    cleanup();
+    seen.length = 0;
+    render(<CodeTrailTab tabId="old" folder="/hub" onRepos={(r) => seen.push(r.map((x) => x.root))} />);
+    await waitFor(() => expect(seen[seen.length - 1]).toEqual(["/hub"]));
+  });
+});
