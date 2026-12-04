@@ -435,7 +435,8 @@ mod tests {
     /// and no other backend file looks gh up.
     #[test]
     fn pr1_read_only_one_place_runs_gh() {
-        let src = include_str!("pull_requests.rs");
+        // a Windows checkout may have CRLF line endings: compare with LF only
+        let src = include_str!("pull_requests.rs").replace("\r\n", "\n");
         let body = &src[..src.find("#[cfg(test)]\nmod tests").unwrap()];
         assert_eq!(body.matches("Command::new(").count(), 1);
         let run = body.find("pub(crate) fn run_gh(").unwrap();
