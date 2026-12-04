@@ -98,6 +98,36 @@ roots to trust: CT2's saved `added` roots are each re-checked as `dir` is (below
 - Git runs only through `git::run` (`--no-optional-locks`, 10 s limit), with CV1's subcommands: `diff`, `show`,
   `ls-files` for reads; `trail_open` runs only what `related_repos` runs (`rev-parse`, `symbolic-ref`).
 
+## Hub links (story CT5a, `related_with` in `src-tauri/src/related_repos.rs`)
+
+**Threat model.** The registry exists so the webview reads only inside repositories the user's files name. It guards
+against a compromised or buggy webview asking for any path, and an ACCESS.md naming home, `~/.claude*` or a path
+through a symlink. It does not guard against a user who names a repo on purpose (like Add repository). All rules are
+enforced in the backend.
+
+- **The folder.** `trail_open` canonicalises `dir` and refuses home, a folder holding home, `~/.claude*` (any case,
+  anything inside) and non-directories; `own` there is `null` and unregistered (the registry table above).
+- **Hub.** `<dir>/ACCESS.md` is a regular file (`symlink_metadata`; a symlink does not make a hub). Only then does
+  `trail_open` also read `<dir>/projects/*/ACCESS.md`, then `<dir>/ops/*/ACCESS.md`. `related_repos` (Source tab, CV4)
+  calls `related_with(.., false)` and never reads them: **until story SV4 lands, Code trail reads more ACCESS.md
+  files than the Source tab.**
+- **Order.** `<dir>/ACCESS.md`, the git top level's (when another folder), then `projects/*`, then `ops/*`, folder
+  names sorted by bytes. A repo named twice keeps the first file. `RELATED_MAX` (12) and `overflow` apply in that order.
+- **Bounds.** `projects`, `ops`, each sub-folder and each `ACCESS.md` are checked with `symlink_metadata`: a symlink at
+  any level is skipped; hidden (`.`) folders skipped; only direct sub-folders (nothing deeper); only a regular file of
+  at most 64 KiB (`HUB_FILE_MAX`), opened once read-only and read from that handle, whose device and inode must
+  match the unfollowed path (`symlink_metadata`) and its canonical path, which must be under canonical `<dir>`; at most 64 hub files read (`HUB_FILES_MAX`; the
+  top-level and git top level files are not counted). Cells keep SV3's rules (`~`, relative to the file's folder,
+  absolute); each resolved root is dropped when `is_home_or_claude`.
+- **Shape.** `trail_open` returns `own: TrailRepo | null`, `repos: TrailRepo[]` where `TrailRepo = Repo & { via }`:
+  the ACCESS.md that named it, relative to `<dir>` with `/` (`ACCESS.md` for its own, `projects/a/ACCESS.md`),
+  absolute for the git top level's; `via: null` on `own` (shown as "this folder", or "this folder (hub)" when `hub`).
+  Plus `hub: boolean` and `accessFiles: string[]` (every ACCESS.md read, spelled as `via`, for the watch).
+  `added` stays `Repo[]`. TS: `TrailRepo`, `TrailRepos` in `src/lib/codeTrail.ts`.
+- **Refresh.** `trail_open({ tabId, dir, added })` again rebuilds the tab's roots from the files now plus `added`
+  (each re-checked): a row removed from an ACCESS.md is unregistered; added roots survive. A linked repo has no ✕
+  (edit the ACCESS.md). The refresh button and the `accessFiles` watch are wired in the UI by story CT5b.
+
 ## The marks
 
 ```ts

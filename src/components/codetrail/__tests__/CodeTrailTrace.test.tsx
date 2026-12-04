@@ -78,12 +78,14 @@ const DISK: Record<string, Record<string, string>> = {
   [HUB]: { "api/src-tauri/src/main.rs": "fn main() {\n    read_changes();\n}\n" },
 };
 const OPENED: TrailRepos = {
-  own: { root: APP, name: "app", branch: "main" },
-  repos: [{ root: API, name: "api", branch: "dev" }, { root: WEB, name: "web", branch: "main" }],
+  own: { root: APP, name: "app", branch: "main", via: null },
+  repos: [{ root: API, name: "api", branch: "dev", via: "ACCESS.md" }, { root: WEB, name: "web", branch: "main", via: "ACCESS.md" }],
   skipped: [],
   overflow: [],
   added: [],
   addedMissing: [],
+  hub: false,
+  accessFiles: ["ACCESS.md"],
 };
 
 /** Text matches per root for `viewerKind`; web's were cut at the limit. */

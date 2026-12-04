@@ -64,12 +64,14 @@ beforeEach(() => {
     "/w/api": ["src/main.rs", "apps/api/src/x.ts", "lib/git.rs"],
   };
   opened = {
-    own: { root: "/w/app", name: "app", branch: "main" },
-    repos: [{ root: "/w/api", name: "api", branch: "dev" }],
+    own: { root: "/w/app", name: "app", branch: "main", via: null },
+    repos: [{ root: "/w/api", name: "api", branch: "dev", via: "ACCESS.md" }],
     skipped: [],
     overflow: [],
     added: [],
     addedMissing: [],
+    hub: false,
+    accessFiles: ["ACCESS.md"],
   };
   h.handlers = {
     trail_open: async () => opened,
@@ -270,7 +272,7 @@ describe("ar_backend_picks (the webview half)", () => {
   });
 
   it("the empty state offers Add repository too", async () => {
-    opened = { own: null, repos: [], skipped: [], overflow: [], added: [], addedMissing: [] };
+    opened = { own: null, repos: [], skipped: [], overflow: [], added: [], addedMissing: [], hub: false, accessFiles: [] };
     h.handlers.trail_add_repo = async () => ({ root: "/w/lib", name: "lib", branch: "main" });
     render(<CodeTrailTab tabId="t1" folder="/tmp/plain" />);
     await screen.findByText("Not a git repository and no ACCESS.md");

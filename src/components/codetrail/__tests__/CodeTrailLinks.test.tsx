@@ -75,12 +75,14 @@ const DISK: Record<string, Record<string, string>> = {
   },
 };
 const OPENED: TrailRepos = {
-  own: { root: APP, name: "app", branch: "main" },
-  repos: [{ root: API, name: "api", branch: "dev" }],
+  own: { root: APP, name: "app", branch: "main", via: null },
+  repos: [{ root: API, name: "api", branch: "dev", via: "ACCESS.md" }],
   skipped: [],
   overflow: [],
   added: [],
   addedMissing: [],
+  hub: false,
+  accessFiles: ["ACCESS.md"],
 };
 
 beforeAll(async () => {
