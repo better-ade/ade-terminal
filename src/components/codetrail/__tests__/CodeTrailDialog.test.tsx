@@ -40,6 +40,7 @@ import CodeTrailTab from "../CodeTrailTab";
 import { useTabStore } from "../../../stores/tabStore";
 import { IS_MAC, shortcutLabel } from "../../../lib/shortcuts";
 import type { RelatedRepos } from "../../../lib/relatedRepos";
+import { repoItem } from "./tree";
 
 beforeAll(async () => {
   await import("../../viewer/CodeView");
@@ -80,8 +81,8 @@ beforeEach(() => {
 });
 
 const row = async () => {
-  const api = await screen.findByRole("region", { name: "api" });
-  return within(api).findByRole("button", { name: /a\.rs/ });
+  const api = await repoItem("api");
+  return within(api).findByRole("treeitem", { name: /a\.rs/ });
 };
 
 /** Picks a.rs in the trail, then uses the trail's open action. */
@@ -123,14 +124,14 @@ describe("ct8_close_returns_focus", () => {
     await openDialog();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: /a\.rs/, current: true })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("treeitem", { name: /a\.rs/, current: true })));
   });
 
   it("ct8_close_returns_focus: the close button and a click outside close it too", async () => {
     const dialog = await openDialog();
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: /a\.rs/, current: true })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("treeitem", { name: /a\.rs/, current: true })));
 
     fireEvent.click(screen.getByRole("button", { name: "Pop out" }));
     await screen.findByRole("dialog");

@@ -50,6 +50,7 @@ import Scratchpad, { type ScratchpadHandle } from "../../Scratchpad";
 import { useTabStore, ownViewOnly, type Tab } from "../../../stores/tabStore";
 import { formatPrompt, type LineComment } from "../../../lib/linePrompt";
 import type { RelatedRepos } from "../../../lib/relatedRepos";
+import { repoItem } from "./tree";
 
 beforeAll(async () => {
   await import("../../viewer/CodeView");
@@ -101,9 +102,11 @@ const lastEditor = (): FakeEditor => stub.editors[stub.editors.length - 1];
 
 /** Opens `path` (in the repository section named `repo`) and waits for its editor. */
 async function openFile(path: string, repo = "ade") {
-  const sec = await screen.findByRole("region", { name: repo });
+  // In Changes: the tab's Opened (kept per tab id) may list it until the status arrives.
+  const sec = await within(await repoItem(repo)).findByRole("treeitem", { name: "Changes" });
   const before = stub.editors.length;
-  fireEvent.click(await within(sec).findByRole("button", { name: new RegExp(`(^|\\s)${path.split("/").pop()!.replace(/\./g, "\\.")}`) }));
+  const el = await within(sec).findByRole("treeitem", { name: new RegExp(`(^|/)${path.split("/").pop()!.replace(/\./g, "\\.")}$`) });
+  fireEvent.click(el);
   await findMountedEditor();
   await waitFor(() => expect(stub.editors.length).toBeGreaterThan(before));
   await waitFor(() => expect(lastEditor().getValue()).toBe(TEXT[path] ?? numbered("a", 5)));

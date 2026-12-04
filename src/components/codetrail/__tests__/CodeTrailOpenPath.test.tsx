@@ -43,6 +43,7 @@ import CodeTrailTab from "../CodeTrailTab";
 import { useTabStore, saveSession, loadSession } from "../../../stores/tabStore";
 import type { TrailRepos } from "../../../lib/codeTrail";
 import { IS_MAC } from "../../../lib/shortcuts";
+import { repoItem } from "./tree";
 
 const calls = (cmd: string) => vi.mocked(invoke).mock.calls.filter((c) => c[0] === cmd);
 
@@ -93,6 +94,8 @@ beforeEach(() => {
 });
 
 const box = () => screen.getByRole("combobox", { name: "Open path" });
+/** Story CT5b: the repositories at the explorer's top level. */
+const topRepos = () => Array.from(screen.getByRole("tree").querySelectorAll(":scope > [role=treeitem]")).map((r) => r.getAttribute("aria-label"));
 async function openPath(text: string) {
   fireEvent.change(box(), { target: { value: text } });
   fireEvent.keyDown(box(), { key: "Enter" });
@@ -103,7 +106,7 @@ const reads = () => calls("trail_read").map((c) => c[1] as { root: string; path:
 describe("op_resolve_order", () => {
   it("op_resolve_order: an absolute path under a root opens there, before any relative or suffix match", async () => {
     render(<CodeTrailTab tabId="t1" folder="/w/app" />);
-    await screen.findByRole("region", { name: "api" });
+    await screen.findByRole("treeitem", { name: "api" });
     await openPath("/w/api/src/main.rs:12");
     await waitFor(() => expect(stub.editors.length).toBe(1));
     expect(stub.editors[0].getValue()).toBe("/w/api/src/main.rs\n");
@@ -113,7 +116,7 @@ describe("op_resolve_order", () => {
 
   it("op_resolve_order: a relative path wins over a suffix match, and in two roots it lists both", async () => {
     render(<CodeTrailTab tabId="t1" folder="/w/app" />);
-    await screen.findByRole("region", { name: "api" });
+    await screen.findByRole("treeitem", { name: "api" });
     // In one root only: opened, the file index is never asked.
     await openPath("src/lib/git.ts:4:9");
     await waitFor(() => expect(stub.editors.length).toBe(1));
@@ -130,7 +133,7 @@ describe("op_resolve_order", () => {
 
   it("op_resolve_order: then the shortest unique suffix, asking each root's index lazily; ambiguous lists choices", async () => {
     render(<CodeTrailTab tabId="t1" folder="/w/app" />);
-    await screen.findByRole("region", { name: "api" });
+    await screen.findByRole("treeitem", { name: "api" });
     // A path from another checkout: one file ends it.
     await openPath("(/ci/build/apps/api/src/x.ts:10)");
     await waitFor(() => expect(stub.editors.length).toBe(1));
@@ -146,7 +149,7 @@ describe("op_resolve_order", () => {
 
   it("op_resolve_order: no match says so", async () => {
     render(<CodeTrailTab tabId="t1" folder="/w/app" />);
-    await screen.findByRole("region", { name: "api" });
+    await screen.findByRole("treeitem", { name: "api" });
     await openPath("nowhere.ts:3");
     await screen.findByText("No file matches nowhere.ts");
     expect(stub.editors.length).toBe(0);
@@ -154,11 +157,11 @@ describe("op_resolve_order", () => {
 
   it("op_resolve_order: an unchanged file opened twice joins Opened once", async () => {
     render(<CodeTrailTab tabId="t-op" folder="/w/app" />);
-    await screen.findByRole("region", { name: "api" });
+    await screen.findByRole("treeitem", { name: "api" });
     await openPath("src/lib/git.ts");
     await waitFor(() => expect(stub.editors.length).toBe(1));
     await openPath("src/lib/git.ts:2");
-    const regionOpened = screen.getByRole("region", { name: "Opened" });
+    const regionOpened = await within(await repoItem("app")).findByRole("treeitem", { name: "Opened" });
     await waitFor(() => expect(within(regionOpened).getAllByText("git.ts")).toHaveLength(1));
   });
 
@@ -166,8 +169,8 @@ describe("op_resolve_order", () => {
     const outside = vi.fn();
     window.addEventListener("keydown", outside);
     render(<CodeTrailTab tabId="t1" folder="/w/app" />);
-    await screen.findByRole("region", { name: "api" });
-    const side = screen.getByRole("region", { name: "app" });
+    await screen.findByRole("treeitem", { name: "api" });
+    const side = screen.getByRole("treeitem", { name: "app" });
     // ⌘P on macOS, Ctrl+Shift+P elsewhere: the app's palette key.
     fireEvent.keyDown(side, { key: "p", code: "KeyP", ...(IS_MAC ? { metaKey: true } : { ctrlKey: true, shiftKey: true }) });
     expect(document.activeElement).toBe(box());
@@ -177,7 +180,7 @@ describe("op_resolve_order", () => {
 
   it("op_resolve_order: a watcher event drops the root's index, so the next suffix match asks again", async () => {
     render(<CodeTrailTab tabId="t1" folder="/w/app" />);
-    await screen.findByRole("region", { name: "api" });
+    await screen.findByRole("treeitem", { name: "api" });
     await openPath("x.ts");
     await waitFor(() => expect(calls("trail_files")).toHaveLength(2));
     await waitFor(() => expect(h.watches["/w/api"]).toBeTruthy());
@@ -196,7 +199,7 @@ describe("op_files_cap_cache (the webview half)", () => {
 
   it("a watcher event sends the drop even when the tab holds no list of that root", async () => {
     render(<CodeTrailTab tabId="t1" folder="/w/app" />);
-    await screen.findByRole("region", { name: "api" });
+    await screen.findByRole("treeitem", { name: "api" });
     await waitFor(() => expect(h.watches["/w/api"]).toBeTruthy());
     const before = calls("trail_files_drop").length;
     h.watches["/w/api"].onmessage?.({ type: "changed", path: "/w/api/src/x.ts" });
@@ -214,7 +217,7 @@ describe("op_files_cap_cache (the webview half)", () => {
       return list;
     };
     render(<CodeTrailTab tabId="t1" folder="/w/app" />);
-    await screen.findByRole("region", { name: "api" });
+    await screen.findByRole("treeitem", { name: "api" });
     await waitFor(() => expect(h.watches["/w/api"]).toBeTruthy());
     await openPath("nowhere.ts");
     await waitFor(() => expect(apiFiles()).toHaveLength(1));
@@ -234,7 +237,7 @@ describe("op_files_cap_cache (the webview half)", () => {
       return serve(args);
     };
     render(<CodeTrailTab tabId="t1" folder="/w/app" />);
-    await screen.findByRole("region", { name: "api" });
+    await screen.findByRole("treeitem", { name: "api" });
     await openPath("x.ts");
     await screen.findByText(/Can't list the files of \/w\/api/);
     expect(stub.editors.length).toBe(0);
@@ -249,26 +252,26 @@ describe("ar_backend_picks (the webview half)", () => {
     const tabId = useTabStore.getState().addCodeTrailTab("/w/app");
     h.handlers.trail_add_repo = async () => ({ root: "/w/lib", name: "lib", branch: "main" });
     render(<CodeTrailTab tabId={tabId} folder="/w/app" />);
-    await screen.findByRole("region", { name: "api" });
+    await screen.findByRole("treeitem", { name: "api" });
     fireEvent.click(screen.getByRole("button", { name: "Add repository…" }));
-    await screen.findByRole("region", { name: "lib" });
+    await screen.findByRole("treeitem", { name: "lib" });
     expect(calls("trail_add_repo")).toEqual([["trail_add_repo", { tabId }]]);
     expect(useTabStore.getState().tabs.find((t) => t.id === tabId)?.trailAdded).toEqual(["/w/lib"]);
-    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["app", "api", "lib", "Opened"]);
+    expect(topRepos()).toEqual(["app", "api", "lib"]);
   });
 
   it("a cancelled dialog adds nothing; a refused folder says why", async () => {
     let answer: () => unknown = () => null;
     h.handlers.trail_add_repo = async () => answer();
     render(<CodeTrailTab tabId="t1" folder="/w/app" />);
-    await screen.findByRole("region", { name: "api" });
+    await screen.findByRole("treeitem", { name: "api" });
     fireEvent.click(screen.getByRole("button", { name: "Add repository…" }));
     await waitFor(() => expect(calls("trail_add_repo")).toHaveLength(1));
-    expect(screen.getAllByRole("region")).toHaveLength(3);
+    expect(topRepos()).toHaveLength(2);
     answer = () => { throw "Not a git repository: /w/notes"; };
     fireEvent.click(screen.getByRole("button", { name: "Add repository…" }));
     await screen.findByText("Not a git repository: /w/notes");
-    expect(screen.getAllByRole("region")).toHaveLength(3);
+    expect(topRepos()).toHaveLength(2);
   });
 
   it("the empty state offers Add repository too", async () => {
@@ -277,7 +280,7 @@ describe("ar_backend_picks (the webview half)", () => {
     render(<CodeTrailTab tabId="t1" folder="/tmp/plain" />);
     await screen.findByText("Not a git repository and no ACCESS.md");
     fireEvent.click(screen.getByRole("button", { name: "Add repository…" }));
-    await screen.findByRole("region", { name: "lib" });
+    await screen.findByRole("treeitem", { name: "lib" });
   });
 });
 
@@ -293,7 +296,7 @@ describe("ar_restore_revalidates", () => {
 
     opened = { ...opened, added: [{ root: "/w/lib", name: "lib", branch: "main" }], addedMissing: ["/w/gone"] };
     render(<CodeTrailTab tabId={restored.id} folder="/w/app" />);
-    await screen.findByRole("region", { name: "lib" });
+    await screen.findByRole("treeitem", { name: "lib" });
     expect(calls("trail_open")).toEqual([["trail_open", { tabId: restored.id, dir: "/w/app", added: ["/w/lib", "/w/gone"] }]]);
     const missing = screen.getByText("not found: /w/gone");
     expect(missing.closest(".ct-sec--missing")).toBeTruthy();
@@ -310,17 +313,17 @@ describe("ar_remove", () => {
     opened = { ...opened, added: [{ root: "/w/lib", name: "lib", branch: "main" }] };
     h.handlers.trail_remove_repo = async () => null;
     render(<CodeTrailTab tabId={tabId} folder="/w/app" />);
-    const lib = await screen.findByRole("region", { name: "lib" });
+    const lib = await screen.findByRole("treeitem", { name: "lib" });
     // Only an added repository has the ✕.
-    expect(within(screen.getByRole("region", { name: "api" })).queryByRole("button", { name: /Remove/ })).toBeNull();
+    expect(within(screen.getByRole("treeitem", { name: "api" })).queryByRole("button", { name: /Remove/ })).toBeNull();
     await openPath("/w/lib/a.ts");
     await waitFor(() => expect(stub.editors.length).toBe(1));
     fireEvent.click(within(lib).getByRole("button", { name: "Remove lib" }));
-    await waitFor(() => expect(screen.queryByRole("region", { name: "lib" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("treeitem", { name: "lib" })).toBeNull());
     expect(calls("trail_remove_repo")).toEqual([["trail_remove_repo", { tabId, root: "/w/lib" }]]);
     expect(useTabStore.getState().tabs.find((t) => t.id === tabId)?.trailAdded).toEqual([]);
     expect(screen.getByText("Pick a file to read it whole, its changes marked.")).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "Opened" })).queryByText("a.ts")).toBeNull();
+    expect(screen.queryByRole("treeitem", { name: "a.ts" })).toBeNull();
   });
 
   it("ar_remove: ✕ on a \"not found\" root forgets it without asking the backend", async () => {

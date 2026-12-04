@@ -499,3 +499,21 @@ describe("ct7_restore", () => {
     expect(vi.mocked(invoke).mock.calls.some(([c]) => c === "trail_close")).toBe(false);
   });
 });
+
+describe("ct5b_saved_state", () => {
+  it("ct5b_saved_state: a terminal tab's trailTree survives save/load (trailFields); non-boolean values are dropped on load", async () => {
+    const a = terminal("/p/a", 1);
+    store().setTrailTree(a, { "repo\t/p/a": false, "files\t/p/a": true });
+    await saveSession();
+    useTabStore.setState({ tabs: [], activeTabId: "" });
+    expect(loadSession()).toBe(true);
+    expect(store().tabs[0].trailTree).toEqual({ "repo\t/p/a": false, "files\t/p/a": true });
+
+    const saved = JSON.parse(localStorage.getItem("ade-session")!);
+    saved.tabs[0].trailTree = { "repo\t/p/a": true, "changes\t/p/a": "yes", "opened\t/p/a": 1, "files\t/p/a": null };
+    localStorage.setItem("ade-session", JSON.stringify(saved));
+    useTabStore.setState({ tabs: [], activeTabId: "" });
+    expect(loadSession()).toBe(true);
+    expect(store().tabs[0].trailTree).toEqual({ "repo\t/p/a": true });
+  });
+});

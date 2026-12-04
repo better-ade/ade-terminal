@@ -255,9 +255,10 @@ export default function Editor(props: Record<string, unknown>) {
 
 /** The editor element, once every editor in the page has mounted. */
 export async function findMountedEditor(): Promise<HTMLElement> {
-  const el = await screen.findByTestId("monaco-stub");
+  // CI runners can take over a second to mount the lazy editor; the default 1 s wait flaked (ct8_maximize).
+  const el = await screen.findByTestId("monaco-stub", {}, { timeout: 5000 });
   await waitFor(() => {
     for (const e of screen.getAllByTestId("monaco-stub")) expect(e.dataset.mounted).toBe("true");
-  });
+  }, { timeout: 5000 });
   return el;
 }

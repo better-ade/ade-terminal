@@ -32,6 +32,7 @@ import { invoke } from "@tauri-apps/api/core";
 import CodeTrailTab from "../CodeTrailTab";
 import { useTabStore } from "../../../stores/tabStore";
 import type { ChangedFile, Changes } from "../../../lib/changes";
+import { repoItem } from "./tree";
 import type { RelatedRepos } from "../../../lib/relatedRepos";
 import type { SessionLedger } from "../../../lib/codeTrail";
 
@@ -98,20 +99,20 @@ describe("ct9_two_sessions_one_repo", () => {
     ledgerFor = { a: ledgerOf(["src/a.rs"]), b: ledgerOf(["src/b.rs"]) };
     const one = render(<CodeTrailTab tabId="a" folder="/hub" ptyIds={[1]} />);
     const two = render(<CodeTrailTab tabId="b" folder="/hub" ptyIds={[2]} />);
-    const apiA = await within(one.container).findByRole("region", { name: "api" });
-    const apiB = await within(two.container).findByRole("region", { name: "api" });
+    const apiA = await repoItem("api", within(one.container));
+    const apiB = await repoItem("api", within(two.container));
     await waitFor(() => expect(rows(apiA)).toEqual(["src/a.rs"]));
     await waitFor(() => expect(rows(apiB)).toEqual(["src/b.rs"]));
     // Each tab asked for its own panes' sessions, after its trail was open.
     expect(calls("session_ledger_watch").map((c) => [(c[1] as { tabId: string }).tabId, (c[1] as { ptyIds: number[] }).ptyIds])).toEqual([["a", [1]], ["b", [2]]]);
     // The hub repository, edited by neither, isn't listed.
-    expect(within(one.container).queryByRole("region", { name: "hub" })).toBeNull();
+    expect(within(one.container).queryByRole("treeitem", { name: "hub" })).toBeNull();
   });
 
   it("ct9_two_sessions_one_repo: the watch stops when the panel goes", async () => {
     ledgerFor = { a: ledgerOf(["src/a.rs"]) };
     const view = render(<CodeTrailTab tabId="a" folder="/hub" ptyIds={[1]} />);
-    await screen.findByRole("region", { name: "api" });
+    await repoItem("api");
     view.unmount();
     await waitFor(() => expect(calls("session_ledger_unwatch")).toEqual([["session_ledger_unwatch", { id: 1 }]]));
   });
@@ -125,20 +126,20 @@ describe("ct9_status_off_fallback", () => {
     expect(await screen.findByRole("checkbox", { name: "Agent status" })).toBeTruthy();
     expect(calls("agent_status_get")).toEqual([["agent_status_get", { cwd: "/hub" }]]);
     // The folder view: every repository, every change.
-    const api = await screen.findByRole("region", { name: "api" });
+    const api = await repoItem("api");
     await waitFor(() => expect(rows(api)).toEqual(["src/a.rs", "src/b.rs"]));
-    expect(await screen.findByRole("region", { name: "hub" })).toBeTruthy();
+    expect(await repoItem("hub")).toBeTruthy();
   });
 
   it("ct9_status_off_fallback: with a session the line is gone; a trail with no panes (an old trail tab) never asks for a ledger", async () => {
     ledgerFor = { a: ledgerOf(["src/a.rs"]) };
     render(<CodeTrailTab tabId="a" folder="/hub" ptyIds={[1]} />);
-    await waitFor(() => expect(rows(screen.getByRole("region", { name: "api" }))).toEqual(["src/a.rs"]));
+    await waitFor(() => expect(rows(screen.getByRole("treeitem", { name: "api" }))).toEqual(["src/a.rs"]));
     expect(screen.queryByText("Turn on Agent status to see only this session's edits")).toBeNull();
     cleanup();
     vi.mocked(invoke).mockClear();
     render(<CodeTrailTab tabId="old" folder="/hub" />);
-    const api = await screen.findByRole("region", { name: "api" });
+    const api = await repoItem("api");
     await waitFor(() => expect(rows(api)).toEqual(["src/a.rs", "src/b.rs"]));
     expect(calls("session_ledger_watch")).toEqual([]);
   });
@@ -148,7 +149,7 @@ describe("ct9_other_changes", () => {
   it("ct9_other_changes: an uncommitted file not in the ledger appears only under \"Other changes\"", async () => {
     ledgerFor = { a: ledgerOf(["src/a.rs", "src/done.rs"]) };
     render(<CodeTrailTab tabId="a" folder="/hub" ptyIds={[1]} />);
-    const api = await screen.findByRole("region", { name: "api" });
+    const api = await repoItem("api");
     await waitFor(() => expect(rows(api)).toEqual(["src/a.rs", "src/done.rs"]));
     // A ledger file with no diff left says so.
     expect(within(api).getByText("edited, no uncommitted change")).toBeTruthy();
@@ -170,7 +171,7 @@ describe("ct9_other_changes", () => {
     ledgerFor = { a: { sessions: 1, repos: [], outside: 0 } };
     render(<CodeTrailTab tabId="a" folder="/hub" ptyIds={[1]} />);
     expect(await screen.findByText("This session hasn't edited a file yet.")).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "api" })).toBeNull();
+    expect(screen.queryByRole("treeitem", { name: "api" })).toBeNull();
   });
 });
 
@@ -178,10 +179,10 @@ describe("ct9_live", () => {
   it("ct9_live: a ledger update event adds the file to the open panel", async () => {
     ledgerFor = { a: ledgerOf(["src/a.rs"]) };
     render(<CodeTrailTab tabId="a" folder="/hub" ptyIds={[1]} />);
-    const api = await screen.findByRole("region", { name: "api" });
+    const api = await repoItem("api");
     await waitFor(() => expect(rows(api)).toEqual(["src/a.rs"]));
     act(() => h.ledgers.a.onmessage?.(ledgerOf(["src/a.rs", "src/b.rs"])));
-    await waitFor(() => expect(rows(screen.getByRole("region", { name: "api" }))).toEqual(["src/a.rs", "src/b.rs"]));
+    await waitFor(() => expect(rows(screen.getByRole("treeitem", { name: "api" }))).toEqual(["src/a.rs", "src/b.rs"]));
     expect(screen.queryByRole("button", { name: /Other changes in these repos/ })).toBeNull();
   });
 });
@@ -190,13 +191,13 @@ describe("ct9_live (review fixes)", () => {
   it("ct9_live: a pane change keeps the listed edits until the new watch answers", async () => {
     ledgerFor = { a: ledgerOf(["src/a.rs"]) };
     const { rerender } = render(<CodeTrailTab tabId="a" folder="/hub" ptyIds={[1]} />);
-    await waitFor(() => expect(rows(screen.getByRole("region", { name: "api" }))).toEqual(["src/a.rs"]));
+    await waitFor(() => expect(rows(screen.getByRole("treeitem", { name: "api" }))).toEqual(["src/a.rs"]));
     ledgerFor = {};
     rerender(<CodeTrailTab tabId="a" folder="/hub" ptyIds={[1, 2]} />);
     await waitFor(() => expect(calls("session_ledger_watch").map((c) => (c[1] as { ptyIds: number[] }).ptyIds)).toEqual([[1], [1, 2]]));
-    expect(rows(screen.getByRole("region", { name: "api" }))).toEqual(["src/a.rs"]);
+    expect(rows(screen.getByRole("treeitem", { name: "api" }))).toEqual(["src/a.rs"]);
     act(() => h.ledgers.a.onmessage?.(ledgerOf(["src/b.rs"])));
-    await waitFor(() => expect(rows(screen.getByRole("region", { name: "api" }))).toEqual(["src/b.rs"]));
+    await waitFor(() => expect(rows(screen.getByRole("treeitem", { name: "api" }))).toEqual(["src/b.rs"]));
   });
 
   it("ct9_status_off_fallback: a failed ledger command shows the folder view and the error, not the Agent status line", async () => {
@@ -204,7 +205,7 @@ describe("ct9_live (review fixes)", () => {
     render(<CodeTrailTab tabId="a" folder="/hub" ptyIds={[1]} />);
     expect(await screen.findByText(/Can't list this session's edits: .*ledger state missing/)).toBeTruthy();
     expect(screen.queryByText("Turn on Agent status to see only this session's edits")).toBeNull();
-    const api = await screen.findByRole("region", { name: "api" });
+    const api = await repoItem("api");
     await waitFor(() => expect(rows(api)).toEqual(["src/a.rs", "src/b.rs"]));
   });
 
@@ -214,7 +215,7 @@ describe("ct9_live (review fixes)", () => {
     const f = (path: string) => ({ path, first: "2026-12-03T01:00:00Z", last: "2026-12-03T01:00:00Z" });
     ledgerFor = { a: { sessions: 1, outside: 0, repos: [{ ...API, files: [f("src/a.rs")] }, { ...OTHER, files: [f("src/x.rs")] }] } };
     render(<CodeTrailTab tabId="a" folder="/hub" ptyIds={[1]} />);
-    await waitFor(() => expect(rows(screen.getByRole("region", { name: "other" }))).toEqual(["src/x.rs"]));
+    await waitFor(() => expect(rows(screen.getByRole("treeitem", { name: "other" }))).toEqual(["src/x.rs"]));
     await waitFor(() => expect(calls("changes_status").map((c) => (c[1] as { dir: string }).dir)).toContain("/code/other"));
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     fireEvent.click(screen.getByRole("button", { name: "Other changes in these repos (1)" }));
@@ -229,11 +230,29 @@ describe("ct9_live (review fixes)", () => {
       ({ text: `${root}/${path}\n`, marks: { added: [], changed: [], removedAfter: [], deleted: false }, truncated: false });
     ledgerFor = { a: { sessions: 1, outside: 0, repos: [{ ...OTHER, files: [{ path: "src/x.rs", first: "2026-12-03T01:00:00Z", last: "2026-12-03T01:00:00Z" }] }] } };
     render(<CodeTrailTab tabId="a" folder="/hub" ptyIds={[1]} />);
-    await waitFor(() => expect(rows(screen.getByRole("region", { name: "other" }))).toEqual(["src/x.rs"]));
+    await waitFor(() => expect(rows(screen.getByRole("treeitem", { name: "other" }))).toEqual(["src/x.rs"]));
     const box = screen.getByRole("combobox", { name: "Open path" });
     fireEvent.change(box, { target: { value: "/code/other/src/x.rs" } });
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(calls("trail_read").map((c) => c[1])).toEqual([{ tabId: "a", root: "/code/other", path: "src/x.rs" }]));
+  });
+});
+
+describe("ct5b_groups (ledger list)", () => {
+  it("ct5b_groups: a file opened in a repository the ledger list has no node for sits in a top-level Opened group", async () => {
+    h.handlers.trail_read = async ({ root, path }) =>
+      ({ text: `${root}/${path}\n`, marks: { added: [], changed: [], removedAfter: [], deleted: false }, truncated: false });
+    ledgerFor = { a: ledgerOf(["src/a.rs"]) };
+    render(<CodeTrailTab tabId="a" folder="/hub" ptyIds={[1]} />);
+    await waitFor(() => expect(rows(screen.getByRole("treeitem", { name: "api" }))).toEqual(["src/a.rs"]));
+    expect(screen.queryByRole("treeitem", { name: "hub" })).toBeNull();
+    const box = screen.getByRole("combobox", { name: "Open path" });
+    fireEvent.change(box, { target: { value: "/hub/README.md" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    const group = await screen.findByRole("treeitem", { name: "Opened" });
+    expect(group.parentElement?.getAttribute("role")).toBe("tree");
+    const file = within(group).getByRole("treeitem", { name: "hub/README.md" });
+    expect(file.getAttribute("aria-current")).toBe("true");
   });
 });
 

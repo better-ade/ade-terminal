@@ -18,7 +18,7 @@ import { useTabStore, type PreviewReveal } from "../../stores/tabStore";
 import { Centered, Status } from "../viewer/shared";
 import PopupDialog from "../ui/PopupDialog";
 import AgentStatusToggle from "../AgentStatusToggle";
-import RepoSections, { type TrailPick } from "./RepoSections";
+import RepoSections, { type TrailPick, type TreeState } from "./RepoSections";
 import TraceColumn, { type TraceAt } from "./TraceColumn";
 import type { PickedSymbol } from "../../lib/traceAction";
 import { QUOTE_MAX, type LineComment } from "../../lib/linePrompt";
@@ -128,6 +128,12 @@ export default function CodeTrailTab({
   const [copied, setCopied] = useState(false);
   const [trace, setTrace] = useState<TraceAt | null>(null);
   const [comments, setComments] = useState<LineComment[]>([]);
+  // Story CT5b: the explorer's saved expansion, and the refresh count that
+  // re-watches failed roots and lists loaded Files again.
+  // Read live, so a remount (folder ↔ ledger view) seeds from the current map.
+  const tree: TreeState | undefined = useTabStore((s) => s.tabs.find((t) => t.id === tabId)?.trailTree);
+  const onTree = useCallback((m: TreeState) => useTabStore.getState().setTrailTree(tabId, m), [tabId]);
+  const [retry, setRetry] = useState(0);
   const exists = useRef(new Map<string, Promise<boolean>>());
   const ts = useRef<{ root: string; source: Promise<TraceSource>; release: () => void } | null>(null);
   useEffect(() => () => {
@@ -481,6 +487,38 @@ export default function CodeTrailTab({
     );
   };
 
+  // Story CT5b: the ACCESS.md files read again (trail_open with the saved
+  // added roots, a superseded answer asked again as on open); then the cached
+  // file lists go and the tree re-watches failed roots.
+  const refreshing = useRef(0);
+  const onRefresh = useCallback(() => {
+    const id = ++refreshing.current;
+    setAddError(null);
+    const saved = useTabStore.getState().tabs.find((t) => t.id === tabId)?.trailAdded ?? [];
+    let tries = 0;
+    const ask = (): void => {
+      invoke<TrailRepos>("trail_open", { tabId, dir: folder, added: saved }).then(
+        (r) => {
+          if (id !== refreshing.current) return;
+          setRelated(r);
+          for (const root of [...fileLists.current.keys()]) {
+            forgetList(root);
+            invoke("trail_files_drop", { tabId, root }).catch(() => {});
+          }
+          setRetry((n) => n + 1);
+        },
+        (err) => {
+          if (id !== refreshing.current) return;
+          if (isTrailSuperseded(err) && ++tries < 3) ask();
+          else setAddError(`Can't refresh: ${String(err)}`);
+        },
+      );
+    };
+    ask();
+  // forgetList only touches refs.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabId, folder]);
+
   const remove = (repo: Repo) => {
     const { root } = repo;
     invoke("trail_remove_repo", { tabId, root }).then(
@@ -505,7 +543,7 @@ export default function CodeTrailTab({
 
   // A saved root that no longer passes: forgotten here, it was never registered.
   const forget = (root: string) => {
-    setRelated((r) => (r ? { ...r, addedMissing: r.addedMissing.filter((x) => x !== root) } : r));
+    setRelated((r) => (r ? { ...r, addedMissing: (r.addedMissing ?? []).filter((x) => x !== root) } : r));
     saveAdded(tabId, (roots) => roots.filter((x) => x !== root));
   };
   const current = loaded && same(loaded.pick, selected) ? loaded : null;
@@ -572,6 +610,11 @@ export default function CodeTrailTab({
         {related && byLedger && (
           <RepoSections
             repos={ledgerRepos}
+            listFiles={filesOf}
+            onRefresh={onRefresh}
+            retry={retry}
+            tree={tree}
+            onTree={onTree}
             edited={edited}
             othersFrom={[...linked, ...added].map((r) => r.root)}
             outside={byLedger.outside}
@@ -593,10 +636,12 @@ export default function CodeTrailTab({
         )}
         {related && !waiting && !byLedger && repos.length > 0 && (
           <RepoSections
-            repos={linked}
+            own={related.own ?? null}
+            repos={related.repos}
+            hub={related.hub ?? false}
             added={added}
             skipped={related.skipped}
-            missing={related.addedMissing}
+            missing={related.addedMissing ?? []}
             overflow={related.overflow}
             opened={notChanged}
             selected={selected}
@@ -605,6 +650,11 @@ export default function CodeTrailTab({
             onAdd={add}
             onRemove={remove}
             onForget={forget}
+            listFiles={filesOf}
+            onRefresh={onRefresh}
+            retry={retry}
+            tree={tree}
+            onTree={onTree}
           />
         )}
       </div>
