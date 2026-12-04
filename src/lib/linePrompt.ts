@@ -9,7 +9,11 @@ import { bracketedPasteOn } from "../hooks/useTerminal";
  * repository `root` named `repo`. `lines` are the selected lines as they read
  * when the comment was added (empty past `QUOTE_MAX`).
  */
-export type LineComment = { root: string; path: string; repo: string; start: number; end: number; lines: string[]; text: string };
+export type LineComment = {
+  root: string; path: string; repo: string; start: number; end: number; lines: string[]; text: string;
+  /** Story PR1: the comment is on this pull request's diff (`repo` is its GitHub name's last part). */
+  pr?: number;
+};
 
 /** At most this many selected lines are quoted; a longer selection gives the range only. */
 export const QUOTE_MAX = 20;
@@ -37,15 +41,17 @@ export const rangeLabel = (start: number, end: number) => (start === end ? `${st
 /**
  * The prompt: one block per comment, in the order added, blank-line apart.
  *
- *     [repo: ]path:41-48
+ *     [repo: ]path:41-48      (a pull request's diff: PR #97 (repo) path:41-48)
  *     > each selected line (only when there are at most QUOTE_MAX)
  *     Comment: the comment
  *
- * `withRepo` (the trail lists more than one repository) names each block's repository.
+ * `withRepo` (the trail lists more than one repository) names each block's
+ * repository; a comment on a pull request (story PR1) always names its PR and repository.
  */
 export function formatPrompt(comments: LineComment[], withRepo: boolean): string {
   return comments.map((c) => {
-    const head = `${withRepo ? `${c.repo}: ` : ""}${c.path}:${rangeLabel(c.start, c.end)}`;
+    const where = c.pr !== undefined ? `PR #${c.pr} (${c.repo}) ` : withRepo ? `${c.repo}: ` : "";
+    const head = `${where}${c.path}:${rangeLabel(c.start, c.end)}`;
     const quote = c.end - c.start + 1 <= QUOTE_MAX ? c.lines.map((l) => `> ${l}\n`).join("") : "";
     return `${head}\n${quote}Comment: ${c.text}`;
   }).join("\n\n");

@@ -439,7 +439,7 @@ impl TrailRegistry {
     }
 
     /// `root` when it is registered for `tab_id`.
-    fn root(&self, tab_id: &str, root: &str) -> Result<PathBuf, String> {
+    pub(crate) fn root(&self, tab_id: &str, root: &str) -> Result<PathBuf, String> {
         Ok(self.access(tab_id, root)?.0)
     }
 

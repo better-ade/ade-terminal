@@ -80,7 +80,15 @@ function lineCount(text: string): number {
  * Story CT10: selected lines take a comment; the pending comments make one
  * prompt, sent to the terminal (typed, never submitted) or the scratchpad.
  */
-export default function CodeTrailTab({ tabId, folder, ptyIds }: { tabId: string; folder: string; ptyIds?: number[] }) {
+export default function CodeTrailTab({
+  tabId, folder, ptyIds, onRepos,
+}: {
+  tabId: string;
+  folder: string;
+  ptyIds?: number[];
+  /** Story PR1: the session's repositories (the ledger's, once a session is known; else the folder's), as they change. */
+  onRepos?: (repos: Repo[]) => void;
+}) {
   const [related, setRelated] = useState<TrailRepos | null>(null);
   const [ledger, setLedger] = useState<SessionLedger | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
@@ -214,6 +222,14 @@ export default function CodeTrailTab({ tabId, folder, ptyIds }: { tabId: string;
     : [...linked, ...added];
   const reposRef = useRef(repos);
   reposRef.current = repos;
+  // Story PR1: the Pull requests view lists these. Every one is registered for the tab.
+  const sessionRepos = byLedger ? ledgerRepos : related?.own ? [related.own] : [];
+  const sessionKey = sessionRepos.map((r) => `${r.root}\0${r.name}\0${r.branch}`).join("\n");
+  const sessionRef = useRef(sessionRepos);
+  sessionRef.current = sessionRepos;
+  useEffect(() => {
+    onRepos?.(sessionRef.current);
+  }, [sessionKey, onRepos]);
 
   const filesOf = useCallback(async (root: string): Promise<TrailFiles | { error: string }> => {
     const have = fileLists.current.get(root);
