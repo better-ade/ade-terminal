@@ -258,3 +258,24 @@ describe("ct_budget (the static half; npm run perf:check is the gate)", () => {
     expect(right).not.toMatch(/from "\.\/codeTrail"/);
   });
 });
+
+describe("ct5a_superseded", () => {
+  it("ct5a_superseded: an open refused because a newer one registered is asked again, with no error shown", async () => {
+    let n = 0;
+    h.handlers.trail_open = async () => {
+      if (n++ === 0) throw "Superseded by a newer trail_open";
+      return HUB;
+    };
+    render(<CodeTrailTab tabId="t1" folder="/hub" />);
+    await section("api");
+    expect(calls("trail_open")).toHaveLength(2);
+    expect(screen.queryByText(/Can't open this folder/)).toBeNull();
+  });
+
+  it("ct5a_superseded: any other error is still shown", async () => {
+    h.handlers.trail_open = async () => { throw "Not opened: /hub is home"; };
+    render(<CodeTrailTab tabId="t1" folder="/hub" />);
+    await screen.findByText("Can't open this folder: Not opened: /hub is home");
+    expect(calls("trail_open")).toHaveLength(1);
+  });
+});

@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { invoke } from "@tauri-apps/api/core";
 import type { ChangedFile } from "../../lib/changes";
 import {
-  bestTail, keepRanges, parseOpenPath, watchSessionLedger,
+  bestTail, isTrailSuperseded, keepRanges, parseOpenPath, watchSessionLedger,
   type LedgerFile, type SessionLedger, type TrailFile, type TrailFiles, type TrailRepos,
 } from "../../lib/codeTrail";
 import { containingRoot, type Repo } from "../../lib/relatedRepos";
@@ -134,10 +134,18 @@ export default function CodeTrailTab({ tabId, folder, ptyIds }: { tabId: string;
     fileLists.current.clear();
     // The roots added before, saved with the tab: the backend checks each again.
     const added = useTabStore.getState().tabs.find((t) => t.id === tabId)?.trailAdded ?? [];
-    invoke<TrailRepos>("trail_open", { tabId, dir: folder, added }).then(
+    // Story CT5a: refused because a newer open for this tab registered
+    // first (the Changes panel opens it too): asked again, not an error.
+    let tries = 0;
+    const ask = () => invoke<TrailRepos>("trail_open", { tabId, dir: folder, added }).then(
       (r) => { if (alive) setRelated(r); },
-      (err) => { if (alive) setOpenError(String(err)); },
+      (err) => {
+        if (!alive) return;
+        if (isTrailSuperseded(err) && ++tries < 3) ask();
+        else setOpenError(String(err));
+      },
     );
+    ask();
     return () => { alive = false; };
   }, [tabId, folder]);
 

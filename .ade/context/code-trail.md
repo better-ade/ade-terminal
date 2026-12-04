@@ -116,8 +116,11 @@ enforced in the backend.
 - **Bounds.** `projects`, `ops`, each sub-folder and each `ACCESS.md` are checked with `symlink_metadata`: a symlink at
   any level is skipped; hidden (`.`) folders skipped; only direct sub-folders (nothing deeper); only a regular file of
   at most 64 KiB (`HUB_FILE_MAX`), opened once read-only and read from that handle, whose device and inode must
-  match the unfollowed path (`symlink_metadata`) and its canonical path, which must be under canonical `<dir>`; at most 64 hub files read (`HUB_FILES_MAX`; the
-  top-level and git top level files are not counted). Cells keep SV3's rules (`~`, relative to the file's folder,
+  match the unfollowed path (`symlink_metadata`) and its canonical path, which must be under canonical `<dir>`; at most 64 hub files opened (`HUB_FILES_MAX`:
+  every regular `ACCESS.md` opened counts, whether or not it parses or is too big; the top-level and git top level
+  files are not counted). On a platform without inodes (Windows) the swap protection is only the canonical-under-`<dir>`
+  check. The top-level and git top level ACCESS.md are read only when they are regular files (symlinks followed, as
+  SV3): a FIFO there is not read. A checkout named several times is resolved (git asked) once. Cells keep SV3's rules (`~`, relative to the file's folder,
   absolute); each resolved root is dropped when `is_home_or_claude`.
 - **Shape.** `trail_open` returns `own: TrailRepo | null`, `repos: TrailRepo[]` where `TrailRepo = Repo & { via }`:
   the ACCESS.md that named it, relative to `<dir>` with `/` (`ACCESS.md` for its own, `projects/a/ACCESS.md`),
@@ -125,7 +128,10 @@ enforced in the backend.
   Plus `hub: boolean` and `accessFiles: string[]` (every ACCESS.md read, spelled as `via`, for the watch).
   `added` stays `Repo[]`. TS: `TrailRepo`, `TrailRepos` in `src/lib/codeTrail.ts`.
 - **Refresh.** `trail_open({ tabId, dir, added })` again rebuilds the tab's roots from the files now plus `added`
-  (each re-checked): a row removed from an ACCESS.md is unregistered; added roots survive. A linked repo has no ✕
+  (each re-checked): a row removed from an ACCESS.md is unregistered; added roots survive. An older call that
+  finishes after a newer one for the same tab registered is refused with exactly `Superseded by a newer trail_open`
+  and registers nothing; the webview treats it as not an error (`isTrailSuperseded`: the Code trail asks again, at
+  most 3 times; the Changes panel's ledger watch starts as on success). A linked repo has no ✕
   (edit the ACCESS.md). The refresh button and the `accessFiles` watch are wired in the UI by story CT5b.
 
 ## The marks

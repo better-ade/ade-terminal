@@ -80,6 +80,16 @@ export interface TrailRepo extends Repo {
   via: string | null;
 }
 
+/**
+ * Story CT5a: `trail_open`'s error when a newer `trail_open` for the same tab
+ * registered first. Not a failure: the newer list is in force.
+ */
+export const TRAIL_SUPERSEDED = "Superseded by a newer trail_open";
+
+export function isTrailSuperseded(err: unknown): boolean {
+  return String(err) === TRAIL_SUPERSEDED;
+}
+
 /** `trail_files`: a root's tracked and untracked files, at most 50 000. */
 export interface TrailFiles {
   files: string[];

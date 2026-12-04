@@ -384,6 +384,11 @@ impl TrailRegistry {
         // Registered in one step with the lock held: a root removed since
         // this call began stays removed.
         let mut roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
+        // A newer open registered since this one began: its list is the
+        // current one; this older answer registers nothing (story CT5a).
+        if roots.get(tab_id).is_some_and(|prev| prev.born > ticket) {
+            return Err("Superseded by a newer trail_open".to_string());
+        }
         if let Some(prev) = roots.remove(tab_id) {
             tab.dropped = prev.dropped;
             tab.removed = prev.removed;
@@ -1709,6 +1714,22 @@ mod tests {
         assert_eq!(got.access_files.len(), 65, "its own and 64 more");
         assert!(!got.access_files.contains(&"projects/f64/ACCESS.md".to_string()));
         not_registered(&reg, "t3", &last);
+        // The cap counts files opened, not files that parsed: 100 files that
+        // are not UTF-8, sorted before `z`, use it up.
+        let junk = temp("ct5a-junk");
+        let z = bare("ct5a-b-z");
+        write(&junk, "ACCESS.md", "# Access\n");
+        for i in 0..100 {
+            std::fs::create_dir_all(junk.join(format!("projects/j{i:03}"))).unwrap();
+            std::fs::write(junk.join(format!("projects/j{i:03}/ACCESS.md")), [0xff, 0xfe, 0x00, 0xc3]).unwrap();
+        }
+        write(&junk, "projects/z/ACCESS.md", &access(&[s(&z)]));
+        let got = reg.open("t4", &junk, &[], Some(&fh())).unwrap();
+        assert!(got.repos.is_empty(), "{:?}", got.repos);
+        assert_eq!(got.access_files, strings(&["ACCESS.md"]));
+        not_registered(&reg, "t4", &z);
+        std::fs::remove_dir_all(junk).ok();
+        std::fs::remove_dir_all(z).ok();
         for d in [hub, hub2, elsewhere, many, last] {
             std::fs::remove_dir_all(d).ok();
         }
@@ -1803,6 +1824,20 @@ mod tests {
         not_registered(&reg, "t", &a);
         assert!(reg.read("t", &s(&b), "a.txt").is_ok());
         assert!(reg.read("t", &s(&extra), "a.txt").is_ok(), "an added root survives");
+        // An older open that finishes last is refused: it never brings back a
+        // row a newer open dropped.
+        write(&hub, "projects/a/ACCESS.md", &access(&[s(&a), s(&b)]));
+        reg.open("t", &hub, &added, Some(&fh())).unwrap();
+        let err = reg
+            .open_with("t", &hub, &added, Some(&fh()), || {
+                write(&hub, "projects/a/ACCESS.md", &access(&[s(&b)]));
+                reg.open("t", &hub, &added, Some(&fh())).unwrap();
+            })
+            .unwrap_err();
+        assert_eq!(err, "Superseded by a newer trail_open");
+        not_registered(&reg, "t", &a);
+        assert!(reg.read("t", &s(&b), "a.txt").is_ok());
+        assert!(reg.read("t", &s(&extra), "a.txt").is_ok());
         for d in [hub, a, b, extra] {
             std::fs::remove_dir_all(d).ok();
         }
