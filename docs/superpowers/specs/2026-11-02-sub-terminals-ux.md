@@ -153,6 +153,7 @@ Minimum over the nine presets (WCAG ratio):
 | Pair | Min | Preset at min | Need |
 |---|---|---|---|
 | `--text-secondary` on `--bg-tertiary` (entry name) | 4.86 | Solarized | 4.5 |
+| `--text-secondary` at 60% opacity on `--bg-tertiary` (exited name; fails, so the Exited row uses no opacity) | 2.68 | Solarized | 4.5 |
 | `--text-primary` on `--bg-elevated` (hover) | 5.52 | One Dark | 4.5 |
 | `--text-primary` on `--bg-primary` (selected) | 6.57 | One Dark | 4.5 |
 | `--text-primary` on the flash wash | 4.68 | One Dark | 4.5 |
@@ -168,12 +169,13 @@ the weight and the open bottom, never by fill alone.
 
 **Order with story 3.** As of v0.23.0 the strip draws no per-view marks or
 status yet; story 3 ("Marks per view") brings them. V1, V2, V3 (without the
-activity precedence), V4 and V5 can be built now. AC 10 and 19 bind story 3,
+activity precedence), V4 and V5 can be built now. AC 10 and 11 bind story 3,
 or this change if it lands after story 3.
 
 Tests run in vitest and jsdom like `SubTerminalStrip.test.tsx` and
-`TabBar.subTerminal.test.tsx`. "Style" checks read the strip's CSS rules or
-the computed inline style; jsdom does not paint.
+`TabBar.subTerminal.test.tsx`. "Style" checks read the rules in `src/components/SubTerminalStrip.css`
+as text (jsdom does not load or paint it). No `<style>` element and no
+new inline `style` for the entry's look (CSP).
 
 **V1 · tab shape**
 1. An entry's rule sets `height: 26px`, `background: var(--bg-tertiary)`,
@@ -370,7 +372,7 @@ it is a full terminal like any other.
 | Starting | 10 px spinner, `--text-secondary`, title "Starting: typing the command" | **only when a command was given.** Clears when the window learns the typed result (typed or not typed), at most about 10 s after the open. Opened with no command (or New Sub-terminal): no spinner, running at once. |
 | Running | none | normal |
 | Command not typed | yellow `!` mark, title "Command not typed" | normal; a notice in the view (below) |
-| Exited | "exited" in `--text-secondary` (V6) | name at 60% opacity |
+| Exited | "exited" in `--text-secondary` (V6) | name in `--text-secondary`, italic (no opacity) |
 | Restored | "restored" in `--text-secondary` (V6), title "Restored after restart: a new shell in <folder>. <name> was not run again." | normal |
 
 - **Exited** is the shell ending (`exit`, an `exec`'d program ending, a
