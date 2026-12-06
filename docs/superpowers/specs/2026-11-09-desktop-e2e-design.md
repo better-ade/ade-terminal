@@ -27,14 +27,16 @@
   PTYs and the real webview. They do not replace the isolation test (`isotest`, gate D28),
   which answers a different question: where an engagement's writes land.
 - **Shard nothing yet.** Section 13 lists the slices for the scrum-master after approval.
+- **Blocked on:** F1 slice 0 (pb1, h1, h13 to h16). Not built as of v0.32.0.
+- **For the owner:** Q1 to Q14 are in section 16. Each carries a recommendation.
 
-## 0. Revision 3: what the review found and what changed
+## 0. Revision 3: what the review found and what changed (history; skim)
 
 | Finding | Change | Where |
 |---|---|---|
 | **NB1** on Linux `incognito` turns WebDriver off: wry 0.54.2 `webkitgtk/mod.rs:255-257` swaps Tauri's context for `WebContext::new_ephemeral()`, and `create_context` sets `automation = false` (`web_context.rs:61`) | Incognito is **macOS only**. On Linux the webview's data lives under the compiled home (`XDG_*_HOME` unset, so it defaults under `HOME`), and the reset before each file deletes it. The empty pre-hydrate key list (M-a) checks it on both platforms | 2, 8.3; ADR 0030 |
 | **NB2** e23 creates every window in Rust, and its acceptance (2) is `default_windows_are_not_incognito`, so a `tauri.e2e.conf.json` window entry stops working when e23 lands | `tauri.e2e.conf.json` is dropped. Incognito is decided in Rust, in e23's window builder: under `isotest-driver`, on macOS, when the harness file `<compiled home>/.isotest/e2e-mode` passes the file checks. Isotest never writes that file. Q13 asks to amend e23's acceptance (2) and ADR 0017. **e2e slice 7 builds it**, after e23 | 3, 5, 8.3, 13; Q13 |
-| **NB3** S8 depends on `quiesce`, but h13 says only "stops timers and further store flushes", and `flushNow()` returns early while auto-save is suspended (`persistence.ts:71`) | `quiesce` is defined in the contract. It stops the 2 s debounce, the 20 s interval, snapshots, sync and the automatic store flushes. An explicit `saveSession()` and `flushNow()` still write. It uses its own flag, not `suspendAutoSave`. h13's and h14's text are amended (Q14). S8(c) gains a control: `ui.saveSession` after `quiesce` writes `K<v>` | 6.2, 12 (S8); Q14 |
+| **NB3** S8 depends on `quiesce`, but h13 says only "stops timers and further store flushes", and `flushNow()` returns early while auto-save is suspended (`persistence.ts`, `if (suspended) return;`) | `quiesce` is defined in the contract. It stops the 2 s debounce, the 20 s interval, snapshots, sync and the automatic store flushes. An explicit `saveSession()` and `flushNow()` still write. It uses its own flag, not `suspendAutoSave`. h13's and h14's text are amended (Q14). S8(c) gains a control: `ui.saveSession` after `quiesce` writes `K<v>` | 6.2, 12 (S8); Q14 |
 | **M-a** `boot()` writes `ade-bmad-kept` and `ade-bmad-reasked-v4` before the bridge loads, and S8(c) restores `ade-session`, so "`localStorage` keys equal the seed" fails | The bridge's module records `Object.keys(localStorage)` as the **first statement of `boot()`**, before sync and hydrate, under the define. `hello.preHydrateKeys` must be `[]`. Nothing depends on the seed key set | 6.1, 8.3, 8.5 |
 | **M-b** the env-file reader is unchecked | The home must be owned by the user. `.isotest` must be mode 0700. The file must be a regular file owned by the user, with no group or other bits. No component may be a symlink. Otherwise exit 2. Values are checked: `SHELL` must be an absolute path to an existing executable file, and every `PATH` entry must be absolute. The file is applied in default mode only. The local home is per-user (8.1), never a predictable `/tmp` path. `.isotest/env` is a `--expect absent` pattern | 5, 7.3, 8.1, 8.2 |
 | **M-c** S2(b) and 7.4 compare names that are always set | They compare **canary values** (a per-run nonce in three of the file's values), run on CI only (they refuse to run anywhere else), use a named config (`tauri.conf.json` plus h16's `tauri.isotest.conf.json`, no feature, no define), and the Linux job gains the second build step | 5, 7.4, 10, 12 (S2) |
@@ -335,7 +337,7 @@ The Rust calls take the PTY id that the harness read from `ui.state`.
 ### 6.2 `quiesce` (NB3)
 
 h13's text is "stops timers and further store flushes", and `persistence.ts` has only
-`suspendAutoSave()`, after which `flush()` returns early (`persistence.ts:71`). So an
+`suspendAutoSave()`, after which `flush()` returns early (`persistence.ts`, `if (suspended) return;`). So an
 implementation through `suspendAutoSave` would make the close path's `flushNow()` write
 nothing. That breaks S8(b), and it breaks isotest's P1c, whose quit-as-a-user path runs
 `saveSession()` and `flushNow()` (F1 design 15.2, step 6). The contract is therefore:
