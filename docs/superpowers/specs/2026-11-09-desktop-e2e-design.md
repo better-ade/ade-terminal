@@ -27,7 +27,7 @@
   PTYs and the real webview. They do not replace the isolation test (`isotest`, gate D28),
   which answers a different question: where an engagement's writes land.
 - **Shard nothing yet.** Section 13 lists the slices for the scrum-master after approval.
-- **Blocked on:** F1 slice 0 (pb1, h1, h13 to h16). Not built as of v0.32.0.
+- **Blocked on:** F1 slice 0 (pb1, h1, h13 to h16), not built as of v0.32.0. Slices 1 to 3 wait for it (section 13).
 - **For the owner:** Q1 to Q14 are in section 16. Each carries a recommendation.
 
 ## 0. Revision 3: what the review found and what changed (history; skim)
@@ -274,7 +274,7 @@ set, and an unknown call is an error.
 |---|---|---|---|---|
 | `hello` (**defined here**; h13 names no such call, minor 3) | | `{sentinel, contract: 1, pid, home, bridgeReady, f1, e2eMode, preHydrateKeys}` | Rust. `f1`: F1 is on in this process. `e2eMode`: the `e2e-mode` file was accepted at start. `preHydrateKeys`: from the bridge's ready signal, `null` until then | both, isotest |
 | `quiesce` (h13, **defined in 6.2**) | | `null` | Rust forwards to the bridge; the bridge runs 6.2 | S8, isotest |
-| `ui.saveSession` | | `null` once written | bridge: `await saveSession(); await flushNow();`, the pair the close path runs (`App.tsx:133-134`), nothing else | S8 (the control) |
+| `ui.saveSession` | | `null` once written | bridge: `await saveSession(); await flushNow();`, the pair the close path runs (`App.tsx`, `onCloseRequested`), nothing else | S8 (the control) |
 | `ui.state` | | tabs, panes (each with its `ptyId`), sub-terminals (`name`, typed and spinner flags), active ids, open dialogs (title, buttons) | bridge | both |
 | `ui.screen` | `paneId` | `string[]`: the xterm buffer, trailing blanks trimmed | bridge | both |
 | `ui.type` | `paneId`, `text` | `null` | bridge: `term.input(text, true)` → `onData` → `write_pty` | macOS |
@@ -345,9 +345,9 @@ nothing. That breaks S8(b), and it breaks isotest's P1c, whose quit-as-a-user pa
 1. **First, once:** `flushNow()`, plus isotest's one WebKit-store flush (h13, F1 15.2
    step 4).
 2. **Then stops, for the rest of the process's life:**
-   - `App.tsx`'s 2 s session debounce (`:118`) and 20 s session interval (`:122`): no
+   - `App.tsx`'s 2 s session debounce (`SESSION_SAVE_DEBOUNCE_MS`) and 20 s session interval (`SESSION_SAVE_INTERVAL_MS`): no
      `saveSession()` from a timer;
-   - the 10-minute snapshot interval (`persistence.ts:153`);
+   - the 10-minute snapshot interval (`persistence.ts`, `SNAPSHOT_EVERY_MS`);
    - `startPeriodicSync`'s interval and its `visibilitychange` tick (`sync.ts:100-103`);
    - the store's **automatic** flushes: the 800 ms queue timer, the 5 s retry timer, and
      the `beforeunload` and `visibilitychange` flushes. Writes to persisted keys still
@@ -635,7 +635,7 @@ Files run one at a time, so one compiled home serves a whole suite.
   sees.
 - **The check on both platforms:** `hello.preHydrateKeys` must be `[]` (6.1). On macOS that
   proves the store is non-persistent. On Linux it proves that the reset emptied it.
-  `hydrateFromDisk` (`persistence.ts:98-128`) then copies only the seeded `state/kv` into a
+  `hydrateFromDisk` (`persistence.ts`) then copies only the seeded `state/kv` into a
   fresh store.
 - **Saved window state:** e23 also sets `setRestorable: NO` and registers
   `ApplePersistenceIgnoreState` (ADR 0017). The macOS layer comes after e23, so it has
@@ -694,7 +694,7 @@ format `state_write` uses; the slice names the files from `src-tauri/src/state.r
   (`settingsStore.ts:462`: `{ ...defaults, ...migrate(readJson(SETTINGS_KEY, {})) }`;
   checked, minor 6), so every other setting keeps its default. Both keys default to `true`
   (`settingsStore.ts:438-440`).
-- `better-terminal-tour-done` (`persistence.ts:30`).
+- `better-terminal-tour-done` (`persistence.ts`, `PERSISTED_KEYS`).
 
 So `requestNewTab()` opens a terminal tab rather than the "terminal or project" question,
 and no tour or project setup starts. The seed is not compared with `localStorage`. M-a's
@@ -938,7 +938,7 @@ waits for `hello.bridgeReady` and checks `hello.preHydrateKeys == []`.
 | S5 | L | **fish runs a typed `VAR=value cmd`.** `SHELL=fish`. Caller: `"$ADE_HOOK_BIN" open --name f -- E2E=<v> sh -c 'printf %s "$E2E" > <m>/s5'; echo "rc=$status" > <m>/rc` | `<m>/s5` is `v` (only the sub-terminal's fish can have set `E2E` for `sh`); `<m>/rc` is `rc=0` | story 9's manual check M3 |
 | S6 | L | **Closing a busy tab asks first.** New tab; type `sleep 300` and Enter with WebDriver keys; wait until `ui.state` shows the pane busy; click the tab's close button. | `ui.state` lists the guarded-close dialog (`useGuardedClose`'s `closeTabCopy` title and its confirm label); Cancel keeps the tab and the `sleep` pid alive (`pty.alive`); confirming removes the tab, and the pid is gone within 5 s | `useGuardedClose`, PTY teardown |
 | S7 | M | **Login shell and Dock-style PATH.** The env file has `PATH=/usr/bin:/bin:/usr/sbin:/sbin` (launchd's) plus `<home>/fakebin`. `.zprofile` also prepends `<home>/loginbin`, which holds a fake `codex`; for this file, `codex` is **not** in `fakebin` or `.local/bin`. Preflight: `codex` is absent from every fixed folder `find_command` checks (`<home>/.local/bin`, `.cargo/bin`, `.foundry/bin`, `.avm/bin`, `.local/share/solana/…/bin`, `bin`, `.nvm/versions/node/*/bin`, `/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin`, `/bin`), or the test aborts naming the path. Type `env > <m>/shellenv` (minor 1). Open the agent picker (`ui.click`). | the app's `ps eww` environment passes 8.2's check; `<m>/shellenv` has `HOME` = compiled home and `PATH` holding `<home>/loginbin`; the first shell is a login shell (`[[ -o login ]] && echo yes > <m>/login`); the picker shows Codex as available: `AgentPicker` calls `check_command_exists("codex")` (`binaryFor`), which reaches `find_command`'s `zsh -lc 'which codex'` step, the only place `loginbin` exists; `native.snapshot` saved; the real-home guard passes | `lib.rs`'s login-shell lookup; replaces mac-smoke's typing |
-| S8 | M | **A long typed line; then close; then Quit.** (a) zsh: `"$ADE_HOOK_BIN" open -- sh -c 'printf %s <1,500-byte word> > <m>/long'` (over macOS's 1,024-byte `MAX_CANON`). (b) `quiesce` (6.2); type `echo C$((N*7))` in the tab; wait for it on screen; `native.performClose`. (c) After every pid from (b) is gone, a second launch in the same home: `quiesce`; type `echo K$((N*7))`, wait for it, then **`ui.saveSession`** (the control); type `echo Q$((N*7))`, wait for it; `native.terminate`. | (a) `<m>/long` holds all 1,500 bytes. (b) **No dialog:** window close has no guard (`App.tsx:129-141` saves and destroys; `useGuardedClose` covers tabs, panes and views only), so the transcript shows no dialog in `ui.state` before the window goes. The saved session in `state/kv` holds `C<v>` in that pane's buffer, which only the close path's `saveSession()` + `flushNow()` can have written after `quiesce`. The app exits (Tauri's default after the last window, since `lib.rs` handles no `ExitRequested`; the slice confirms this, otherwise it asserts the window is gone and then terminates). Every PTY pid is gone. (c) The relaunch restores (b)'s session (the restored pane shows `C<v>`). **After `ui.saveSession`, `state/kv` holds `K<v>`**: so explicit saves still write after `quiesce` (NB3's control). Then exit 0 within 5 s; every PTY pid gone; the saved session holds `K<v>` and **not** `Q<v>`: `terminate:` runs `applicationWillTerminate` → `LoopDestroyed` (tao 0.34.5 `app_delegate.rs:132`), with no `CloseRequested` and no JS save. This records today's behaviour. If a later story adds a save on Quit, it changes this assertion in the same story | story 9's manual check M2; close and Quit through AppKit's own entry points |
+| S8 | M | **A long typed line; then close; then Quit.** (a) zsh: `"$ADE_HOOK_BIN" open -- sh -c 'printf %s <1,500-byte word> > <m>/long'` (over macOS's 1,024-byte `MAX_CANON`). (b) `quiesce` (6.2); type `echo C$((N*7))` in the tab; wait for it on screen; `native.performClose`. (c) After every pid from (b) is gone, a second launch in the same home: `quiesce`; type `echo K$((N*7))`, wait for it, then **`ui.saveSession`** (the control); type `echo Q$((N*7))`, wait for it; `native.terminate`. | (a) `<m>/long` holds all 1,500 bytes. (b) **No dialog:** window close has no guard (`App.tsx`'s `onCloseRequested` saves and destroys; `useGuardedClose` covers tabs, panes and views only), so the transcript shows no dialog in `ui.state` before the window goes. The saved session in `state/kv` holds `C<v>` in that pane's buffer, which only the close path's `saveSession()` + `flushNow()` can have written after `quiesce`. The app exits (Tauri's default after the last window, since `lib.rs` handles no `ExitRequested`; the slice confirms this, otherwise it asserts the window is gone and then terminates). Every PTY pid is gone. (c) The relaunch restores (b)'s session (the restored pane shows `C<v>`). **After `ui.saveSession`, `state/kv` holds `K<v>`**: so explicit saves still write after `quiesce` (NB3's control). Then exit 0 within 5 s; every PTY pid gone; the saved session holds `K<v>` and **not** `Q<v>`: `terminate:` runs `applicationWillTerminate` → `LoopDestroyed` (tao 0.34.5 `app_delegate.rs:132`), with no `CloseRequested` and no JS save. This records today's behaviour. If a later story adds a save on Quit, it changes this assertion in the same story | story 9's manual check M2; close and Quit through AppKit's own entry points |
 
 **Next, after these eight:**
 
