@@ -153,12 +153,13 @@ Minimum over the nine presets (WCAG ratio):
 | Pair | Min | Preset at min | Need |
 |---|---|---|---|
 | `--text-secondary` on `--bg-tertiary` (entry name) | 4.86 | Solarized | 4.5 |
-| `--text-secondary` at 60% opacity on `--bg-tertiary` (exited name; fails, so the Exited row uses no opacity) | 2.68 | Solarized | 4.5 |
 | `--text-primary` on `--bg-elevated` (hover) | 5.52 | One Dark | 4.5 |
 | `--text-primary` on `--bg-primary` (selected) | 6.57 | One Dark | 4.5 |
 | `--text-primary` on the flash wash | 4.68 | One Dark | 4.5 |
 | `--accent` on `--bg-primary` (top bar, focus ring) | 4.08 | Solarized | 3 |
 | `--accent` on `--bg-tertiary` (new dot, flash ring) | 3.53 | Solarized | 3 |
+
+At 60% opacity, `--text-secondary` on `--bg-tertiary` falls to 2.68:1 (Solarized), so the exited name uses no opacity.
 
 The tab body against the strip is only 1.06–1.17:1, so the body is not what
 marks the tab out. The outline and the rail (1.26–1.62:1) do that. A tab's
@@ -169,13 +170,13 @@ the weight and the open bottom, never by fill alone.
 
 **Order with story 3.** As of v0.23.0 the strip draws no per-view marks or
 status yet; story 3 ("Marks per view") brings them. V1, V2, V3 (without the
-activity precedence), V4 and V5 can be built now. AC 10 and 11 bind story 3,
+activity precedence), V4 and V5 can be built now. AC 10 and 19 bind story 3,
 or this change if it lands after story 3.
 
 Tests run in vitest and jsdom like `SubTerminalStrip.test.tsx` and
 `TabBar.subTerminal.test.tsx`. "Style" checks read the rules in `src/components/SubTerminalStrip.css`
-as text (jsdom does not load or paint it). No `<style>` element and no
-new inline `style` for the entry's look (CSP).
+as text (jsdom does not load or paint it), or the element's inline `style` (AC 13).
+The entry's look stays in that file. No `<style>` element: the built app's CSP blocks one.
 
 **V1 · tab shape**
 1. An entry's rule sets `height: 26px`, `background: var(--bg-tertiary)`,
@@ -217,7 +218,7 @@ new inline `style` for the entry's look (CSP).
 
 **V4 · flash**
 13. A new entry added while the strip is mounted gets `data-flash` and the
-    `subterm-arrive` animation, 2 s, played once. After `animationend` it
+    `subterm-arrive` animation (V4; it replaces `subterm-flash`), 2 s, played once. After `animationend` it
     loses both, and the V3 dot remains.
 14. A new entry added while its tab is not active does not flash then.
     When that tab becomes active, the entry flashes once. Making the tab
@@ -233,7 +234,8 @@ new inline `style` for the entry's look (CSP).
     strip appears with the first and goes with the last.
 
 **V6 · contrast**
-19. The "exited" and "restored" labels use `var(--text-secondary)`.
+19. The "exited" and "restored" labels use `var(--text-secondary)`. An exited
+    entry's name is italic and has no `opacity` rule in `SubTerminalStrip.css`.
 20. A table test over `themePresets` checks the six minimum ratios above,
     so that a new or edited preset that breaks one fails the build.
 
@@ -372,7 +374,7 @@ it is a full terminal like any other.
 | Starting | 10 px spinner, `--text-secondary`, title "Starting: typing the command" | **only when a command was given.** Clears when the window learns the typed result (typed or not typed), at most about 10 s after the open. Opened with no command (or New Sub-terminal): no spinner, running at once. |
 | Running | none | normal |
 | Command not typed | yellow `!` mark, title "Command not typed" | normal; a notice in the view (below) |
-| Exited | "exited" in `--text-secondary` (V6) | name in `--text-secondary`, italic (no opacity) |
+| Exited | "exited" in `--text-secondary` (V6) | name italic, no opacity; colour follows the state |
 | Restored | "restored" in `--text-secondary` (V6), title "Restored after restart: a new shell in <folder>. <name> was not run again." | normal |
 
 - **Exited** is the shell ending (`exit`, an `exec`'d program ending, a
