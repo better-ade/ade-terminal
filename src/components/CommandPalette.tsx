@@ -10,6 +10,7 @@ import { useSettingsStore, themePresets, applyThemeToDOM } from "../stores/setti
 import { useFleetStore } from "../stores/fleetStore";
 import { usePaneCwd } from "../stores/paneMetaStore";
 import { revealLabel, revealPath, tabRevealPath } from "../lib/reveal";
+import { requestCloseAll, requestRestartTabs } from "../lib/restartTerminals";
 
 interface PaletteItem {
   id: string;
@@ -76,6 +77,10 @@ export default function CommandPalette({ onClose, onToggleScratchpad, onOpenAgen
         onClose();
       } },
       { id: "rename-tab", label: "Rename Tab", shortcut: L("renameTab"), category: "Tabs", action: () => { window.dispatchEvent(new CustomEvent("rename-active-tab")); onClose(); } },
+      // The tab menu's items, through the same requests (story RT1).
+      { id: "restart-terminal", label: "Restart Terminal", category: "Tabs", action: () => { requestRestartTabs([activeTabId]); onClose(); } },
+      { id: "restart-all-terminals", label: "Restart All Terminals", category: "Tabs", action: () => { requestRestartTabs(tabs.map((t) => t.id)); onClose(); } },
+      { id: "close-all", label: "Close All", category: "Tabs", action: () => { requestCloseAll(activeTabId); onClose(); } },
       // Split actions
       { id: "split-h", label: "Split Horizontally", shortcut: L("splitHorizontal"), category: "Panes", action: () => split("horizontal") },
       { id: "split-v", label: "Split Vertically", shortcut: L("splitVertical"), category: "Panes", action: () => split("vertical") },

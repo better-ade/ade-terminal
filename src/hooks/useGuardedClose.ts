@@ -63,9 +63,11 @@ async function closeTabCopy(tab: Tab, labels: string[]): Promise<Pick<CloseConfi
 /**
  * Guarded close: confirm before discarding unsaved edits or killing a live
  * process. Every close path comes through here: the tab bar and the command
- * palette by `request-close-tab`, `request-close-pane` and `request-close-tabs`
- * events, the sub-terminal strip by `request-close-view`, and the shortcuts by
- * the returned functions. A pane is live when
+ * palette by `request-close-tab`, `request-close-pane`, `request-close-tabs`
+ * and `request-close-all` events, the sub-terminal strip by
+ * `request-close-view`, and the shortcuts by the returned functions. A
+ * restart (`request-restart-tabs`, story RT1) ends programs too, so it asks
+ * here as well. A pane is live when
  * paneBusy says so, whatever the provider.
  */
 export function useGuardedClose() {
@@ -166,6 +168,37 @@ export function useGuardedClose() {
     }
   }, [closePane, requestCloseView]);
 
+  /**
+   * Restart Terminal and Restart All Terminals (story RT1): every terminal
+   * pane of these tabs, sub-terminals included, gets a fresh shell. One
+   * confirm first when any of them runs a program; other tabs are left alone.
+   */
+  const requestRestartTabs = useCallback(async (tabIds: string[]) => {
+    const { restartable, restartPanes } = await import("../lib/restartTerminals");
+    const panesNow = () => useTabStore.getState().tabs
+      .filter((t) => tabIds.includes(t.id) && (!t.type || t.type === "terminal"))
+      .flatMap(allTabPanes)
+      .filter(restartable);
+    const panes = panesNow();
+    if (panes.length === 0) return;
+    const labels = await busyIn(panes);
+    if (labels.length === 0) return void restartPanes(panes);
+    const ids = new Set(panes.map((p) => p.id));
+    const programs = [...new Set(labels)].join(", ");
+    setConfirmDialog({
+      title: `Restart ${panes.length} ${panes.length === 1 ? "terminal" : "terminals"}?`,
+      message: labels.length === 1
+        ? `1 is running a program (${programs}). Restarting ends it.`
+        : `${labels.length} are running a program (${programs}). Restarting ends them.`,
+      confirmLabel: "Restart",
+      onConfirm: () => {
+        setConfirmDialog(null);
+        // The same panes, as they are now.
+        void restartPanes(panesNow().filter((p) => ids.has(p.id)));
+      },
+    });
+  }, []);
+
   useEffect(() => {
     // The tab bar's X and context menu, and the command palette's Close Tab.
     const onCloseTab = (e: Event) => {
@@ -182,11 +215,12 @@ export function useGuardedClose() {
       const { tabId, viewId } = (e as CustomEvent).detail;
       void requestCloseView(tabId, viewId);
     };
-    // Close others / to the right: one confirmation for all of them.
-    const closeMany = (e: Event) => {
-      const ids: string[] = (e as CustomEvent).detail?.tabIds ?? [];
+    // Close others / to the right / all: one confirmation for all of them.
+    // `first` runs just before they close: Close All's fresh tab, since the
+    // last tab never closes.
+    const closeTabs = (ids: string[], first?: () => void) => {
       const targets = useTabStore.getState().tabs.filter((t) => ids.includes(t.id));
-      const close = () => { for (const t of targets) closeTab(t.id); setConfirmDialog(null); };
+      const close = () => { first?.(); for (const t of targets) closeTab(t.id); setConfirmDialog(null); };
       // paneBusy is null for every editor pane. Without asking them too,
       // "Close others" discarded unsaved files with no prompt, while closing
       // the same tab on its own warned.
@@ -207,17 +241,37 @@ export function useGuardedClose() {
         });
       });
     };
+    const closeMany = (e: Event) => closeTabs((e as CustomEvent).detail?.tabIds ?? []);
+    // Close All (story RT1): every tab, then one fresh terminal tab in the
+    // folder of the tab it was asked from.
+    const onCloseAll = (e: Event) => {
+      const { tabId } = (e as CustomEvent).detail ?? {};
+      const { tabs } = useTabStore.getState();
+      const from = tabs.find((t) => t.id === tabId);
+      void Promise.all([import("../lib/tabDisplay"), import("../stores/paneMetaStore")]).then(([{ tabCwd }, { usePaneCwd }]) => {
+        const cwd = from ? tabCwd(from, usePaneCwd.getState().cwds) : null;
+        closeTabs(tabs.map((t) => t.id), () => { useTabStore.getState().addTab(undefined, cwd ?? undefined); });
+      });
+    };
+    // Restart Terminal / Restart All Terminals, from the tab menu and the palette.
+    const onRestartTabs = (e: Event) => {
+      void requestRestartTabs((e as CustomEvent).detail?.tabIds ?? []);
+    };
     window.addEventListener("request-close-tab", onCloseTab);
     window.addEventListener("request-close-pane", onClosePane);
     window.addEventListener("request-close-tabs", closeMany);
+    window.addEventListener("request-close-all", onCloseAll);
     window.addEventListener("request-close-view", onCloseView);
+    window.addEventListener("request-restart-tabs", onRestartTabs);
     return () => {
       window.removeEventListener("request-close-view", onCloseView);
       window.removeEventListener("request-close-tab", onCloseTab);
       window.removeEventListener("request-close-pane", onClosePane);
       window.removeEventListener("request-close-tabs", closeMany);
+      window.removeEventListener("request-close-all", onCloseAll);
+      window.removeEventListener("request-restart-tabs", onRestartTabs);
     };
-  }, [requestCloseTab, requestClosePane, requestCloseView, closeTab]);
+  }, [requestCloseTab, requestClosePane, requestCloseView, requestRestartTabs, closeTab]);
 
   return { confirmDialog, setConfirmDialog, requestCloseTab, requestClosePane, requestCloseView };
 }

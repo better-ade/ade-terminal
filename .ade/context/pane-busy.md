@@ -39,6 +39,10 @@ Story B.
 - `request-close-tab`, `{ tabId }`: the tab bar and the command palette's Close Tab.
 - `request-close-pane`, `{ tabId, paneId }`: the command palette's Close Pane.
 - `request-close-tabs`, `{ tabIds }`: Close others / to the right.
+- `request-close-all`, `{ tabId }`: Close All, from the tab menu and the palette
+  (story RT1, `restart-terminals.md`).
+- `request-restart-tabs`, `{ tabIds }`: Restart Terminal / Restart All Terminals
+  (story RT1, `restart-terminals.md`).
 - `request-close-view`, `{ tabId, viewId }`: a sub-terminal strip entry's ×
   and Delete (story 2b-ii).
 - `close-view-cancelled`, `{ tabId, viewId }`: sent by `useGuardedClose` when a

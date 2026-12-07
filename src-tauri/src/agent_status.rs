@@ -840,6 +840,21 @@ pub fn agent_status_key(state: tauri::State<'_, AgentStatus>, pty_id: u32) -> bo
     state.answer_key(pty_id)
 }
 
+/// One live Claude Code session of a pane (story RT1).
+#[derive(Serialize)]
+pub struct PaneSession {
+    pub id: String,
+    /// The session's folder, when its hooks said.
+    pub cwd: Option<String>,
+}
+
+/// Story RT1: the live sessions of the pane whose PTY is `pty_id`, read-only,
+/// so a restart can resume them. Read before `kill_pty`: a kill forgets them.
+#[tauri::command]
+pub fn agent_pane_sessions(state: tauri::State<'_, AgentStatus>, pty_id: u32) -> Vec<PaneSession> {
+    state.pane_sessions(pty_id).into_iter().map(|(id, cwd)| PaneSession { id, cwd }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -911,6 +926,39 @@ mod tests {
         c.apply(9, &named("SessionStart", S));
         assert_eq!(c.session_ptys(S), vec![9]);
         assert!(c.session_ptys("s2").is_empty());
+    }
+
+    /// Story RT1 (claude_resumed): through Tauri's IPC, `agent_pane_sessions`
+    /// gives the webview a pane's live sessions, id and folder, so a restart
+    /// can resume them; another pane's never, an unknown pane none.
+    #[test]
+    fn claude_resumed() {
+        use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets};
+        // No endpoint: this test needs no port.
+        let st = AgentStatus::start_with(Ok(PathBuf::from("/x/ade-hook")), Err("no endpoint in this test".into()));
+        st.apply(P, &HookEvent { cwd: Some("/w/a".into()), ..named("SessionStart", S) });
+        st.apply(9, &named("SessionStart", "other"));
+        let app = mock_builder()
+            .manage(st)
+            .invoke_handler(tauri::generate_handler![agent_pane_sessions])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let ask = |pty: u32| {
+            let request = tauri::webview::InvokeRequest {
+                cmd: "agent_pane_sessions".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: "tauri://localhost".parse().unwrap(),
+                body: tauri::ipc::InvokeBody::Json(serde_json::json!({ "ptyId": pty })),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            };
+            get_ipc_response(&main, request).unwrap().deserialize::<serde_json::Value>().unwrap()
+        };
+        assert_eq!(ask(P), serde_json::json!([{ "id": S, "cwd": "/w/a" }]));
+        assert_eq!(ask(9), serde_json::json!([{ "id": "other", "cwd": null }]));
+        assert_eq!(ask(4), serde_json::json!([]));
     }
 
     fn working() -> Core {
