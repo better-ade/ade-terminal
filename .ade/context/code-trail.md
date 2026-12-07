@@ -57,6 +57,13 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
   `ade-trail-panel-width` (in `PERSISTED_KEYS`), first use 40% of the window, min 280 px, clamped so the terminal keeps
   320 px (`useDragWidth` options `storageKey`, `initialFraction`, `keep`). Under 700 px the trail stacks (a container
   query on `.ct-panel`).
+- **Tree / file view divider (story CT11):** `.ct-tab__split` (`separator` "Resize the file tree") between
+  `.ct-tab__side` and `.ct-tab__main`, in every trail panel and the old `codetrail` tab. The CSS picks the layout; the
+  tab reads it back as its computed `flex-direction` (`column`: stacked). Stacked: the tree's height as a fraction of
+  the tab's, localStorage `ade-trail-side-split` (first 0.4). Side by side: its width in px, `ade-trail-side-width`
+  (first 300). Keys in `src/lib/codeTrail.ts`, app-wide, in `PERSISTED_KEYS`. Limits are CV6's (`clampListPx`: tree
+  96 px, file view 160 px, the file view's first) over the tab less the Trace column. The value reaches the CSS as
+  `--ct-side-w` or `--ct-side-h` on `.ct-tab__side`; unset, the CSS defaults hold (300 px, 40%).
 
 ## This session's edits (story CT9, `.ade/context/session-ledger.md`)
 

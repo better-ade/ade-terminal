@@ -1,6 +1,9 @@
 /* Story CT1: the Code trail tab. Loaded with the tab. */
 .ct-tab { display: flex; height: 100%; min-height: 0; background: var(--bg-primary); }
-.ct-tab__side { width: 300px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; overflow: auto; border-right: 1px solid var(--border); background: var(--bg-secondary); }
+.ct-tab__side { width: var(--ct-side-w, 300px); flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; overflow: auto; border-right: 1px solid var(--border); background: var(--bg-secondary); }
+/* Story CT11: the divider on the border between the tree and the file view; the tab sets --ct-side-w / --ct-side-h. */
+.ct-tab__split { flex: 0 0 6px; margin: 0 -3px; position: relative; z-index: 5; cursor: col-resize; }
+.ct-tab__split:hover, .ct-tab__split:focus-visible { outline: none; background-color: var(--accent-subtle); }
 .ct-tab__folder { padding: 8px 10px 4px; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct-tab__main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .ct-tab__bar { display: flex; align-items: center; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--text-muted); flex-shrink: 0; }
@@ -102,7 +105,8 @@
 .ct-panel__note { margin: 0; padding: 16px 12px; font-size: 12px; color: var(--text-muted); }
 @container ct-panel (max-width: 700px) {
   .ct-tab { flex-direction: column; }
-  .ct-tab__side { width: auto; max-height: 40%; border-right: none; border-bottom: 1px solid var(--border); }
+  .ct-tab__side { width: auto; height: var(--ct-side-h, auto); max-height: var(--ct-side-h, 40%); border-right: none; border-bottom: 1px solid var(--border); }
+  .ct-tab__split { margin: -3px 0; cursor: row-resize; }
   .ct-trace { width: auto; max-height: 40%; border-left: none; border-top: 1px solid var(--border); }
   .ct-trace__sep { display: none; }
   .ct-trace.ct-trace--collapsed:not(.ct-trace--trail) { width: auto; }
