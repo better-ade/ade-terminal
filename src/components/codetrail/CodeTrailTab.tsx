@@ -1,11 +1,15 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { ChangedFile } from "../../lib/changes";
 import {
-  bestTail, isTrailSuperseded, keepRanges, parseOpenPath, watchSessionLedger,
+  clampListPx, LIST_MIN_PX, LIST_SPLIT_DEFAULT, readSplit, SPLIT_STEP_PX, type ChangedFile,
+} from "../../lib/changes";
+import {
+  bestTail, isTrailSuperseded, keepRanges, parseOpenPath, readSideWidth, SIDE_WIDTH_DEFAULT, TRAIL_SPLIT_KEY,
+  TRAIL_WIDTH_KEY, watchSessionLedger,
   type LedgerFile, type SessionLedger, type TrailFile, type TrailFiles, type TrailRepos,
 } from "../../lib/codeTrail";
 import { containingRoot, type Repo } from "../../lib/relatedRepos";
+import { readJson } from "../../lib/storage";
 import { IS_MAC, matches, SHORTCUTS } from "../../lib/shortcuts";
 import { createTextSource, createTsSource, isTsPath, type TraceSource } from "../../lib/trace";
 import {
@@ -79,6 +83,9 @@ function lineCount(text: string): number {
  *
  * Story CT10: selected lines take a comment; the pending comments make one
  * prompt, sent to the terminal (typed, never submitted) or the scratchpad.
+ *
+ * Story CT11: a divider between the tree and the file view, dragged, moved
+ * by the arrow keys, reset by a double-click (CV6's, on either axis).
  */
 export default function CodeTrailTab({
   tabId, folder, ptyIds, onRepos,
@@ -589,9 +596,112 @@ export default function CodeTrailTab({
     if (popped && !file) setPopped(false);
   }, [popped, file]);
 
+  // Story CT11: the divider between the tree and the file view. The CSS picks
+  // the layout (the panel's container query stacks the tab under 700 px), and
+  // the tab reads it back as its computed flex-direction. Stacked, the tree's
+  // height is a fraction of the tab's; side by side, its width is in px. Either
+  // is clamped to the space the tree shares with the file view (the tab less
+  // the Trace column), the file view's minimum first (CV6's clampListPx).
+  const tabRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
+  const [stacked, setStacked] = useState(false);
+  const [total, setTotal] = useState(0);
+  const [space, setSpace] = useState(0);
+  const [split, setSplit] = useState(() => readSplit(readJson<unknown>(TRAIL_SPLIT_KEY, null)));
+  const [sideWidth, setSideWidth] = useState(() => readSideWidth(readJson<unknown>(TRAIL_WIDTH_KEY, null)));
+  useLayoutEffect(() => {
+    const el = tabRef.current;
+    if (!el) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      // Hidden (the panel shows Pull requests): the last measure stays.
+      if (r.width === 0 && r.height === 0) return;
+      const column = getComputedStyle(el).flexDirection.startsWith("column");
+      const trace = el.querySelector(":scope > .ct-trace")?.getBoundingClientRect();
+      const all = column ? r.height : r.width;
+      setStacked(column);
+      setTotal(all);
+      setSpace(Math.max(0, all - (trace ? (column ? trace.height : trace.width) : 0)));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    // The tab, and the file view, which a resized Trace column changes too.
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    ro?.observe(el);
+    if (mainRef.current) ro?.observe(mainRef.current);
+    return () => { window.removeEventListener("resize", measure); ro?.disconnect(); };
+  }, []);
+  const sidePx = space > 0 ? Math.round(clampListPx(stacked ? split * total : sideWidth, space)) : null;
+  // Until measured, the CSS defaults hold (300 px, or 40% stacked).
+  const sideStyle = sidePx === null ? undefined
+    : ({ [stacked ? "--ct-side-h" : "--ct-side-w"]: `${sidePx}px` } as React.CSSProperties);
+  const sideKey = stacked ? TRAIL_SPLIT_KEY : TRAIL_WIDTH_KEY;
+  /** The tree at `px`, clamped, in this layout's unit: a fraction stacked, px side by side. */
+  const sideValue = (px: number) => {
+    const clamped = clampListPx(px, space);
+    return stacked ? clamped / total : clamped;
+  };
+  const setSide = (value: number) => (stacked ? setSplit(value) : setSideWidth(value));
+  const saveSide = (key: string, value: number) => {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not remembered */ }
+  };
+  // CV6's drag: blur and visibilitychange also end it, so an interrupted one doesn't stick.
+  const onSideDragStart = (e: React.MouseEvent) => {
+    if (sidePx === null) return;
+    e.preventDefault();
+    const at = (ev: { clientX: number; clientY: number }) => (stacked ? ev.clientY : ev.clientX);
+    const start = at(e);
+    const startPx = sidePx;
+    const key = sideKey;
+    const valueAt = sideValue;
+    const set = setSide;
+    let value = stacked ? split : sideWidth;
+
+    const cleanup = () => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", cleanup);
+      window.removeEventListener("blur", cleanup);
+      document.removeEventListener("visibilitychange", cleanup);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      saveSide(key, value);
+    };
+    const onMove = (ev: MouseEvent) => {
+      value = valueAt(startPx + at(ev) - start);
+      set(value);
+    };
+
+    document.body.style.cursor = stacked ? "row-resize" : "col-resize";
+    document.body.style.userSelect = "none";
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", cleanup);
+    window.addEventListener("blur", cleanup);
+    document.addEventListener("visibilitychange", cleanup);
+  };
+  // The arrows along the divider's axis move it; Home and End jump to the limits.
+  const onSideKey = (e: React.KeyboardEvent) => {
+    if (sidePx === null) return;
+    const [less, more] = stacked ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
+    const to = e.key === less ? sidePx - SPLIT_STEP_PX
+      : e.key === more ? sidePx + SPLIT_STEP_PX
+      : e.key === "Home" ? LIST_MIN_PX
+      : e.key === "End" ? space
+      : null;
+    if (to === null) return;
+    e.preventDefault();
+    const value = sideValue(to);
+    setSide(value);
+    saveSide(sideKey, value);
+  };
+  const resetSide = () => {
+    const value = stacked ? LIST_SPLIT_DEFAULT : SIDE_WIDTH_DEFAULT;
+    setSide(value);
+    saveSide(sideKey, value);
+  };
+
   return (
-    <div className="ct-tab" onKeyDown={onTabKey} onKeyDownCapture={onTabKeyCapture}>
-      <div className="ct-tab__side" ref={side}>
+    <div className="ct-tab" ref={tabRef} onKeyDown={onTabKey} onKeyDownCapture={onTabKeyCapture}>
+      <div className="ct-tab__side" ref={side} style={sideStyle}>
         <div className="ct-tab__folder" title={folder}>{folder}</div>
         {openError && <Status>Can't open this folder: {openError}</Status>}
         {addError && <div className="ct-sec__note ct-add-error" role="alert">{addError}</div>}
@@ -658,7 +768,20 @@ export default function CodeTrailTab({
           />
         )}
       </div>
-      <div className="ct-tab__main">
+      <div
+        className="ct-tab__split"
+        role="separator"
+        aria-orientation={stacked ? "horizontal" : "vertical"}
+        aria-label="Resize the file tree"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={sidePx !== null ? Math.round((sidePx / space) * 100) : undefined}
+        tabIndex={0}
+        onMouseDown={onSideDragStart}
+        onDoubleClick={resetSide}
+        onKeyDown={onSideKey}
+      />
+      <div className="ct-tab__main" ref={mainRef}>
         <div className="ct-tab__tools">
           <div className="ct-nav" role="group" aria-label="History">
             <button type="button" aria-label="Back" title={IS_MAC ? "Back (⌥←)" : "Back (Alt+Left)"}
