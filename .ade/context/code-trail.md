@@ -64,6 +64,10 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
   (first 300). Keys in `src/lib/codeTrail.ts`, app-wide, in `PERSISTED_KEYS`. Limits are CV6's (`clampListPx`: tree
   96 px, file view 160 px, the file view's first) over the tab less the Trace column. The value reaches the CSS as
   `--ct-side-w` or `--ct-side-h` on `.ct-tab__side`; unset, the CSS defaults hold (300 px, 40%).
+- **Stacked, the file view first (story CT13):** the code area (`.ct-tab__body`, the box the file's CodeView fills)
+  keeps 160 px (`DIFF_MIN_PX`) and the file view (`.ct-tab__main`) its content's height, so the Trace column gives way
+  first (at most 30% of the tab, shrinkable, scrolling inside, full width, no left border), then the tree (CT11's clamp).
+  The container query is last in `CodeTrail.css` so it wins over the rules it overrides; side by side is unchanged.
 
 ## This session's edits (story CT9, `.ade/context/session-ledger.md`)
 

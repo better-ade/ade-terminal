@@ -4,7 +4,7 @@
 /* Story CT11: the divider on the border between the tree and the file view; the tab sets --ct-side-w / --ct-side-h. */
 .ct-tab__split { flex: 0 0 6px; margin: 0 -3px; position: relative; z-index: 5; cursor: col-resize; }
 .ct-tab__split:hover, .ct-tab__split:focus-visible { outline: none; background-color: var(--accent-subtle); }
-.ct-tab__folder { padding: 8px 10px 4px; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-tab__folder { padding: 8px 10px 4px; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
 .ct-tab__main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .ct-tab__bar { display: flex; align-items: center; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--text-muted); flex-shrink: 0; }
 .ct-tab__name { flex: 1; min-width: 0; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -99,18 +99,10 @@
 .ct-sec--missing { position: relative; opacity: 0.6; padding-right: 24px; }
 .ct-sec:has(> .ct-sec__remove) > .ct-sec__toggle { padding-right: 24px; }
 
-/* Story CT7: the trail docked on a terminal tab's right. Below 700 px the list stacks above the file view. */
+/* Story CT7: the trail docked on a terminal tab's right. Below 700 px it stacks (the container query, last in this file). */
 .ct-panel { container: ct-panel / inline-size; flex: 1; min-height: 0; display: flex; flex-direction: column; outline: none; }
 .ct-panel > .ct-tab { flex: 1; }
 .ct-panel__note { margin: 0; padding: 16px 12px; font-size: 12px; color: var(--text-muted); }
-@container ct-panel (max-width: 700px) {
-  .ct-tab { flex-direction: column; }
-  .ct-tab__side { width: auto; height: var(--ct-side-h, auto); max-height: var(--ct-side-h, 40%); border-right: none; border-bottom: 1px solid var(--border); }
-  .ct-tab__split { margin: -3px 0; cursor: row-resize; }
-  .ct-trace { width: auto; max-height: 40%; border-left: none; border-top: 1px solid var(--border); }
-  .ct-trace__sep { display: none; }
-  .ct-trace.ct-trace--collapsed:not(.ct-trace--trail) { width: auto; }
-}
 /* Story CT8: the dialog's "Open in a tab", a secondary link. */
 .ct-popup__tab { background: none; border: 0; padding: 2px 4px; font-size: 11px; color: var(--text-secondary); text-decoration: underline; cursor: pointer; flex-shrink: 0; }
 .ct-popup__tab:hover { color: var(--text-primary); }
@@ -216,3 +208,18 @@
 .pr-review { margin-bottom: 6px; font-size: 11px; }
 .pr-review__who { color: var(--text-muted); }
 .pr-review__body { margin: 2px 0 0; color: var(--text-secondary); white-space: pre-wrap; }
+
+/* Stories CT7 and CT13: the docked panel at 700 px or less stacks the tree, the file view and the Trace column. Last in
+   the file, so it wins over the rules it overrides. The file view first: the code area keeps 160 px (DIFF_MIN_PX), and
+   the file view its content's height, so the Trace column gives way first (at most 30%, scrolling inside), then the tree. */
+@container ct-panel (max-width: 700px) {
+  .ct-tab { flex-direction: column; }
+  .ct-tab__side { width: auto; height: var(--ct-side-h, auto); max-height: var(--ct-side-h, 40%); border-right: none; border-bottom: 1px solid var(--border); }
+  .ct-tab__split { margin: -3px 0; cursor: row-resize; }
+  .ct-tab__main { min-height: auto; }
+  .ct-tab__body { min-height: 160px; contain: size; }
+  .ct-trace { width: auto; max-height: 30%; flex-shrink: 1; min-height: 0; border-left: none; border-top: 1px solid var(--border); }
+  .ct-trace__sep { display: none; }
+  .ct-trace.ct-trace--collapsed:not(.ct-trace--trail) { width: auto; }
+  .ct-trace__pane { min-height: 0; }
+}
