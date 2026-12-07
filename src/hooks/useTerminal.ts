@@ -37,6 +37,8 @@ interface TerminalInstance {
    * sub-terminal whose command isn't typed yet (hotfix 0.23.2).
    */
   inputHeld?: () => boolean;
+  /** The channel the PTY's output comes in on: a restart mutes the old one. */
+  channel?: Channel<PtyEvent>;
 }
 
 const instances = new Map<string, TerminalInstance>();
@@ -482,7 +484,8 @@ async function createReattachedInstance(
   instances.set(paneId, inst);
 
   try {
-    await invoke("reattach_pty", { id: ptyId, onEvent: ptyChannel(paneId, inst.term) });
+    inst.channel = ptyChannel(paneId, inst.term);
+    await invoke("reattach_pty", { id: ptyId, onEvent: inst.channel });
     setPtyId(paneId, ptyId);
   } catch (err) {
     inst.term.writeln(`\x1b[31mFailed to reattach to PTY: ${err}\x1b[0m`);
@@ -609,12 +612,13 @@ async function createInstance(paneId: string, setPtyId: (paneId: string, ptyId: 
 
   try {
     const made = { rows: term.rows || 24, cols: term.cols || 80 };
+    inst.channel = ptyChannel(paneId, term);
     const ptyId = await invoke<number>("create_pty", {
       rows: made.rows,
       cols: made.cols,
       cwd: initialCwd || null,
       requestId: requestId ?? null,
-      onEvent: ptyChannel(paneId, term),
+      onEvent: inst.channel,
     });
     // The pane can be closed while the shell is starting. destroyInstance ran
     // with ptyId still null, so it had nothing to kill and the shell would
@@ -636,6 +640,47 @@ async function createInstance(paneId: string, setPtyId: (paneId: string, ptyId: 
 
   wireInput(inst);
   return inst;
+}
+
+/**
+ * Story RT1: a fresh shell for pane `paneId`, in place. The old shell is muted
+ * and killed, the screen cleared, and a new PTY from `create_pty` (start-up
+ * files and vault keys read again) starts in `cwd`. The pane, its terminal and
+ * its input wiring stay. Only a terminal with a PTY id is restarted, an exited
+ * one included: one still starting has none yet. Returns the new PTY's id, or
+ * null when nothing was started.
+ */
+async function restartInstance(paneId: string, cwd: string | null, setPtyId: (paneId: string, ptyId: number) => void): Promise<number | null> {
+  const inst = instances.get(paneId);
+  if (!inst || inst.ptyId === null) return null;
+  const old = inst.ptyId;
+  // The old shell's last output and its exit notice must not reach the new screen.
+  if (inst.channel) inst.channel.onmessage = () => {};
+  inst.ptyId = null; // typing meanwhile goes nowhere
+  await invoke("kill_pty", { id: old }).catch(() => {});
+  if (instances.get(paneId) !== inst) return null; // closed meanwhile
+  inst.term.reset();
+  try {
+    inst.channel = ptyChannel(paneId, inst.term);
+    const ptyId = await invoke<number>("create_pty", {
+      rows: inst.term.rows || 24,
+      cols: inst.term.cols || 80,
+      cwd: cwd || null,
+      requestId: null,
+      onEvent: inst.channel,
+    });
+    // Closed while the shell was starting: as in createInstance.
+    if (instances.get(paneId) !== inst) {
+      void invoke("kill_pty", { id: ptyId }).catch(() => {});
+      return null;
+    }
+    inst.ptyId = ptyId;
+    setPtyId(paneId, ptyId);
+    return ptyId;
+  } catch (err) {
+    inst.term.writeln(`\x1b[31mFailed to start shell: ${err}\x1b[0m`);
+    return null;
+  }
 }
 
 /**
@@ -853,4 +898,4 @@ function focusActiveTerminal(): boolean {
   return true;
 }
 
-export { MAX_GPU, focusActiveTerminal, destroyInstance, detachInstance, refreshAllTerminals, getSearchAddon, paneBusy, isPaneActive, getPtyCwd, serializeTerminalBuffer, setRecordingTap, getTerminalDimensions };
+export { MAX_GPU, focusActiveTerminal, destroyInstance, detachInstance, restartInstance, refreshAllTerminals, getSearchAddon, paneBusy, isPaneActive, getPtyCwd, serializeTerminalBuffer, setRecordingTap, getTerminalDimensions };

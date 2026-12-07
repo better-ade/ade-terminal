@@ -9,6 +9,7 @@ import { DEFAULT_NAME, TAB_COLORS, groupRuns, projectColor, tabCwd, tabLabel, ta
 import { runningSubTerminals } from "../hooks/useGuardedClose";
 import AgentDot from "./AgentDot";
 import { revealLabel, revealPath, tabRevealPath } from "../lib/reveal";
+import { requestCloseAll as closeAll, requestRestartTabs as restartTabs } from "../lib/restartTerminals";
 
 const isTerminal = (t: Tab) => !t.type || t.type === "terminal";
 
@@ -150,8 +151,12 @@ export default function TabBar() {
     { label: revealLabel(), action: () => { if (menuTab) void revealPath(tabRevealPath(menuTab, cwds)); } },
     { label: "Sort Tabs by Project", action: () => sortTabsBy(projectKey), separated: true },
     { label: "Reopen Closed Tab", action: reopenClosedTab, disabled: closedTabs.length === 0 },
+    // A fresh shell in every terminal pane, after an account change (story RT1).
+    { label: "Restart Terminal", action: () => restartTabs([contextMenu.tabId]) },
+    { label: "Restart All Terminals", action: () => restartTabs(tabs.map((t) => t.id)), separated: true },
     { label: "Close Others", action: () => closeMany(tabs.filter((t) => t.id !== contextMenu.tabId).map((t) => t.id)), disabled: tabs.length < 2, separated: true },
     { label: "Close Tabs to the Right", action: () => closeMany(tabs.slice(menuIdx + 1).map((t) => t.id)), disabled: menuIdx === tabs.length - 1 },
+    { label: "Close All", action: () => closeAll(contextMenu.tabId) },
     { label: "Close", action: () => { if (tabs.length > 1) requestCloseTab(contextMenu.tabId); }, danger: true, disabled: tabs.length < 2 },
   ] : [];
 

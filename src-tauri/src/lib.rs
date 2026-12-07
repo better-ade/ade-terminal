@@ -556,6 +556,7 @@ pub fn run() {
             agent_status::agent_status_toggle,
             agent_status::agent_status_watch,
             agent_status::agent_status_key,
+            agent_status::agent_pane_sessions,
             terminal_open::terminal_open_listen,
             terminal_open::terminal_open_done,
             watcher::watch_directory,
