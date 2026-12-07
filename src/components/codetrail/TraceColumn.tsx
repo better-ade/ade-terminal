@@ -30,6 +30,9 @@ type Found = { kind: "loading" } | { kind: "error"; message: string } | { kind: 
  * repository; "In other repositories", collapsed until opened, lists
  * `trace_grep`'s text matches in every other registered root. The tab's Trail
  * (`children`) goes last. Resized by its left edge, collapsible.
+ *
+ * Story CT12: with nothing traced the column holds the Trail alone, and is not
+ * there at all when the Trail has no steps either.
  */
 export default function TraceColumn({ trace, others, changed, onOpen, onOpenOther, onClose, children }: {
   trace: TraceAt | null;
@@ -66,6 +69,17 @@ export default function TraceColumn({ trace, others, changed, onOpen, onOpenOthe
     return () => { stale = true; };
   }, [othersOpen, collapsed, name, trace, roots]);
 
+  // Nothing traced: no header, pane or "In other repositories"; only the Trail.
+  if (!trace) {
+    if (!children) return null;
+    return (
+      <aside className="ct-trace ct-trace--trail" aria-label="Trace column" style={{ "--ct-trace-w": `${width}px` } as React.CSSProperties}>
+        <div className="ct-trace__sep" role="separator" aria-orientation="vertical" aria-label="Resize Trace column" onMouseDown={onDragStart} />
+        {children}
+      </aside>
+    );
+  }
+
   if (collapsed) {
     return (
       // Only the pane collapses: the Trail (`children`) stays, at the column's width.
@@ -87,15 +101,11 @@ export default function TraceColumn({ trace, others, changed, onOpen, onOpenOthe
           title="Collapse Trace column" onClick={() => setCollapsed(true)}>›</button>
       </div>
       <div className="ct-trace__pane">
-        {trace ? (
-          <Suspense fallback={null}>
-            <TracePane root={trace.root} target={trace.target} changed={changed} showTrail={false} onOpen={onOpen} onClose={onClose} />
-          </Suspense>
-        ) : (
-          <div className="ct-trace__empty">⌥⇧H on a name, or right-click Trace, shows its definition and what uses it.</div>
-        )}
+        <Suspense fallback={null}>
+          <TracePane root={trace.root} target={trace.target} changed={changed} showTrail={false} onOpen={onOpen} onClose={onClose} />
+        </Suspense>
       </div>
-      {trace && others.length > 0 && (
+      {others.length > 0 && (
         <div className="ct-others">
           <button type="button" className="ct-others__toggle" aria-expanded={othersOpen} onClick={() => setOthersOpen((o) => !o)}>
             {othersOpen ? "▾" : "▸"} In other repositories

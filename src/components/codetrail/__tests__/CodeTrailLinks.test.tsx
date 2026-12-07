@@ -287,8 +287,17 @@ describe("ln_trail", () => {
 
   it("the tab holds one TS project and releases it when it closes", async () => {
     const ed = await openFile(APP, "src/components/BinaryView.tsx");
+    // Story CT12: the column's collapse shows while a name is traced (⌥⇧H, the editor's Trace action).
+    const at = where(APP, "src/components/BinaryView.tsx", "viewerKind(path)");
+    (ed as unknown as { getSelection: () => null }).getSelection = () => null;
+    ed.position = { lineNumber: at.line, column: at.column };
+    act(() => (ed.actions as { label: string; run: () => void }[]).find((a) => a.label === "Trace")!.run());
+    await screen.findByRole("region", { name: "Trace" });
     // The Trace column's pane holds its own reference (story CT4): collapsed, it isn't mounted.
     fireEvent.click(screen.getByRole("button", { name: "Collapse Trace column" }));
+    // The pane's own reference, released by the collapse: not the tab's.
+    await waitFor(() => expect(h.released).toEqual([APP]));
+    h.released = [];
     await click(ed, where(APP, "src/components/BinaryView.tsx", "viewerKind(path)"));
     await waitFor(() => expect(shownPath()).toBe(`${APP}/src/lib/viewerKind.ts`));
     const before = vi.mocked(acquireTsProject).mock.calls.length;
