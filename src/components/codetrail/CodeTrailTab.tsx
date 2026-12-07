@@ -600,8 +600,10 @@ export default function CodeTrailTab({
   // the layout (the panel's container query stacks the tab under 700 px), and
   // the tab reads it back as its computed flex-direction. Stacked, the tree's
   // height is a fraction of the tab's; side by side, its width is in px. Either
-  // is clamped to the space the tree shares with the file view (the tab less
-  // the Trace column), the file view's minimum first (CV6's clampListPx).
+  // is clamped to the space the tree shares with the file view, the file
+  // view's minimum first (CV6's clampListPx): the tab less the Trace column.
+  // Stacked (story CT13), less the file view's bars and prompt tray too, so the
+  // minimum is the code area's.
   const tabRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
   const [stacked, setStacked] = useState(false);
@@ -617,18 +619,27 @@ export default function CodeTrailTab({
       // Hidden (the panel shows Pull requests): the last measure stays.
       if (r.width === 0 && r.height === 0) return;
       const column = getComputedStyle(el).flexDirection.startsWith("column");
-      const trace = el.querySelector(":scope > .ct-trace")?.getBoundingClientRect();
       const all = column ? r.height : r.width;
+      const trace = el.querySelector(":scope > .ct-trace")?.getBoundingClientRect();
+      let bars = 0;
+      if (column) {
+        const main = mainRef.current?.getBoundingClientRect();
+        const body = mainRef.current?.querySelector(":scope > .ct-tab__body")?.getBoundingClientRect();
+        if (main && body) bars = Math.max(0, main.height - body.height);
+      }
       setStacked(column);
       setTotal(all);
-      setSpace(Math.max(0, all - (trace ? (column ? trace.height : trace.width) : 0)));
+      setSpace(Math.max(0, all - (trace ? (column ? trace.height : trace.width) : 0) - bars));
     };
     measure();
     window.addEventListener("resize", measure);
-    // The tab, and the file view, which a resized Trace column changes too.
+    // The tab; the file view, which a resized Trace column changes too; and the
+    // code area, which a prompt tray or the file bar changes.
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     ro?.observe(el);
     if (mainRef.current) ro?.observe(mainRef.current);
+    const body = mainRef.current?.querySelector(":scope > .ct-tab__body");
+    if (body) ro?.observe(body);
     return () => { window.removeEventListener("resize", measure); ro?.disconnect(); };
   }, []);
   const sidePx = space > 0 ? Math.round(clampListPx(stacked ? split * total : sideWidth, space)) : null;
