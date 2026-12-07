@@ -168,8 +168,8 @@ const trail = () => screen.getByRole("region", { name: "Trail" });
 const steps = () => within(trail()).queryAllByRole("button").filter((b) => !b.classList.contains("ct-trail__copy"));
 
 /** Renders the tab and opens `root/path` with Open path; resolves with its editor. */
-async function openFile(root: string, path: string): Promise<FakeEditor> {
-  render(<CodeTrailTab tabId="t1" folder={APP} />);
+async function openFile(root: string, path: string, tabId = "t1"): Promise<FakeEditor> {
+  render(<CodeTrailTab tabId={tabId} folder={APP} />);
   await screen.findByRole("treeitem", { name: "api" });
   fireEvent.change(box(), { target: { value: `${root}/${path}` } });
   fireEvent.keyDown(box(), { key: "Enter" });
@@ -399,8 +399,8 @@ describe("tc_column_resize", () => {
   };
 
   it("drag resizes within its limits, collapse hides it, and the width is remembered", async () => {
-    render(<CodeTrailTab tabId="t1" folder={APP} />);
-    await screen.findByRole("treeitem", { name: "api" });
+    // Story CT12: the column shows while a name is traced.
+    traceAt(await openFile(APP, "src/components/BinaryView.tsx"), where(APP, "src/components/BinaryView.tsx", "viewerKind(path)"));
     expect(width()).toBe("300px");
 
     // The handle is the column's left edge: dragging left widens it.
@@ -426,8 +426,7 @@ describe("tc_column_resize", () => {
 
     // Remembered: a new tab starts at the saved width.
     cleanup();
-    render(<CodeTrailTab tabId="t2" folder={APP} />);
-    await screen.findByRole("treeitem", { name: "api" });
+    traceAt(await openFile(APP, "src/components/BinaryView.tsx", "t2"), where(APP, "src/components/BinaryView.tsx", "viewerKind(path)"));
     expect(width()).toBe("320px");
   });
 

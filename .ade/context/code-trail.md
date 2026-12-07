@@ -289,6 +289,9 @@ type TrailHistory = { steps: TrailStep[]; at: number };   // at = -1 when empty;
 
 - The tab's right column (`aside` "Trace column", `.ct-trace`): CV2's TracePane (lazy, `showTrail={false}`), then
   "In other repositories", then the Trail.
+- **Only while a name is traced** (story CT12): the header, collapse, pane and "In other repositories" show while a
+  name is traced. With nothing traced the column holds the Trail alone (its resize edge stays, no hint), and it is
+  absent with nothing traced and no trail steps. The pane's × goes back to nothing traced.
 - It traces a name from ⌥⇧H or the context menu's Trace in the tab's CodeView (`onTrace`), and after a ⌘-click name
   jump that found a definition (the name clicked, at the click). The popped-out dialog's CodeView has no Trace.
 - **Root**: `containingRoot(<file's absolute path>, registered roots)` (the longest wins), else the file's section

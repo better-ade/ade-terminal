@@ -164,6 +164,10 @@ describe("CT11: the divider between the trail's file tree and the file view", ()
     expect(widthPx()).toBe(40);
     resize({ width: 1000 }); // the width asked for was kept, not the clamped one
     expect(widthPx()).toBe(840);
+    // Story CT12: the Trace column is there once the trail has a step (a file opened).
+    fireEvent.change(screen.getByRole("combobox", { name: "Open path" }), { target: { value: "/a/x.ts" } });
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Open path" }), { key: "Enter" });
+    expect(screen.getByRole("complementary", { name: "Trace column" })).toBeTruthy();
     trace = { width: 300, height: 800 }; // the Trace column's width is not the file view's
     resize();
     expect(widthPx()).toBe(1000 - 300 - 160);
