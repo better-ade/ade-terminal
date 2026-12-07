@@ -41,10 +41,28 @@ so the CSS criteria read the stylesheet; the builder may add a measured check if
 5. **ct13_side_by_side_same**: the rules outside the container query are unchanged but for the folder line's
    `flex-shrink` (a snapshot of those rules, or a diff check against CT12's).
 6. **ct13_budget**: `npm run perf:check` passes.
+7. **ct13_tray_visible** (fix round): stacked, `.ct-prompt__text` has a px `max-height`; side by side, none.
+8. **ct13_trace_head** (fix round): stacked, `.ct-trace__head` is `position: sticky` at `top: 0`, above the content,
+   on the column's background; side by side, not sticky.
+9. **ct13_clamp_keeps_code** (fix round): stacked, with a prompt tray, the divider's End and a drag stop with the code
+   area at 160 px or more and nothing past the tab's bottom (CT11's approach: mocked rects); side by side, CT11's clamp
+   is unchanged. CT11's own tests pass unchanged.
 
 The reviewer also opens the built CSS with the panel's markup in a real browser at 360 x 600 px, with a file open, a
 name traced and a trail step, and records the code area's height (at least 160 px) and the Trace column's width (the
 panel's).
+
+## Fix round (coordinator's defaults, 2026-12-08)
+Three regressions the first build introduced, fixed in this story:
+1. **The prompt tray stays in view stacked.** The file view's minimum is its content's height, where the tray's 40%
+   cap can't apply, so a long prompt pushed the tray out of the panel. Stacked, `.ct-prompt__text` has
+   `max-height: 96px`.
+2. **The Trace header stays visible while its column has room.** Stacked, `.ct-trace__head` is sticky at the top of
+   the scrolling column, on the column's background (`--bg-secondary`).
+3. **CT11's clamp keeps the code area's 160 px.** Stacked, the space the tree shares with the file view also leaves
+   out the file view's bars and prompt tray (`.ct-tab__main` less `.ct-tab__body`), so a full drag or End no longer
+   pushes the code area under 160 px. The ResizeObserver also watches `.ct-tab__body`. Side by side is unchanged
+   (the tab less the Trace column's width).
 
 ## Out of scope
 A bigger rework of the stacked layout (tabs for tree, file and Trace); the panel's own width; the Pull requests tab;

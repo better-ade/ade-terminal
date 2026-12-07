@@ -211,7 +211,8 @@
 
 /* Stories CT7 and CT13: the docked panel at 700 px or less stacks the tree, the file view and the Trace column. Last in
    the file, so it wins over the rules it overrides. The file view first: the code area keeps 160 px (DIFF_MIN_PX), and
-   the file view its content's height, so the Trace column gives way first (at most 30%, scrolling inside), then the tree. */
+   the file view its content's height, so the Trace column gives way first (at most 30%, scrolling under its header), then
+   the tree. The prompt's text is capped in px, so a long prompt can't push the tray out of the panel. */
 @container ct-panel (max-width: 700px) {
   .ct-tab { flex-direction: column; }
   .ct-tab__side { width: auto; height: var(--ct-side-h, auto); max-height: var(--ct-side-h, 40%); border-right: none; border-bottom: 1px solid var(--border); }
@@ -222,4 +223,6 @@
   .ct-trace__sep { display: none; }
   .ct-trace.ct-trace--collapsed:not(.ct-trace--trail) { width: auto; }
   .ct-trace__pane { min-height: 0; }
+  .ct-trace__head { position: sticky; top: 0; z-index: 1; background: var(--bg-secondary); }
+  .ct-prompt__text { max-height: 96px; }
 }

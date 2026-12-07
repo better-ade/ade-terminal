@@ -3,11 +3,41 @@
  * layout and no container queries, so these read `CodeTrail.css`: its rules in
  * order, inside `@container ct-panel (max-width: 700px)` (stacked) or outside it.
  * The code area is `.ct-tab__body`, the box the file's CodeView fills.
+ * ct13_clamp_keeps_code renders the tab with CT11's approach: the rects are
+ * mocked, from a model of what the stacked CSS lays out.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { render, screen, act, fireEvent, cleanup } from "@testing-library/react";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (cmd: string) => {
+    switch (cmd) {
+      case "trail_open":
+        return { own: { root: "/a", name: "a", branch: "main" }, repos: [], skipped: [], overflow: [], added: [], addedMissing: [] };
+      case "changes_status": return { root: "/a", name: "a", branch: "main", files: [] };
+      case "changes_ignored": return [];
+      case "watch_directory": return 1;
+      default: return null;
+    }
+  }),
+  Channel: class { onmessage = null; },
+}));
+vi.mock("@monaco-editor/react", () => import("../../editor/__tests__/monacoStub"));
+vi.mock("../../editor/monacoSetup", () => ({}));
+vi.mock("../../../hooks/useTerminal", () => ({
+  getPtyCwd: vi.fn(async () => null),
+  serializeTerminalBuffer: vi.fn(() => null),
+  paneBusy: vi.fn(async () => null),
+  getTerminalDimensions: () => ({ cols: 80, rows: 24 }),
+  destroyInstance: vi.fn(),
+  detachInstance: vi.fn(),
+}));
+Element.prototype.scrollIntoView = vi.fn();
+
+import CodeTrailTab from "../CodeTrailTab";
 import { DIFF_MIN_PX } from "../../../lib/changes";
 
 const REPO = resolve(__dirname, "../../../..");
@@ -150,5 +180,113 @@ describe("ct13_budget (the static half; npm run perf:check is the gate)", () => 
       .filter((f) => /["'][^"']*\/CodeTrail\.css["']/.test(readFileSync(join(src, f), "utf8")));
     expect(importers.map((f) => f.split("\\").join("/"))).toEqual(["components/codetrail/CodeTrailTab.tsx"]);
     expect(CSS).not.toMatch(/@import|url\(/);
+  });
+});
+
+describe("ct13_tray_visible", () => {
+  it("stacked, the prompt's text has a px cap, so the file view's minimum can't push the tray out of the panel", () => {
+    // The tray's own max-height (40%) is a share of the file view, which the
+    // browser can't apply while it works out the file view's minimum.
+    expect(cascade(".ct-prompt__text", true).get("max-height")).toMatch(/^\d+px$/);
+    expect(cascade(".ct-prompt__text", false).has("max-height")).toBe(false);
+  });
+});
+
+describe("ct13_trace_head", () => {
+  it("stacked, the Trace header stays at the top of its column while the column scrolls, on the column's background", () => {
+    const head = cascade(".ct-trace__head", true);
+    expect(head.get("position")).toBe("sticky");
+    expect(head.get("top")).toBe("0");
+    expect(Number(head.get("z-index"))).toBeGreaterThan(0);
+    expect(head.get("background")).toBe(cascade(".ct-trace", true).get("background"));
+    expect(cascade(".ct-trace__head", false).has("position")).toBe(false);
+  });
+});
+
+/**
+ * What the stacked CSS lays out, for the mocked rects (jsdom has no layout): a
+ * tab 800 px tall; the tree at `--ct-side-h` (40% unset); the file view at least
+ * its bars (tools 30, file bar 26 and a prompt tray of 120) plus the code area's
+ * 160; the Trace column at most 30%, giving way first. Side by side: 1000 wide,
+ * the Trace column 300 wide.
+ */
+const TAB_H = 800;
+const BARS = 30 + 26 + 120;
+function stackedLayout() {
+  const set = parseFloat((document.querySelector(".ct-tab__side") as HTMLElement).style.getPropertyValue("--ct-side-h"));
+  const tree = Number.isNaN(set) ? 0.4 * TAB_H : set;
+  const fileMin = BARS + DIFF_MIN_PX;
+  const trace = Math.max(0, Math.min(0.3 * TAB_H, TAB_H - tree - fileMin));
+  const main = Math.max(fileMin, TAB_H - tree - trace);
+  return { tree, trace, main, body: main - BARS };
+}
+
+describe("ct13_clamp_keeps_code", () => {
+  const realRect = Element.prototype.getBoundingClientRect;
+  const box = (width: number, height: number) =>
+    ({ x: 0, y: 0, top: 0, left: 0, right: width, bottom: height, width, height, toJSON() {} }) as DOMRect;
+  const tab = () => document.querySelector(".ct-tab") as HTMLElement;
+  const divider = () => screen.getByRole("separator", { name: "Resize the file tree" });
+  const stacked = () => tab().style.flexDirection === "column";
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const l = stacked() ? stackedLayout() : { trace: 0, main: TAB_H, body: TAB_H - BARS };
+      if (this.classList.contains("ct-tab")) return stacked() ? box(600, TAB_H) : box(1000, TAB_H);
+      if (this.classList.contains("ct-trace")) return stacked() ? box(600, l.trace) : box(300, TAB_H);
+      if (this.classList.contains("ct-tab__main")) return box(stacked() ? 600 : 1000 - 300 - 300, l.main);
+      if (this.classList.contains("ct-tab__body")) return box(stacked() ? 600 : 1000 - 300 - 300, l.body);
+      return realRect.call(this);
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  /** The tab with one trail step, so the Trace column is there (story CT12). */
+  async function open() {
+    render(<CodeTrailTab tabId="t1" folder="/a" />);
+    await screen.findByRole("treeitem", { name: "a" });
+    const box = screen.getByRole("combobox", { name: "Open path" });
+    fireEvent.change(box, { target: { value: "/a/x.ts" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(screen.getByRole("complementary", { name: "Trace column" })).toBeTruthy();
+  }
+  const remeasure = () => act(() => { window.dispatchEvent(new Event("resize")); });
+  /** The code area keeps DIFF_MIN_PX, and nothing runs past the tab's bottom. */
+  function expectCodeKept() {
+    const l = stackedLayout();
+    expect(l.body).toBeGreaterThanOrEqual(DIFF_MIN_PX);
+    expect(l.tree + l.trace + l.main).toBeLessThanOrEqual(TAB_H);
+  }
+
+  it("stacked, with a prompt tray, End and a drag stop with the code area at 160 px or more", async () => {
+    await open();
+    act(() => {
+      tab().style.flexDirection = "column";
+      window.dispatchEvent(new Event("resize"));
+    });
+    fireEvent.keyDown(divider(), { key: "End" });
+    expectCodeKept();
+    remeasure(); // what the ResizeObserver does once the layout moves
+    expectCodeKept();
+
+    fireEvent.keyDown(divider(), { key: "Home" });
+    remeasure();
+    fireEvent.mouseDown(divider(), { clientY: 300 });
+    fireEvent.mouseMove(document, { clientY: 5000 });
+    fireEvent.mouseUp(document);
+    expectCodeKept();
+    remeasure();
+    expectCodeKept();
+  });
+
+  it("side by side, the clamp is CT11's: the tab's width less the Trace column's, the file view's 160 px", async () => {
+    await open();
+    remeasure();
+    fireEvent.keyDown(divider(), { key: "End" });
+    expect(parseFloat((document.querySelector(".ct-tab__side") as HTMLElement).style.getPropertyValue("--ct-side-w"))).toBe(1000 - 300 - DIFF_MIN_PX);
   });
 });
