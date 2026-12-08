@@ -114,6 +114,23 @@ describe("ct14_click_pops", () => {
   });
 });
 
+describe("ct18_double_click_stays_open", () => {
+  it("ct18_double_click_stays_open: the second click of a double click, on the backdrop, leaves the pop-out open", async () => {
+    render(<CodeTrailTab tabId="t1" folder="/hub" />);
+    await clickRow(() => rowOf(A));
+    const dialog = await screen.findByRole("dialog");
+    expect(titleOf(dialog)).toContain("src/a.rs");
+    const backdrop = screen.getByTestId("overlay-backdrop");
+    fireEvent.mouseDown(backdrop, { detail: 2 });
+    fireEvent.click(backdrop, { detail: 2 });
+    fireEvent.doubleClick(backdrop);
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+    fireEvent.mouseDown(backdrop, { detail: 1 });
+    fireEvent.click(backdrop, { detail: 1 });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
 describe("ct14_ledger_click_pops", () => {
   it("ct14_ledger_click_pops: a click on a row in the session's edits shows the dialog", async () => {
     ledger = { sessions: 1, repos: [{ ...API, files: [{ path: "src/b.rs", first: "2026-12-03T01:00:00Z", last: "2026-12-03T01:00:00Z" }] }], outside: 0 };
