@@ -16,7 +16,10 @@ import {
 import { resolvePathLink, type PathLink } from "../../lib/trailLinks";
 import { attachTrailLinks } from "./trailEditorLinks";
 import { useTabStore, type PreviewReveal } from "../../stores/tabStore";
+import { hasRenderedView, isBinaryKind, viewerKind } from "../../lib/viewerKind";
 import { Centered, Status } from "../viewer/shared";
+import BinaryView from "../viewer/BinaryView";
+import HtmlView from "../viewer/HtmlView";
 import PopupDialog from "../ui/PopupDialog";
 import AgentStatusToggle from "../AgentStatusToggle";
 import RepoSections, { type TrailPick, type TreeState } from "./RepoSections";
@@ -31,6 +34,8 @@ import "./CodeTrail.css";
 const CodeView = lazy(() => import("../viewer/CodeView"));
 // Story CT16: the pop-out's side by side diff, the Changes view's.
 const ChangesDiff = lazy(() => import("../changes/ChangesDiff"));
+// Story CT20: mermaid stays out of this chunk until a Markdown file is shown.
+const MarkdownView = lazy(() => import("../viewer/MarkdownView"));
 
 type Loaded = { pick: TrailPick; file: TrailFile } | { pick: TrailPick; error: string };
 type Mode = "changes" | "file";
@@ -88,6 +93,10 @@ function lineCount(text: string): number {
  * under it; every open (the tree, Open path, back and forward, a trail step,
  * a jump, a Trace result) shows its file in the dialog, which holds what the
  * file view did. CT11's divider and the file view are gone.
+ *
+ * Story CT20: the dialog shows each file in the file tab's viewer
+ * (`viewerKind`): PDF, .docx, image and video from their bytes (BinaryView),
+ * Markdown and HTML rendered with a Source switch, code as before.
  */
 export default function CodeTrailTab({
   tabId, folder, ptyIds, onRepos,
@@ -143,6 +152,10 @@ export default function CodeTrailTab({
   const [copied, setCopied] = useState(false);
   const [trace, setTrace] = useState<TraceAt | null>(null);
   const [comments, setComments] = useState<LineComment[]>([]);
+  // Story CT20: Source pressed for a Markdown or HTML file (each open starts
+  // Rendered), and the count that makes a binary view read its bytes again.
+  const [showSource, setShowSource] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   // Story CT5b: the explorer's saved expansion, and the refresh count that
   // re-watches failed roots and lists loaded Files again.
   // Read live, so a remount (folder ↔ ledger view) seeds from the current map.
@@ -193,6 +206,9 @@ export default function CodeTrailTab({
 
   const read = useCallback((pick: TrailPick) => {
     const id = ++asked.current;
+    // Story CT20: BinaryView reads a PDF, .docx, image or video from its
+    // bytes; trail_read refuses binary files, so it is not asked.
+    if (isBinaryKind(viewerKind(pick.path))) return;
     invoke<TrailFile>("trail_read", { tabId, root: pick.root, path: pick.path }).then(
       (file) => { if (id === asked.current) setLoaded({ pick, file }); },
       (err) => { if (id === asked.current) setLoaded({ pick, error: String(err) }); },
@@ -204,6 +220,7 @@ export default function CodeTrailTab({
     setSelected(pick);
     // Story CT19: every open shows the file in the dialog.
     setPopped(true);
+    setShowSource(false);
     if (file) {
       ++asked.current;
       setLoaded({ pick, file });
@@ -219,7 +236,7 @@ export default function CodeTrailTab({
   }, [read, tabId]);
 
   // A refresh of the open file's repository reads it again: its text and marks
-  // follow the working tree.
+  // follow the working tree; a binary view its bytes (story CT20).
   const onStatus = useCallback((root: string, files: ChangedFile[]) => {
     setChangedByRoot((m) => ({ ...m, [root]: new Set(files.map((f) => f.path)) }));
     setStatusByRoot((m) => ({ ...m, [root]: files }));
@@ -229,7 +246,10 @@ export default function CodeTrailTab({
     for (const key of [...exists.current.keys()]) if (key.startsWith(`${root}\0`)) exists.current.delete(key);
     invoke("trail_files_drop", { tabId, root }).catch(() => {});
     const sel = selectedRef.current;
-    if (sel && sel.root === root) read(sel);
+    if (sel && sel.root === root) {
+      if (isBinaryKind(viewerKind(sel.path))) setReloadKey((k) => k + 1);
+      else read(sel);
+    }
   }, [read, tabId]);
 
   const notChanged = useMemo(
@@ -616,7 +636,14 @@ export default function CodeTrailTab({
     [selected, rootStatus],
   );
   const popKey = selected ? `${selected.root}\0${selected.path}` : null;
-  const showDiff = popped && popSplit && changedFile !== null;
+  // Story CT20: the file's viewer. Changes only, Side by side and the code's
+  // tools (⌘-click, Trace, comments) show only over the code: for code, and
+  // in Source.
+  const kind = selected ? viewerKind(selected.path) : "text";
+  const binaryKind = isBinaryKind(kind);
+  const rendered = hasRenderedView(kind) && !showSource;
+  const codeShown = !binaryKind && !rendered;
+  const showDiff = popped && popSplit && changedFile !== null && codeShown;
   useEffect(() => {
     if (!showDiff || !selected || !changedFile) {
       setPopDiff(null);
@@ -794,13 +821,20 @@ export default function CodeTrailTab({
               {file?.marks.deleted && <Status inline>Deleted: HEAD's text</Status>}
               {file?.truncated && <Status inline>Too large: showing the first 8 MB</Status>}
               {textMatch && <span className="ct-tab__match" title="Found by name, not by the TypeScript project">text match</span>}
-              {file && !showDiff && (
+              {hasRenderedView(kind) && (
+                // Story CT20: the file tab's Rendered | Source, in the Changes only | File look.
+                <div className="ct-tab__toggle" role="group" aria-label="View">
+                  <button type="button" aria-pressed={!showSource} onClick={() => setShowSource(false)}>Rendered</button>
+                  <button type="button" aria-pressed={showSource} onClick={() => setShowSource(true)}>Source</button>
+                </div>
+              )}
+              {file && codeShown && !showDiff && (
                 <div className="ct-tab__toggle" role="group" aria-label="Show">
                   <button type="button" aria-pressed={mode === "changes"} onClick={() => setMode("changes")}>Changes only</button>
                   <button type="button" aria-pressed={mode === "file"} onClick={() => setMode("file")}>File</button>
                 </div>
               )}
-              {changedFile && (
+              {changedFile && codeShown && (
                 // The Changes only | File look.
                 <div className="ct-tab__toggle">
                   <button type="button" aria-pressed={popSplit} onClick={toggleSplit}
@@ -813,8 +847,16 @@ export default function CodeTrailTab({
         >
           {jump && <div className="ct-popup__jump">{jump}</div>}
           <div className="ct-popup__code">
-            {current && "error" in current ? (
+            {binaryKind ? (
+              <BinaryView path={`${selected.root}/${selected.path}`} reloadKey={reloadKey} />
+            ) : current && "error" in current ? (
               <Status>Can't open {baseName(selected.path)}: {current.error}</Status>
+            ) : rendered ? (
+              file && (kind === "markdown" ? (
+                <Suspense fallback={null}>
+                  <MarkdownView content={file.text} filePath={`${selected.root}/${selected.path}`} />
+                </Suspense>
+              ) : <HtmlView content={file.text} />)
             ) : showDiff ? (
               <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
                 {shownDiff?.error && <Status>Couldn't read the diff: {shownDiff.error}</Status>}

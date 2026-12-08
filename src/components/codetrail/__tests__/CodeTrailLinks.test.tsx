@@ -57,6 +57,7 @@ import type { TrailRepos } from "../../../lib/codeTrail";
 import { IS_MAC } from "../../../lib/shortcuts";
 import { acquireTsProject } from "../../../lib/traceWorker";
 import { FIXTURE } from "../../../lib/__tests__/traceFixture";
+import { hasRenderedView, viewerKind } from "../../../lib/viewerKind";
 
 const APP = "/w/app";
 const API = "/w/api";
@@ -141,6 +142,8 @@ async function openFile(root: string, path: string): Promise<FakeEditor> {
 async function openPath(root: string, path: string): Promise<FakeEditor> {
   fireEvent.change(box(), { target: { value: `${root}/${path}` } });
   fireEvent.keyDown(box(), { key: "Enter" });
+  // Story CT20: Markdown and HTML pop out rendered; the code, with its links, is in Source.
+  if (hasRenderedView(viewerKind(path))) fireEvent.click(await screen.findByRole("button", { name: "Source" }));
   await waitFor(() => expect(last()?.getValue()).toBe(DISK[root][path]));
   // The links attach once the editor has mounted.
   await waitFor(() => expect(last().listeners.onMouseDown?.length ?? 0).toBeGreaterThan(0));
