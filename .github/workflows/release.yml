@@ -77,7 +77,9 @@ jobs:
             `SHA256SUMS`, and installs without sudo.
           # Appends "What's Changed" and a Full Changelog link to the previous tag.
           generate_release_notes: true
-          draft: false
+          # Story FL2: a draft until every installer and SHA256SUMS is up. The
+          # `publish` job makes it public; /releases/latest never returns a draft.
+          draft: true
           prerelease: false
 
   build:
@@ -297,3 +299,15 @@ jobs:
 
           gh release upload "$RELEASE_TAG" SHA256SUMS --clobber \
             --repo "$GITHUB_REPOSITORY"
+
+  # Story FL2: public only once SHA256SUMS covers the installers. Skipped, so
+  # the release stays a draft, when a required build or the checksums failed.
+  publish:
+    name: Publish the release
+    needs: checksums
+    runs-on: ubuntu-latest
+    steps:
+      - name: Make the draft the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
