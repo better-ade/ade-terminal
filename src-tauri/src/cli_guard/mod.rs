@@ -1624,6 +1624,50 @@ mod tests {
         (best, unit, out.unwrap())
     }
 
+    /// `time_in_units`, up to three rounds, stopping at the first round under
+    /// `units` units. A busy runner can slow every run in one round (CI's
+    /// macOS job did, at 34 units of 32); a parse worse than linear (about
+    /// 256 units) is over in every round, so it still fails.
+    fn time_under<T>(units: u32, mut work: impl FnMut() -> T) -> (Duration, Duration, T) {
+        let mut round = time_in_units(&mut work);
+        for _ in 1..3 {
+            if round.0 < round.1 * units { break; }
+            round = time_in_units(&mut work);
+        }
+        round
+    }
+
+    #[test]
+    fn fl1_slow_round_gets_another_look() {
+        // Slow (8 units) in the first round only: the second round comes in
+        // under the 2-unit limit, so time_under stops there, after 6 runs.
+        let slow = speed_unit() * 8;
+        let mut runs = 0;
+        let (took, unit, ()) = time_under(2, || {
+            runs += 1;
+            if runs <= 3 {
+                std::thread::sleep(slow);
+            }
+        });
+        assert_eq!(runs, 6, "two rounds of three");
+        assert!(took < unit * 2, "took {took:?}, over 2 units of {unit:?}");
+    }
+
+    #[test]
+    fn fl1_slow_every_round_still_fails() {
+        // Slow in every round: three rounds, 9 runs, still over. The same
+        // margin as above (4 times the limit) on half the sleep, since all 9
+        // runs sleep: 4 units against a 1-unit limit.
+        let slow = speed_unit() * 4;
+        let mut runs = 0;
+        let (took, unit, ()) = time_under(1, || {
+            runs += 1;
+            std::thread::sleep(slow);
+        });
+        assert_eq!(runs, 9, "three rounds of three");
+        assert!(took >= unit, "took {took:?}, under 1 unit of {unit:?}");
+    }
+
     /// A 256 KB script is 16 units of text: parsing it in linear time takes
     /// about 16 units, so 32 leaves room for noise and still fails anything
     /// worse than linear (a quadratic parse takes about 256). In a debug
@@ -1640,9 +1684,14 @@ mod tests {
         cmds.sort_by_key(|c| std::cmp::Reverse(c.len()));
         let limit = time_in_units(|| ()).1 * SCRIPT_UNITS / 10;
         for c in cmds.iter().take(200) {
-            let t = Instant::now();
-            verdict(&fs, c);
-            assert!(t.elapsed() < limit, "{c:?} took {:?}, over {limit:?}", t.elapsed());
+            let mut took = Duration::MAX;
+            for _ in 0..3 {
+                let t = Instant::now();
+                verdict(&fs, c);
+                took = took.min(t.elapsed());
+                if took < limit { break; }
+            }
+            assert!(took < limit, "{c:?} took {took:?}, over {limit:?}");
         }
 
         // A 256 KB generated script, and one in ltmain.sh's shape: under
@@ -1655,7 +1704,7 @@ mod tests {
         assert_eq!((big.len(), lt.len()), (256 * 1024, 256 * 1024));
         let fs = FakeFs::new().file("/w/big.sh", &big).file("/w/ltmain.sh", &lt);
         for cmd in ["bash big.sh", "sh ./ltmain.sh --mode=link"] {
-            let (took, unit, (v, seen)) = time_in_units(|| trace(cmd, &ctx(&fs, &no_env)));
+            let (took, unit, (v, seen)) = time_under(SCRIPT_UNITS, || trace(cmd, &ctx(&fs, &no_env)));
             eprintln!("{cmd}: {took:?} (unit {unit:?})");
             assert!(matches!(&v, Verdict::Ask(r) if r.contains("keychain")), "{cmd}: {v:?}");
             assert!(seen.is_empty(), "{cmd}: {seen:?}");
@@ -1670,7 +1719,7 @@ mod tests {
         let named = format!("{} gh\n", &scan[..scan.len() - 4]);
         for (text, want) in [(&scan, Verdict::NoDecision), (&named, Verdict::Ask(String::new()))] {
             let fs = FakeFs::new().file("/w/head.sh", &head).file("/w/scan.sh", text);
-            let (took, unit, v) = time_in_units(|| verdict(&fs, "source ./head.sh"));
+            let (took, unit, v) = time_under(SCRIPT_UNITS * 2, || verdict(&fs, "source ./head.sh"));
             eprintln!("4 MB budget: {took:?} (unit {unit:?})");
             assert_eq!(std::mem::discriminant(&v), std::mem::discriminant(&want), "{v:?}");
             assert!(took < unit * SCRIPT_UNITS * 2, "the 4 MB budget took {took:?}, over {} units of {unit:?}", SCRIPT_UNITS * 2);

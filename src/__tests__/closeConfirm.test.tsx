@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { BusyInputs, Fg, PaneSession } from "../lib/paneBusy";
 
 /**
@@ -159,7 +159,7 @@ describe("closing", () => {
           const closed = path.start();
           await flush();
 
-          expect(screen.getByText("Active process running")).toBeTruthy();
+          expect(await screen.findByText("Active process running")).toBeTruthy();
           expect(closed()).toBe(false);
           if (path.name !== "Close others") {
             const agent = kind === "hermes" ? "Hermes Architect" : "Ollama Developer";
@@ -168,8 +168,8 @@ describe("closing", () => {
 
           fireEvent.click(screen.getByText("Close Anyway"));
           await flush();
-          expect(closed()).toBe(true);
-          expect(screen.queryByText("Active process running")).toBeNull();
+          await waitFor(() => expect(closed()).toBe(true));
+          await waitFor(() => expect(screen.queryByText("Active process running")).toBeNull());
         });
       }
     }
@@ -189,7 +189,7 @@ describe("closing", () => {
       render(<Host />);
       const closed = PATHS[0].start();
       await flush();
-      fireEvent.click(screen.getByText("Cancel"));
+      fireEvent.click(await screen.findByText("Cancel"));
       await flush();
       expect(closed()).toBe(false);
     });
