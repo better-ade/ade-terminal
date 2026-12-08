@@ -581,10 +581,12 @@ interface NewInstanceOptions {
   requestId?: number;
   /** Whether the user's input is held back (see TerminalInstance.inputHeld). */
   inputHeld?: () => boolean;
+  /** For a tab opened behind (story AW1): a mount can fit it while create_pty awaits. */
+  behind?: boolean;
 }
 
 async function createInstance(paneId: string, setPtyId: (paneId: string, ptyId: number) => void, opts: NewInstanceOptions): Promise<TerminalInstance> {
-  const { initialCwd, serializedBuffer, isNewTab = false, container, size, requestId, inputHeld } = opts;
+  const { initialCwd, serializedBuffer, isNewTab = false, container, size, requestId, inputHeld, behind = false } = opts;
   const { term, fitAddon, searchAddon, serializeAddon, wrapper } = openTerminal(paneId);
   if (size && !container) term.resize(size.cols, size.rows);
 
@@ -629,9 +631,10 @@ async function createInstance(paneId: string, setPtyId: (paneId: string, ptyId: 
     }
     inst.ptyId = ptyId;
     setPtyId(paneId, ptyId);
-    // A --focus mount can fit the terminal while create_pty awaits, with no
-    // PTY to resize yet: the PTY gets the size it has now.
-    if (requestId != null && (term.cols !== made.cols || term.rows !== made.rows)) {
+    // A --focus mount, or showing a tab opened behind, can fit the terminal
+    // while create_pty awaits, with no PTY to resize yet: the PTY gets the
+    // size it has now.
+    if ((requestId != null || behind) && (term.cols !== made.cols || term.rows !== made.rows)) {
       void invoke("resize_pty", { id: ptyId, rows: term.rows, cols: term.cols }).catch(() => {});
     }
   } catch (err) {
@@ -693,6 +696,22 @@ export function createSubTerminalInstance(
   { cwd, size, requestId, inputHeld }: { cwd: string | null; size: { cols: number; rows: number }; requestId: number; inputHeld?: () => boolean },
 ): Promise<TerminalInstance> {
   return createInstance(paneId, setPtyId, { initialCwd: cwd, size, requestId, inputHeld, container: null });
+}
+
+/**
+ * Story AW1: the terminal of a tab opened behind, created at once with no
+ * container, so its shell starts before the tab is shown; a later mount finds
+ * it. Null, and nothing started, when the pane has a terminal already or is
+ * in no tab.
+ */
+export async function createBehindInstance(
+  paneId: string,
+  setPtyId: (paneId: string, ptyId: number) => void,
+  { cwd, size }: { cwd: string | null; size: { cols: number; rows: number } },
+): Promise<TerminalInstance | null> {
+  if (instances.has(paneId)) return null;
+  if (!useTabStore.getState().tabs.some((t) => allTabPanes(t).some((p) => p.id === paneId))) return null;
+  return createInstance(paneId, setPtyId, { initialCwd: cwd, size, container: null, behind: true });
 }
 
 export function useTerminal(paneId: string, containerRef: React.RefObject<HTMLDivElement | null>) {

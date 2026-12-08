@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useTabStore, allTabPanes, shownView } from "../stores/tabStore";
+import { useTabStore, allTabPanes, shownView, type NewTabOptions } from "../stores/tabStore";
 
 /** What a refused write tells the user (a toast). */
 export const PTY_STARTING_MESSAGE = "This terminal is still starting; try again in a moment";
@@ -134,9 +134,28 @@ export async function paneFree(paneId: string): Promise<boolean> {
   return (await paneBusy(paneId)) === null;
 }
 
-/** Open a new terminal tab in `cwd` and run `command` there once its shell is up. */
-export async function runInNewTab(name: string, cwd: string | undefined, command: string): Promise<boolean> {
-  return (await runInNewTabPane(name, cwd, command)) !== null;
+/**
+ * Open a new terminal tab in `cwd` and run `command` there once its shell is
+ * up. `opts` goes to addTab: with `focus: false` the tab opens behind.
+ */
+export async function runInNewTab(name: string, cwd: string | undefined, command: string, opts?: NewTabOptions): Promise<boolean> {
+  return (await runInNewTabPane(name, cwd, command, opts)) !== null;
+}
+
+/** The size of a shell started behind when the active tab has no terminal yet. */
+const BEHIND_FALLBACK_SIZE = { cols: 80, rows: 24 };
+
+/**
+ * Start the shell of pane `paneId`, in a tab opened behind (story AW1): it is
+ * not on screen, so no TerminalPane mounts to start it. Made at the active
+ * terminal's size; showing the tab later finds this terminal.
+ */
+async function startShellBehind(paneId: string, cwd: string | undefined): Promise<void> {
+  const { createBehindInstance, getTerminalDimensions } = await import("../hooks/useTerminal");
+  const store = useTabStore.getState();
+  const active = store.getActivePane();
+  const size = (active && getTerminalDimensions(active.id)) || BEHIND_FALLBACK_SIZE;
+  await createBehindInstance(paneId, store.setPtyId, { cwd: cwd ?? null, size });
 }
 
 /**
@@ -144,13 +163,15 @@ export async function runInNewTab(name: string, cwd: string | undefined, command
  * that tab's own PTY (up to 8 s), never whichever tab is active by then, and
  * then for its line editor (`typeWhenReady`). Returns the new pane's id, or
  * null if the shell didn't start, the pane or its tab was closed before it was
- * typed, or a job was in front of the shell by then.
+ * typed, or a job was in front of the shell by then. A tab opened behind
+ * (`focus: false`) has its shell started here (`startShellBehind`).
  */
-export async function runInNewTabPane(name: string, cwd: string | undefined, command: string): Promise<string | null> {
-  const tabId = useTabStore.getState().addTab(name, cwd);
+export async function runInNewTabPane(name: string, cwd: string | undefined, command: string, opts?: NewTabOptions): Promise<string | null> {
+  const tabId = useTabStore.getState().addTab(name, cwd, opts);
   const opened = useTabStore.getState().tabs.find((t) => t.id === tabId);
   const paneId = opened ? shownView(opened).activePaneId : undefined;
   if (!paneId) return null;
+  if (opts?.focus === false) void startShellBehind(paneId, cwd).catch((e) => console.error("shell behind failed", e));
   for (let i = 0; i < 32; i++) {
     await new Promise((r) => setTimeout(r, 250));
     const tab = useTabStore.getState().tabs.find((t) => t.id === tabId);
