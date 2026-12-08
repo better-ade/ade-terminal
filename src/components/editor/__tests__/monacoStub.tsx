@@ -196,20 +196,52 @@ export function makeFakeEditor(initial: string): FakeEditor {
   return ed;
 }
 
+/**
+ * Story CT16: a diff editor, its two sides fake editors. HEAD's side is
+ * `original` (the left, side by side), the working copy's `modified`.
+ */
+export interface FakeDiffEditor {
+  original: FakeEditor;
+  modified: FakeEditor;
+  getOriginalEditor(): FakeEditor;
+  getModifiedEditor(): FakeEditor;
+  getLineChanges(): null;
+  onDidUpdateDiff(l: Listener): { dispose(): void };
+}
+
+function makeFakeDiffEditor(original: string, modified: string): FakeDiffEditor {
+  const d: FakeDiffEditor = {
+    original: makeFakeEditor(original),
+    modified: makeFakeEditor(modified),
+    getOriginalEditor: () => d.original,
+    getModifiedEditor: () => d.modified,
+    getLineChanges: () => null,
+    onDidUpdateDiff: () => ({ dispose() {} }),
+  };
+  return d;
+}
+
 export const stub: {
   /** Props of every render, in order. */
   renders: Record<string, unknown>[];
   /** Fake editors, one per mounted Editor, in mount order. */
   editors: FakeEditor[];
+  /** Story CT16: the same for DiffEditor. */
+  diffRenders: Record<string, unknown>[];
+  diffEditors: FakeDiffEditor[];
   asyncMount: boolean;
   reset(): void;
 } = {
   renders: [],
   editors: [],
+  diffRenders: [],
+  diffEditors: [],
   asyncMount: false,
   reset() {
     stub.renders = [];
     stub.editors = [];
+    stub.diffRenders = [];
+    stub.diffEditors = [];
     stub.asyncMount = false;
   },
 };
@@ -251,6 +283,43 @@ export default function Editor(props: Record<string, unknown>) {
   }, [value]);
 
   return <div ref={elRef} data-testid="monaco-stub" data-language={String(props.language ?? "")} />;
+}
+
+/**
+ * Story CT16: the diff editor. Uncontrolled here: its sides start from the
+ * first `original` and `modified` (ChangesDiff applies later ones itself).
+ * The element says the language and whether it renders side by side.
+ */
+export function DiffEditor(props: Record<string, unknown>) {
+  stub.diffRenders.push({ ...props });
+  const propsRef = useRef(props);
+  propsRef.current = props;
+  const elRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const mount = () => {
+      if (cancelled) return;
+      const p = propsRef.current;
+      const ed = makeFakeDiffEditor(String(p.original ?? ""), String(p.modified ?? ""));
+      stub.diffEditors.push(ed);
+      if (elRef.current) elRef.current.dataset.mounted = "true";
+      (p.onMount as ((e: FakeDiffEditor, m: typeof fakeMonaco) => void) | undefined)?.(ed, fakeMonaco);
+    };
+    if (stub.asyncMount) setTimeout(mount, 0);
+    else mount();
+    return () => { cancelled = true; };
+  }, []);
+
+  const options = (props.options ?? {}) as { renderSideBySide?: boolean };
+  return (
+    <div
+      ref={elRef}
+      data-testid="monaco-diff-stub"
+      data-language={String(props.language ?? "")}
+      data-side-by-side={String(options.renderSideBySide !== false)}
+    />
+  );
 }
 
 /** The editor element, once every editor in the page has mounted. */

@@ -1,11 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  clampListPx, LIST_MIN_PX, LIST_SPLIT_DEFAULT, readSplit, SPLIT_STEP_PX, type ChangedFile,
+  clampListPx, DIFF_MAX_LINES, LIST_MIN_PX, LIST_SPLIT_DEFAULT, readSplit, SPLIT_STEP_PX, type ChangedFile, type FileDiff,
 } from "../../lib/changes";
 import {
-  bestTail, isTrailSuperseded, keepRanges, parseOpenPath, readSideWidth, SIDE_WIDTH_DEFAULT, TRAIL_SPLIT_KEY,
-  TRAIL_WIDTH_KEY, watchSessionLedger,
+  bestTail, isTrailSuperseded, keepRanges, parseOpenPath, readSideWidth, SIDE_WIDTH_DEFAULT, TRAIL_POP_SPLIT_KEY,
+  TRAIL_SPLIT_KEY, TRAIL_WIDTH_KEY, watchSessionLedger,
   type LedgerFile, type SessionLedger, type TrailFile, type TrailFiles, type TrailRepos,
 } from "../../lib/codeTrail";
 import { containingRoot, type Repo } from "../../lib/relatedRepos";
@@ -32,6 +32,8 @@ import "./CodeTrail.css";
 
 // Monaco stays out of this chunk until a file is opened.
 const CodeView = lazy(() => import("../viewer/CodeView"));
+// Story CT16: the pop-out's side by side diff, the Changes view's.
+const ChangesDiff = lazy(() => import("../changes/ChangesDiff"));
 
 type Loaded = { pick: TrailPick; file: TrailFile } | { pick: TrailPick; error: string };
 type Mode = "changes" | "file";
@@ -43,6 +45,7 @@ const openedByTab = new Map<string, TrailPick[]>();
 
 const same = (a: TrailPick | null, b: TrailPick | null) => !!a && !!b && a.root === b.root && a.path === b.path;
 const baseName = (p: string) => p.split("/").pop() || p;
+const fmt = (n: number) => n.toLocaleString("en-US");
 
 /** Updates the tab's saved added roots (story CT2). */
 function saveAdded(tabId: string, change: (roots: string[]) => string[]) {
@@ -121,6 +124,12 @@ export default function CodeTrailTab({
   const [mode, setMode] = useState<Mode>("file");
   const [opened, setOpened] = useState<TrailPick[]>(() => openedByTab.get(tabId) ?? []);
   const [changedByRoot, setChangedByRoot] = useState<Record<string, Set<string>>>({});
+  // Story CT16: each root's changed files as its latest status gave them (the
+  // pop-out's diff needs a file's status and old path), whether the pop-out
+  // shows a changed file side by side (remembered), and the diff it shows.
+  const [statusByRoot, setStatusByRoot] = useState<Record<string, ChangedFile[]>>({});
+  const [popSplit, setPopSplit] = useState(() => readJson<unknown>(TRAIL_POP_SPLIT_KEY, false) === true);
+  const [popDiff, setPopDiff] = useState<{ key: string; data?: FileDiff; error?: string } | null>(null);
   const selectedRef = useRef<TrailPick | null>(null);
   selectedRef.current = selected;
   const asked = useRef(0);
@@ -212,6 +221,7 @@ export default function CodeTrailTab({
   // follow the working tree.
   const onStatus = useCallback((root: string, files: ChangedFile[]) => {
     setChangedByRoot((m) => ({ ...m, [root]: new Set(files.map((f) => f.path)) }));
+    setStatusByRoot((m) => ({ ...m, [root]: files }));
     // The root's file list may be stale now: here and in the backend, which
     // may hold one this tab never received.
     forgetList(root);
@@ -290,6 +300,17 @@ export default function CodeTrailTab({
     push(pick, null);
     setTextMatch(false);
   }, [open, push]);
+
+  // Story CT14: a click (or Enter) on a file in the tree pops it out at once.
+  // Only the tree does this; trail steps, back, Open path and Trace do not.
+  const popOut = useCallback((pick: TrailPick) => {
+    open(pick);
+    setPopped(true);
+  }, [open]);
+  const popOutStep = useCallback((pick: TrailPick) => {
+    openStep(pick);
+    setPopped(true);
+  }, [openStep]);
 
   /** Back, forward or a trail step: moves in the history and shows that step. */
   const travel = useCallback((move: (h: TrailHistory) => TrailHistory) => {
@@ -591,10 +612,45 @@ export default function CodeTrailTab({
       side.current?.querySelector<HTMLElement>('.ct-file[aria-current="true"]')?.focus();
     }
   }, [popped]);
-  // A file that can no longer be shown (a failed re-read) closes the dialog.
+  // A file that can no longer be shown (a failed read) closes the dialog. One
+  // still being read (story CT14: a click pops it out first) keeps it waiting.
+  const failed = current !== null && "error" in current;
   useEffect(() => {
-    if (popped && !file) setPopped(false);
-  }, [popped, file]);
+    if (popped && failed) setPopped(false);
+  }, [popped, failed]);
+
+  // Story CT16: side by side, the pop-out shows a changed file's diff against
+  // HEAD (`changes_diff`, with the file's status and old path from its
+  // repository's latest `changes_status`). Each status of that repository is a
+  // new list, so it reads the diff again, as it reads the file again. A file
+  // with no changes pops out whole.
+  const rootStatus = selected ? statusByRoot[selected.root] : undefined;
+  const changedFile = useMemo(
+    () => (selected && rootStatus?.find((f) => f.path === selected.path)) || null,
+    [selected, rootStatus],
+  );
+  const popKey = selected ? `${selected.root}\0${selected.path}` : null;
+  const showDiff = popped && popSplit && changedFile !== null;
+  useEffect(() => {
+    if (!showDiff || !selected || !changedFile) {
+      setPopDiff(null);
+      return;
+    }
+    const key = `${selected.root}\0${selected.path}`;
+    let stale = false;
+    const { path, oldPath, status } = changedFile;
+    invoke<FileDiff>("changes_diff", { root: selected.root, path, oldPath, status }).then(
+      (data) => { if (!stale) setPopDiff({ key, data }); },
+      (err) => { if (!stale) setPopDiff({ key, error: String(err) }); },
+    );
+    return () => { stale = true; };
+  }, [showDiff, selected, changedFile]);
+  const shownDiff = popDiff && popDiff.key === popKey ? popDiff : null;
+  const toggleSplit = () => {
+    const next = !popSplit;
+    setPopSplit(next);
+    try { localStorage.setItem(TRAIL_POP_SPLIT_KEY, JSON.stringify(next)); } catch { /* not remembered */ }
+  };
 
   // Story CT11: the divider between the tree and the file view. The CSS picks
   // the layout (the panel's container query stacks the tab under 700 px), and
@@ -743,7 +799,7 @@ export default function CodeTrailTab({
             overflow={[]}
             opened={notChanged}
             selected={selected}
-            onOpen={open}
+            onOpen={popOut}
             onStatus={onStatus}
           />
         )}
@@ -766,7 +822,7 @@ export default function CodeTrailTab({
             overflow={related.overflow}
             opened={notChanged}
             selected={selected}
-            onOpen={openStep}
+            onOpen={popOutStep}
             onStatus={onStatus}
             onAdd={add}
             onRemove={remove}
@@ -894,19 +950,55 @@ export default function CodeTrailTab({
           title={<span title={`${selected.root}/${selected.path}`}>{selected.path}</span>}
           onClose={() => setPopped(false)}
           actions={
-            <button type="button" className="ct-popup__tab" onClick={() => { openInTab(); setPopped(false); }}>Open in a tab</button>
+            <>
+              {changedFile && (
+                // The view's Changes only | File look (CodeTrail.css is pinned by CT13's test).
+                <div className="ct-tab__toggle">
+                  <button type="button" aria-pressed={popSplit} onClick={toggleSplit}
+                    title="Its changes: HEAD on the left, the working copy on the right">Side by side</button>
+                </div>
+              )}
+              <button type="button" className="ct-popup__tab" onClick={() => { openInTab(); setPopped(false); }}>Open in a tab</button>
+            </>
           }
         >
           <div className="ct-popup__code">
-            <Suspense fallback={null}>
-              <CodeView
-                path={`${selected.root}/${selected.path}`}
-                head={{ text: file.text, size: file.text.length, truncated: false, binary: false, lossy: false }}
-                focusOnMount={false}
-                marks={file.marks}
-                overlay={overlay}
-              />
-            </Suspense>
+            {showDiff ? (
+              <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+                {shownDiff?.error && <Status>Couldn't read the diff: {shownDiff.error}</Status>}
+                {shownDiff?.data?.binary && <Status>binary file changed</Status>}
+                {shownDiff?.data && !shownDiff.data.binary && (
+                  <>
+                    {shownDiff.data.truncated && (
+                      <div style={{ padding: "4px 12px", borderBottom: "1px solid var(--border)", fontSize: "11px", flexShrink: 0 }}>
+                        <Status inline>Showing the first {fmt(DIFF_MAX_LINES)} lines of {fmt(shownDiff.data.lines)}.</Status>
+                      </div>
+                    )}
+                    <div style={{ flex: 1, minHeight: 0 }}>
+                      <Suspense fallback={null}>
+                        <ChangesDiff
+                          key={popKey}
+                          path={selected.path}
+                          original={shownDiff.data.original}
+                          modified={shownDiff.data.modified}
+                          sideBySide
+                        />
+                      </Suspense>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <Suspense fallback={null}>
+                <CodeView
+                  path={`${selected.root}/${selected.path}`}
+                  head={{ text: file.text, size: file.text.length, truncated: false, binary: false, lossy: false }}
+                  focusOnMount={false}
+                  marks={file.marks}
+                  overlay={overlay}
+                />
+              </Suspense>
+            )}
           </div>
           {tray}
         </PopupDialog>

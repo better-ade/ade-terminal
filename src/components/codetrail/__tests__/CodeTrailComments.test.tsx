@@ -50,7 +50,7 @@ import Scratchpad, { type ScratchpadHandle } from "../../Scratchpad";
 import { useTabStore, ownViewOnly, type Tab } from "../../../stores/tabStore";
 import { formatPrompt, type LineComment } from "../../../lib/linePrompt";
 import type { RelatedRepos } from "../../../lib/relatedRepos";
-import { repoItem } from "./tree";
+import { repoItem, dismissPop } from "./tree";
 
 beforeAll(async () => {
   await import("../../viewer/CodeView");
@@ -107,6 +107,11 @@ async function openFile(path: string, repo = "ade") {
   const before = stub.editors.length;
   const el = await within(sec).findByRole("treeitem", { name: new RegExp(`(^|/)${path.split("/").pop()!.replace(/\./g, "\\.")}$`) });
   fireEvent.click(el);
+  // CT14: the click pops the file out too. Close the dialog and forget its (second) editor:
+  // these tests are about the view behind it.
+  await waitFor(() => expect(stub.editors.length).toBeGreaterThanOrEqual(before + 2));
+  await dismissPop();
+  stub.editors.length = before + 1;
   await findMountedEditor();
   await waitFor(() => expect(stub.editors.length).toBeGreaterThan(before));
   await waitFor(() => expect(lastEditor().getValue()).toBe(TEXT[path] ?? numbered("a", 5)));

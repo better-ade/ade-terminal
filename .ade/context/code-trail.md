@@ -179,6 +179,19 @@ type TrailFile = { text: string; marks: Marks; truncated: boolean };
   `addEditorTab(`${root}/${path}`)` and closes it. Esc, Close or a click outside closes it, and focus goes back to the
   file's row (`.ct-file[aria-current="true"]`). A single click on a row still only selects it. A re-read that fails
   closes the dialog. `CodeView`'s `onOpenInTab` is optional now: without it the header has no open button.
+- **Side by side in the pop-out (story CT16):** for a file in its repository's latest `changes_status` (kept per root
+  as `ChangedFile[]`), the dialog's header has **Side by side** (`aria-pressed`) before "Open in a tab". On, the dialog
+  shows `ChangesDiff` with `sideBySide` (HEAD left, the working copy right) from
+  `changes_diff({ root, path, oldPath, status })`, asked again on each status of that repository; binary says "binary
+  file changed", a cut diff "Showing the first 5,000 lines of N." (the Changes view's words). Off, or a file with no
+  changes (no toggle), the file whole with its marks. Remembered for every trail under localStorage
+  `ade-trail-pop-side-by-side` (`TRAIL_POP_SPLIT_KEY`, `true`/`false`, default off; in `PERSISTED_KEYS`), apart from
+  the Changes view's `ade-changes-view`. Pop-out only; the view beside the tree is unchanged.
+- **Language (story CT16):** every Monaco view (`MonacoWrapper`: the trail's views and the editor tab; `ChangesDiff`)
+  picks it with `detectLanguage(path, text?)` (`src/components/editor/MonacoWrapper.tsx`): the extension (a name with no
+  dot has none; `toml` is `ini`), else a known name (`Dockerfile*`, `Makefile`/`GNUmakefile` as shell, shell dotfiles,
+  `Gemfile`/`Rakefile`), else the first line's `#!` (through `/usr/bin/env [-S]`), else `plaintext`. A known extension
+  wins over a `#!`. `ChangesDiff` gives it the working copy's text, a deleted file's HEAD text.
 
 ## The explorer (story CT5b, `src/components/codetrail/RepoSections.tsx`)
 
