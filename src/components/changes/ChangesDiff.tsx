@@ -91,7 +91,8 @@ export default function ChangesDiff({ path, original, modified, sideBySide, onTr
   return (
     <DiffEditor
       height="100%"
-      language={detectLanguage(path)}
+      // Story CT16: the working copy's `#!` line; a deleted file's is HEAD's.
+      language={detectLanguage(path, modified || original)}
       original={initial.original}
       modified={initial.modified}
       theme="vs-dark"
