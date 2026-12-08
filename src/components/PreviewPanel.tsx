@@ -17,12 +17,24 @@ import { carriedLive, clearCarriedLive, dockPreview, popOutPreview, registerShow
 // module's static graph (and chunk), loaded only when a text file is shown.
 const CodeView = lazy(() => import("./viewer/CodeView"));
 
+/**
+ * The panel's kinds. Story CT21: "none" (.ppt, .doc…) is the Code trail
+ * pop-out's; here those files show as before, through their text head.
+ */
+type PanelKind = Exclude<ViewerKind, "none">;
+function panelKind(path: string): PanelKind {
+  const kind = viewerKind(path);
+  return kind === "none" ? "text" : kind;
+}
+
 /** The mode badge for each kind: label, background, text color. */
-const BADGE: Record<ViewerKind, [string, string, string]> = {
+const BADGE: Record<PanelKind, [string, string, string]> = {
   html: ["HTML", "rgba(59,130,246,0.15)", "#3b82f6"],
   image: ["IMAGE", "rgba(34,197,94,0.15)", "#22c55e"],
   pdf: ["PDF", "rgba(239,68,68,0.15)", "#ef4444"],
   docx: ["DOCX", "rgba(59,130,246,0.15)", "#3b82f6"],
+  slides: ["SLIDES", "rgba(239,68,68,0.15)", "#ef4444"],
+  sheet: ["SHEET", "rgba(34,197,94,0.15)", "#22c55e"],
   video: ["VIDEO", "rgba(34,197,94,0.15)", "#22c55e"],
   markdown: ["MARKDOWN", "rgba(168,85,247,0.15)", "#a855f7"],
   text: ["CODE", "rgba(234,179,8,0.15)", "#eab308"],
@@ -67,7 +79,7 @@ export default function PreviewPanel({ onClose, focusRequest = 0, popOut = false
   const clearPreviewReveal = useTabStore((s) => s.clearPreviewReveal);
   const revealApplied = useCallback((nonce: number) => clearPreviewReveal(activeTabId, nonce), [activeTabId, clearPreviewReveal]);
   const [inputPath, setInputPath] = useState("");
-  const kind: ViewerKind | null = filePath ? viewerKind(filePath) : null;
+  const kind: PanelKind | null = filePath ? panelKind(filePath) : null;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   /** Bumped to make BinaryView read its file again. */
   const [reloadKey, setReloadKey] = useState(0);
@@ -114,7 +126,7 @@ export default function PreviewPanel({ onClose, focusRequest = 0, popOut = false
   const loadContent = useCallback(async (path: string) => {
     const resolved = path.trim();
     if (!resolved) return;
-    const fileKind = viewerKind(resolved);
+    const fileKind = panelKind(resolved);
     const id = ++requestRef.current;
     const stillWanted = () => id > appliedRef.current && resolved === pathRef.current;
     const following = () => {

@@ -16,7 +16,7 @@ import {
 import { resolvePathLink, type PathLink } from "../../lib/trailLinks";
 import { attachTrailLinks } from "./trailEditorLinks";
 import { useTabStore, type PreviewReveal } from "../../stores/tabStore";
-import { hasRenderedView, isBinaryKind, viewerKind } from "../../lib/viewerKind";
+import { fileExt, hasRenderedView, isBinaryKind, viewerKind } from "../../lib/viewerKind";
 import { Centered, Status } from "../viewer/shared";
 import BinaryView from "../viewer/BinaryView";
 import HtmlView from "../viewer/HtmlView";
@@ -207,8 +207,10 @@ export default function CodeTrailTab({
   const read = useCallback((pick: TrailPick) => {
     const id = ++asked.current;
     // Story CT20: BinaryView reads a PDF, .docx, image or video from its
-    // bytes; trail_read refuses binary files, so it is not asked.
-    if (isBinaryKind(viewerKind(pick.path))) return;
+    // bytes; trail_read refuses binary files, so it is not asked. Nor for a
+    // kind with no viewer (story CT21).
+    const kind = viewerKind(pick.path);
+    if (isBinaryKind(kind) || kind === "none") return;
     invoke<TrailFile>("trail_read", { tabId, root: pick.root, path: pick.path }).then(
       (file) => { if (id === asked.current) setLoaded({ pick, file }); },
       (err) => { if (id === asked.current) setLoaded({ pick, error: String(err) }); },
@@ -642,7 +644,7 @@ export default function CodeTrailTab({
   const kind = selected ? viewerKind(selected.path) : "text";
   const binaryKind = isBinaryKind(kind);
   const rendered = hasRenderedView(kind) && !showSource;
-  const codeShown = !binaryKind && !rendered;
+  const codeShown = !binaryKind && !rendered && kind !== "none";
   const showDiff = popped && popSplit && changedFile !== null && codeShown;
   useEffect(() => {
     if (!showDiff || !selected || !changedFile) {
@@ -849,6 +851,9 @@ export default function CodeTrailTab({
           <div className="ct-popup__code">
             {binaryKind ? (
               <BinaryView path={`${selected.root}/${selected.path}`} reloadKey={reloadKey} />
+            ) : kind === "none" ? (
+              // Story CT21: .ppt, .xls, .doc and the like; the dialog stays open.
+              <Status>No preview for .{fileExt(selected.path)} files</Status>
             ) : current && "error" in current ? (
               <Status>Can't open {baseName(selected.path)}: {current.error}</Status>
             ) : rendered ? (

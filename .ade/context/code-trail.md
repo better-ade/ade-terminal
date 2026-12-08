@@ -177,7 +177,8 @@ type TrailFile = { text: string; marks: Marks; truncated: boolean };
   tab; the tab has no file view. The dialog holds what the view did: the file whole with its marks, read-only; the
   notes in its header (Deleted: HEAD's text, Too large, text match); **Changes only | File** (`foldTo`); the ⌘-click
   links; Trace; the jump to a line (`reveal`); and a ⌘-click's choices or note, above the code. A read that fails says
-  "Can't open <name>: <error>" in it (story CT20: a PDF, .docx, image or video shows in its viewer instead, below).
+  "Can't open <name>: <error>" in it (story CT20: a PDF, .docx, image or video shows in its viewer instead, below;
+  story CT21: a .pptx or .xlsx too, and a kind with no viewer says so).
   The header has **Open in a tab**, which calls `addEditorTab(`${root}/${path}`)` and closes it. Esc, Close or a click
   outside closes it (and any choices or note), and focus goes back to the file's row (`.ct-file[aria-current="true"]`).
   `CodeView`'s `onOpenInTab` is optional: without it the header has no open button.
@@ -197,6 +198,17 @@ type TrailFile = { text: string; marks: Marks; truncated: boolean };
   gave, Source the code view with its marks. `text`: the code view. Changes only | File, Side by side, the ⌘-click
   links, Trace and line comments belong to the code: they show for code and in Source, never over a rendered or
   binary view (a remembered Side by side waits for Source). "Open in a tab" shows for every kind.
+- **Slides, sheets and no preview (story CT21):** `slides` (`.pptx`) and `sheet` (`.xlsx`) are binary kinds: `BinaryView`
+  as above, which loads `SlidesView` / `SheetView` lazily (JSZip only with them). `none` (`.ppt`, `.xls`, `.doc`, `.key`,
+  `.numbers`, `.pages`, `.odp`, `.ods`, `.odt`): the dialog says "No preview for .<ext> files" (`Status`) and stays
+  open; nothing is read (no `trail_read`, no `read_file_base64`), no code tools, "Open in a tab" stays. Both readers
+  (`src/lib/ooxml.ts`) unzip with JSZip and parse XML with `DOMParser`; text and cell values go in as React text, a
+  picture only as `data:<imageMime>;base64` (a type `imageMime` doesn't know is left out). Caps (`ooxml.ts`): 50 MB
+  unzipped per file (`MAX_UNZIPPED_BYTES`, counted while streaming; past it the reading stops and the view says "Too
+  large to preview"), 200 slides (`MAX_SLIDES`, "Showing the first 200 slides of N."), 5,000 rows (`MAX_SHEET_ROWS`,
+  "Showing the first 5,000 rows of N.") and 200 columns (`MAX_SHEET_COLS`, "Showing the first 200 columns of N.") per
+  sheet. Not a zip, or no presentation or workbook in it: "Can't read this file". A cell shows its stored value (a
+  formula's cached one; a boolean as 1/0), never computed. The file tab shows them through `BinaryView` the same way.
 - **Language (story CT16):** every Monaco view (`MonacoWrapper`: the trail's views and the editor tab; `ChangesDiff`)
   picks it with `detectLanguage(path, text?)` (`src/components/editor/MonacoWrapper.tsx`): the extension (a name with no
   dot has none; `toml` is `ini`), else a known name (`Dockerfile*`, `Makefile`/`GNUmakefile` as shell, shell dotfiles,

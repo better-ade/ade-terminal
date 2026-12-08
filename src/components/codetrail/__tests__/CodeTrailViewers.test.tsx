@@ -75,13 +75,15 @@ const MP4 = "docs/demo.mp4";
 const MD = "README.md";
 const HTML = "site/index.html";
 const TS = "src/main.ts";
+/** Story CT21: a kind with no viewer. */
+const PPT = "docs/old.ppt";
 /** The text trail_read gives; the binary files have none (it refuses them). */
 const TEXT: Record<string, string> = {
   [MD]: "# Hello trail\n\nSome words.\n",
   [HTML]: "<h1>Page</h1><script>alert(1)</script>\n",
   [TS]: "export const a = 1;\n",
 };
-const BINARY = new Set([PDF, DOCX, PNG, MP4]);
+const BINARY = new Set([PDF, DOCX, PNG, MP4, PPT]);
 /** Every file is changed: Side by side shows for each. */
 const change = (path: string) => ({ path, oldPath: null, status: "M", added: 1, removed: 0, binary: BINARY.has(path), mtimeMs: 1 });
 /** What read_file_base64 answers; a test changes it to see a reload. */
@@ -299,5 +301,31 @@ describe("ct20_binary_reloads", () => {
     for (const args of calls("read_file_base64").slice(asked)) expect(args).toEqual({ path: `${ROOT}/${PDF}` });
     await waitFor(() => expect(within(dialog).getByTestId("pdf-view").dataset.bytes).toBe("BBBB"), { timeout: 3000 });
     expect(calls("trail_read").filter((a) => a.path === PDF)).toEqual([]);
+  });
+});
+
+describe("ct21_no_preview", () => {
+  it("ct21_no_preview: in the Code trail pop-out, a .ppt row shows \"No preview for .ppt files\" and the dialog stays open", async () => {
+    render(<CodeTrailTab tabId="t1" folder="/hub" />);
+    const dialog = await pop(PPT);
+    const note = await within(dialog).findByText("No preview for .ppt files", {}, { timeout: 3000 });
+    expect(note.closest('[role="status"]')).not.toBeNull();
+    // Nothing is read for it: trail_read refuses binary files, and no viewer takes its bytes.
+    expect(calls("trail_read").filter((a) => a.path === PPT)).toEqual([]);
+    expect(calls("read_file_base64")).toEqual([]);
+    expect(within(dialog).queryByText(/Can't open/)).toBeNull();
+    // The code's tools don't show over it, though the file is changed; Open in a tab does.
+    expect(toggle(dialog, "Side by side")).toBeNull();
+    expect(toggle(dialog, "Changes only")).toBeNull();
+    expect(toggle(dialog, "Open in a tab")).not.toBeNull();
+
+    // A status refresh of its repository leaves the dialog open on the note.
+    await waitFor(() => expect(h.watches[ROOT]).toBeTruthy());
+    const statuses = calls("changes_status").length;
+    act(() => { h.watches[ROOT].onmessage?.({ type: "changed", path: `${ROOT}/${PPT}` }); });
+    await waitFor(() => expect(calls("changes_status").length).toBeGreaterThan(statuses), { timeout: 3000 });
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(within(dialog).getByText("No preview for .ppt files")).toBeTruthy();
+    expect(calls("trail_read").filter((a) => a.path === PPT)).toEqual([]);
   });
 });

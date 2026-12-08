@@ -874,3 +874,19 @@ describe("re-clicking path:line on the file shown", () => {
     expect(screen.queryByText("is past the part shown", { exact: false })).toBeNull();
   });
 });
+
+describe("story CT21 and the side panel", () => {
+  it("a .ppt (a kind with no viewer) still shows as before, through its text head; a .pptx goes to BinaryView", async () => {
+    h.handlers.read_text_head = async () => head("", { size: 2048, binary: true });
+    openInPanel("/r/old.ppt");
+    const { unmount } = render(<PreviewPanel onClose={vi.fn()} />);
+    await waitFor(() => statusWith("Binary file (2.0 KB), not shown."));
+    expect(calls("read_text_head")[0]).toEqual(["read_text_head", { path: "/r/old.ppt", maxBytes: 2097152 }]);
+    expect(calls("read_file")).toEqual([]);
+    unmount();
+
+    openInPanel("/r/deck.pptx");
+    render(<PreviewPanel onClose={vi.fn()} />);
+    expect((await screen.findByTestId("binary-view")).dataset.path).toBe("/r/deck.pptx");
+  });
+});

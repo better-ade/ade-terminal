@@ -1,0 +1,22 @@
+/* Story CT21: SlidesView and SheetView (loaded with them, lazily). */
+
+.office-view { height: 100%; overflow: auto; padding: 16px 24px; color: var(--text-primary); font-size: 13px; }
+.office-view__note { padding-bottom: 8px; }
+
+.office-slide { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-secondary); padding: 12px 16px; margin-bottom: 16px; }
+.office-slide h2 { margin: 0 0 8px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.office-slide p { margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.office-slide img { display: block; max-width: 100%; max-height: 360px; margin: 8px 0; object-fit: contain; }
+
+.office-sheet { height: 100%; display: flex; flex-direction: column; }
+.office-sheet .office-view { flex: 1; min-height: 0; padding: 0; }
+.office-sheet .office-view__note { padding: 6px 12px; }
+.office-tabs { display: flex; gap: 2px; padding: 4px 8px; border-bottom: 1px solid var(--border); background: var(--bg-secondary); overflow-x: auto; flex-shrink: 0; }
+.office-tabs button { background: none; border: 1px solid transparent; border-radius: var(--radius-sm); padding: 2px 8px; font-size: 12px; color: var(--text-secondary); cursor: pointer; white-space: nowrap; }
+.office-tabs button[aria-selected="true"] { border-color: var(--border); background: var(--bg-primary); color: var(--text-primary); }
+
+.office-table { border-collapse: collapse; font-family: var(--font-mono); font-size: 12px; }
+.office-table th, .office-table td { border: 1px solid var(--border); padding: 2px 6px; white-space: pre; text-align: left; }
+.office-table th { background: var(--bg-secondary); color: var(--text-muted); font-weight: 400; }
+.office-table thead th { position: sticky; top: 0; }
+.office-table tbody th { position: sticky; left: 0; text-align: right; }
