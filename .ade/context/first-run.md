@@ -16,3 +16,4 @@
   picked folder goes to `openProjectTab`. Nothing is written into the folder.
 - Keys: Enter and Escape act only through the card's own `onKeyDown` (it has
   `role="dialog"` and takes focus when shown); no window key listener.
+- ade web (story AW1): one static line under the tools; see `ade-web-on-start.md`.

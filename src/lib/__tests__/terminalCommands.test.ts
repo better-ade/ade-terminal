@@ -17,6 +17,8 @@ const io = vi.hoisted(() => ({
   paneBusy: async (_paneId: string): Promise<string | null> => null,
   busyAsked: [] as string[],
   failWrite: false,
+  /** createBehindInstance's calls (story AW1): it gives the pane PTY 31. */
+  behind: [] as { paneId: string; opts: unknown }[],
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -45,6 +47,12 @@ vi.mock("../../hooks/useTerminal", () => ({
     io.events.push({ what: "busy?", at: Date.now() });
     return io.paneBusy(paneId);
   },
+  getTerminalDimensions: () => ({ cols: 132, rows: 43 }),
+  createBehindInstance: vi.fn(async (paneId: string, setPtyId: (paneId: string, ptyId: number) => void, opts: unknown) => {
+    io.behind.push({ paneId, opts });
+    setPtyId(paneId, 31);
+    return {};
+  }),
 }));
 
 import { runInNewTabPane, typeWhenReady } from "../terminalCommands";
@@ -67,6 +75,7 @@ beforeEach(() => {
   io.paneBusy = async () => null;
   io.busyAsked.length = 0;
   io.failWrite = false;
+  io.behind.length = 0;
 });
 
 afterEach(() => {
@@ -180,5 +189,31 @@ describe("typing a launch line", () => {
     await vi.advanceTimersByTimeAsync(12_000);
     expect(await result).toBeNull();
     expect(io.writes).toEqual([]);
+  });
+});
+
+describe("aw1_keeps_focus: a tab opened behind", () => {
+  it("aw1_keeps_focus: its shell starts at once, headless, and gets the command; the active tab stays", async () => {
+    const active = useTabStore.getState().addTab("Mine", "/code");
+    io.answers = [null];
+    const result = runInNewTabPane("Behind", "/p", "ade web --no-open", { focus: false, adeWeb: true });
+    const { tabs, activeTabId } = useTabStore.getState();
+    const tab = tabs[tabs.length - 1];
+    expect(tab).toMatchObject({ name: "Behind", adeWeb: true });
+    expect(activeTabId).toBe(active);
+    await vi.advanceTimersByTimeAsync(300);
+    // Started for the new tab's pane, in its folder, at the active terminal's size.
+    expect(io.behind).toEqual([{ paneId: shownView(tab).activePaneId, opts: { cwd: "/p", size: { cols: 132, rows: 43 } } }]);
+    expect(await result).toBe(shownView(tab).activePaneId);
+    expect(io.writes).toEqual([{ id: 31, text: "ade web --no-open\r" }]);
+    expect(useTabStore.getState().activeTabId).toBe(active);
+  });
+
+  it("aw1_keeps_focus: a tab opened in front starts no shell itself (its pane does, on mount)", async () => {
+    const { result } = launch("In front", "claude go", 13);
+    io.answers = [null];
+    await vi.advanceTimersByTimeAsync(300);
+    await result;
+    expect(io.behind).toEqual([]);
   });
 });
