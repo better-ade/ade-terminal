@@ -8,12 +8,16 @@ import { Centered, Status } from "./shared";
 const PdfView = lazy(() => import("./PdfView"));
 const DocxView = lazy(() => import("./DocxView"));
 const VideoView = lazy(() => import("./VideoView"));
+// Story CT21: JSZip with them, only when a .pptx or .xlsx is opened.
+const SlidesView = lazy(() => import("./SlidesView"));
+const SheetView = lazy(() => import("./SheetView"));
 
 /** Videos over this are never read: the bytes cross IPC as base64 (story MV1). */
 export const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
 
 /**
- * Read-only view of a file rendered from its bytes: PDF, .docx, image or video.
+ * Read-only view of a file rendered from its bytes: PDF, .docx, .pptx, .xlsx,
+ * image or video.
  * A reload (only `reloadKey` changes) keeps the current view on screen until
  * the new bytes arrive; another `path` starts from "Loading…".
  */
@@ -51,6 +55,8 @@ export default function BinaryView({ path, reloadKey }: { path: string; reloadKe
     <Suspense fallback={<Centered>Loading viewer…</Centered>}>
       {kind === "pdf" ? <PdfView data={data} />
         : kind === "video" ? <VideoView path={path} data={data} />
+        : kind === "slides" ? <SlidesView data={data} />
+        : kind === "sheet" ? <SheetView data={data} />
         : <DocxView data={data} />}
     </Suspense>
   );

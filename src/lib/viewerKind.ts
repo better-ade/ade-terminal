@@ -3,9 +3,11 @@
  *
  * Kept out of the components so the dispatch can be unit-tested without a DOM.
  * "text" is the fallback, so any unrecognised file still opens in Monaco.
+ * "none" (story CT21): an office format no viewer reads; the Code trail
+ * pop-out says so.
  */
 
-export type ViewerKind = "pdf" | "docx" | "image" | "video" | "markdown" | "html" | "text";
+export type ViewerKind = "pdf" | "docx" | "slides" | "sheet" | "image" | "video" | "markdown" | "html" | "none" | "text";
 
 const IMAGE_MIME: Record<string, string> = {
   png: "image/png",
@@ -27,6 +29,9 @@ const VIDEO_MIME: Record<string, string> = {
   ogv: "video/ogg",
 };
 
+// Story CT21: legacy and other office formats with no viewer here.
+const NO_PREVIEW = new Set(["ppt", "xls", "doc", "key", "numbers", "pages", "odp", "ods", "odt"]);
+
 /** Lowercased extension of a path, or "" when there is none. */
 export function fileExt(path: string): string {
   const name = path.split("/").pop() ?? "";
@@ -39,18 +44,21 @@ export function fileExt(path: string): string {
 export function viewerKind(path: string): ViewerKind {
   const ext = fileExt(path);
   if (ext === "pdf") return "pdf";
-  // Legacy binary .doc is not docx — mammoth can't read it, so it falls through.
+  // Legacy binary .doc is not docx: mammoth can't read it (story CT21: "none").
   if (ext === "docx") return "docx";
+  if (ext === "pptx") return "slides";
+  if (ext === "xlsx") return "sheet";
   if (ext in IMAGE_MIME) return "image";
   if (ext in VIDEO_MIME) return "video";
   if (ext === "md" || ext === "markdown") return "markdown";
   if (ext === "html" || ext === "htm") return "html";
+  if (NO_PREVIEW.has(ext)) return "none";
   return "text";
 }
 
 /** Kinds shown read-only from the file's bytes; there is no text source to edit. */
 export function isBinaryKind(kind: ViewerKind): boolean {
-  return kind === "pdf" || kind === "docx" || kind === "image" || kind === "video";
+  return kind === "pdf" || kind === "docx" || kind === "slides" || kind === "sheet" || kind === "image" || kind === "video";
 }
 
 /** Kinds with both a rendered view and an editable source view. */
