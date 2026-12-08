@@ -1,6 +1,6 @@
 # 0043: Saved servers live in one Rust-owned file outside the synced state
 
-- Status: Accepted (2026-11-18, the owner), with the F7 S1 design
+- Status: Superseded by 0048 (owner, 2026-12-08). Was: Accepted (2026-11-18, the owner), with the F7 S1 design
   (`docs/superpowers/specs/2026-11-18-saved-servers-design.md`, sections 5 and
   6; approved at revision 3, recorded in revision 4). The number is
   provisional: numbers to 0042 are taken across open design branches; cite this
