@@ -50,7 +50,7 @@ import Scratchpad, { type ScratchpadHandle } from "../../Scratchpad";
 import { useTabStore, ownViewOnly, type Tab } from "../../../stores/tabStore";
 import { formatPrompt, type LineComment } from "../../../lib/linePrompt";
 import type { RelatedRepos } from "../../../lib/relatedRepos";
-import { repoItem, dismissPop } from "./tree";
+import { repoItem, escapeDialog } from "./tree";
 
 beforeAll(async () => {
   await import("../../viewer/CodeView");
@@ -100,18 +100,19 @@ afterEach(() => {
 
 const lastEditor = (): FakeEditor => stub.editors[stub.editors.length - 1];
 
-/** Opens `path` (in the repository section named `repo`) and waits for its editor. */
+/**
+ * Opens `path` (in the repository section named `repo`) and waits for its
+ * editor, in the dialog: since story CT19 the dialog is the only view of a
+ * file. A dialog already open is closed first, as the person would.
+ */
 async function openFile(path: string, repo = "ade") {
+  if (screen.queryByRole("dialog")) await escapeDialog();
   // In Changes: the tab's Opened (kept per tab id) may list it until the status arrives.
   const sec = await within(await repoItem(repo)).findByRole("treeitem", { name: "Changes" });
   const before = stub.editors.length;
   const el = await within(sec).findByRole("treeitem", { name: new RegExp(`(^|/)${path.split("/").pop()!.replace(/\./g, "\\.")}$`) });
   fireEvent.click(el);
-  // CT14: the click pops the file out too. Close the dialog and forget its (second) editor:
-  // these tests are about the view behind it.
-  await waitFor(() => expect(stub.editors.length).toBeGreaterThanOrEqual(before + 2));
-  await dismissPop();
-  stub.editors.length = before + 1;
+  await screen.findByRole("dialog");
   await findMountedEditor();
   await waitFor(() => expect(stub.editors.length).toBeGreaterThan(before));
   await waitFor(() => expect(lastEditor().getValue()).toBe(TEXT[path] ?? numbered("a", 5)));
@@ -198,9 +199,8 @@ describe("ct10_select_shows_comment", () => {
   it("ct10_select_shows_comment: works in the CT8 dialog too", async () => {
     render(<CodeTrailTab tabId="t1" folder="/repo" />);
     await openFile("src/lib/newTab.ts");
-    fireEvent.click(await screen.findByRole("button", { name: "Pop out" }));
-    const dialog = await screen.findByRole("dialog");
-    await waitFor(() => expect(stub.editors).toHaveLength(2));
+    const dialog = screen.getByRole("dialog");
+    expect(stub.editors).toHaveLength(1);
     select(41, 48);
     fireEvent.click(within(dialog).getByRole("button", { name: "Comment" }));
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Your comment" }), { target: { value: "in the dialog" } });
@@ -211,9 +211,8 @@ describe("ct10_select_shows_comment", () => {
   it("ct10_select_shows_comment: Esc in the dialog's box cancels the box, not the dialog", async () => {
     render(<CodeTrailTab tabId="t1" folder="/repo" />);
     await openFile("src/lib/newTab.ts");
-    fireEvent.click(await screen.findByRole("button", { name: "Pop out" }));
-    const dialog = await screen.findByRole("dialog");
-    await waitFor(() => expect(stub.editors).toHaveLength(2));
+    const dialog = screen.getByRole("dialog");
+    expect(stub.editors).toHaveLength(1);
     select(41, 48);
     fireEvent.click(within(dialog).getByRole("button", { name: "Comment" }));
     fireEvent.keyDown(within(dialog).getByRole("textbox", { name: "Your comment" }), { key: "Escape" });
