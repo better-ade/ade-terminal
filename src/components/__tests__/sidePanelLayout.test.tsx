@@ -33,34 +33,31 @@ function terminalMinWidth(): number {
 }
 
 describe("side panels with file browser and Preview both open", () => {
-  // Story PO1: Preview pops out over the window (a portal on document.body),
-  // so it takes none of the row; only the file browser shares it.
-  it("Preview takes no width in the row", () => {
+  const panels = () => {
+    const { container: fb } = render(<FileBrowser />);
     const { container: pv } = render(<PreviewPanel onClose={vi.fn()} />);
-    expect(pv.childElementCount).toBe(0);
-    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
-    expect(document.querySelector('[role="complementary"][aria-label="Preview"]')).toBeNull();
-  });
+    return { fileBrowser: outer(fb), preview: outer(pv) };
+  };
 
   it("lets every side panel shrink, to a stated minimum", () => {
-    const { container: fb } = render(<FileBrowser />);
-    const el = outer(fb);
-    expect(el.style.flexShrink).toBe("1");
-    expect(parseFloat(el.style.minWidth)).toBeGreaterThan(0);
+    for (const [name, el] of Object.entries(panels())) {
+      expect(el.style.flexShrink, name).toBe("1");
+      expect(parseFloat(el.style.minWidth), name).toBeGreaterThan(0);
+    }
   });
 
   it("fits the minimums and the terminal area in the default window", () => {
-    const { container: fb } = render(<FileBrowser />);
-    const total = terminalMinWidth() + parseFloat(outer(fb).style.minWidth);
+    const p = panels();
+    const total = terminalMinWidth() + [p.fileBrowser, p.preview].reduce((n, el) => n + parseFloat(el.style.minWidth), 0);
     expect(total).toBeLessThanOrEqual(DEFAULT_WINDOW);
   });
 });
 
 /**
  * Story CT7 (ADR 0033): the Code trail frame takes the right side when no
- * other panel is open. Preview pops out over the window (story PO1), so the
- * file browser, the frame's minimum and the terminal area fit the default
- * window with Preview open too.
+ * other panel is open, so the right side holds one panel at a time: the
+ * frame or Preview, never both. The file browser, the larger of the two
+ * minimums and the terminal area fit the default window.
  */
 describe("side panels with file browser and the Code trail frame open", () => {
   it("lets the frame shrink to a stated minimum, and fits the default window", async () => {
@@ -75,7 +72,7 @@ describe("side panels with file browser and the Code trail frame open", () => {
     expect(frame.getAttribute("aria-label")).toBe("Code trail");
     expect(frame.style.flexShrink).toBe("1");
     expect(parseFloat(frame.style.minWidth)).toBeGreaterThan(0);
-    expect(pv.childElementCount).toBe(0);
-    expect(terminalMinWidth() + parseFloat(outer(fb).style.minWidth) + parseFloat(frame.style.minWidth)).toBeLessThanOrEqual(DEFAULT_WINDOW);
+    const right = Math.max(parseFloat(frame.style.minWidth), parseFloat(outer(pv).style.minWidth));
+    expect(terminalMinWidth() + parseFloat(outer(fb).style.minWidth) + right).toBeLessThanOrEqual(DEFAULT_WINDOW);
   });
 });

@@ -1,19 +1,16 @@
 /**
  * The right side of the window (story CT7, ADR 0033): one panel at a time.
  *
- * - Changes and Artifact are app-wide; their open flags live in
- *   `useRightPanelStore`, with Preview's open flag and ⌘⇧B focus request.
- * - Preview pops out over the window (story PO1): it is not a side panel, so
- *   it never takes the right side, and opening or closing it leaves Changes,
- *   Artifact and the trail as they are (and they leave it).
+ * - Changes, Preview and Artifact are app-wide; their open flags (and
+ *   Preview's ⌘⇧B focus request) live in `useRightPanelStore`.
  * - Each terminal tab has a Code trail panel, by its `trailPanel`: unset shows
  *   the empty message, "open" the trail, "closed" and "dismissed" nothing.
- * - What shows (`rightSideView`): an open Changes or Artifact, never the
- *   trail; otherwise the active terminal tab's trail panel. Other tab types
- *   and a zoomed pane show no trail frame.
- * - Opening Changes or Artifact closes the other and only hides the trail:
- *   it never writes `trailPanel`. Only the toggle and the trail's Close
- *   button write it; an agent start opens it from unset or "dismissed".
+ * - What shows (`rightSideView`): an open Changes, Preview or Artifact, never
+ *   the trail; otherwise the active terminal tab's trail panel. Other tab
+ *   types and a zoomed pane show no trail frame.
+ * - Opening Changes, Preview or Artifact closes the other two and only hides
+ *   the trail: it never writes `trailPanel`. Only the toggle and the trail's
+ *   Close button write it; an agent start opens it from unset or "dismissed".
  *
  * Small and eager: it never imports lib/codeTrail.ts, whose code loads with
  * the trail itself.
@@ -26,20 +23,19 @@ import { usePaneCwd } from "../stores/paneMetaStore";
 import { tabFolderPaneId } from "./tabDisplay";
 import { trailFolder } from "./newTab";
 
-export type SidePanel = "changes" | "artifact";
+export type SidePanel = "changes" | "preview" | "artifact";
 
 /** The trail panel's width, app-wide (story CT7). */
 export const TRAIL_PANEL_WIDTH_KEY = "ade-trail-panel-width";
 
 interface RightPanelState {
   changes: boolean;
-  artifact: boolean;
-  /** Preview's pop-out (story PO1); not a side panel. */
   preview: boolean;
+  artifact: boolean;
   /**
-   * Preview's focus request: ⌘⇧B bumps it so focus goes into the pop-out; a
+   * Preview's focus request: ⌘⇧B bumps it so focus goes into the panel; a
    * file click opens without one. Back to 0 whenever Preview closes, so a
-   * pop-out a click opens later never mounts with an old request.
+   * panel a click opens later never mounts with an old request.
    */
   focusRequest: number;
 }
@@ -58,16 +54,14 @@ export function isTerminalTab(tab: Tab | undefined): tab is Tab {
   return !!tab && (!tab.type || tab.type === "terminal");
 }
 
-/**
- * The rule: an open side panel first, then the terminal tab's trail panel.
- * Preview pops out over the window (story PO1), so it never shows here.
- */
+/** The rule: an open panel first, then the terminal tab's trail panel. */
 export function rightSideView(
   tab: Tab | undefined,
   panels: Pick<RightPanelState, SidePanel>,
   zoomed = false,
 ): RightView {
   if (panels.changes) return "changes";
+  if (panels.preview) return "preview";
   if (panels.artifact) return "artifact";
   if (zoomed || !isTerminalTab(tab)) return null;
   if (tab.trailPanel === "open") return "trail";
@@ -75,11 +69,8 @@ export function rightSideView(
   return null;
 }
 
-/**
- * Marks the Preview pop-out's body, as PreviewPanel renders it (story PO1);
- * the pop-out itself is the nearest `role="dialog"` around it.
- */
-export const PREVIEW_PANEL_SELECTOR = "[data-preview-popout]";
+/** The Preview panel's root element, as PreviewPanel renders it. */
+export const PREVIEW_PANEL_SELECTOR = '[role="complementary"][aria-label="Preview"]';
 
 /** The terminal's input: what Esc focuses (useKeybindings). */
 const TERMINAL_INPUT_SELECTOR = ".xterm-helper-textarea";
@@ -91,52 +82,44 @@ export function closePreviewFocus(panelEl: Element | null): void {
   document.querySelector<HTMLElement>(TERMINAL_INPUT_SELECTOR)?.focus();
 }
 
-/** Focus inside Preview (its whole dialog) goes back to the terminal before Preview closes. */
+/** Focus inside Preview goes back to the terminal before Preview closes. */
 function leavePreview(): void {
-  if (!useRightPanelStore.getState().preview) return;
-  const content = document.querySelector(PREVIEW_PANEL_SELECTOR);
-  closePreviewFocus(content?.closest('[role="dialog"]') ?? content);
-}
-
-/** Open `panel` and close the other. Never writes any tab's `trailPanel`; never touches Preview. */
-export function openExclusive(panel: SidePanel): void {
-  useRightPanelStore.setState({ changes: panel === "changes", artifact: panel === "artifact" });
-}
-
-export function closePanel(panel: SidePanel): void {
-  useRightPanelStore.setState({ [panel]: false } as Partial<RightPanelState>);
-}
-
-/** Close `panel` when open, else open it alone. */
-export function togglePanel(panel: SidePanel): void {
-  if (useRightPanelStore.getState()[panel]) closePanel(panel);
-  else openExclusive(panel);
-}
-
-function closeAllPanels(): void {
-  useRightPanelStore.setState({ changes: false, artifact: false });
+  if (useRightPanelStore.getState().preview) closePreviewFocus(document.querySelector(PREVIEW_PANEL_SELECTOR));
 }
 
 /**
- * Pop Preview out (story PO1), over whatever the right side shows. With
- * `focus` (⌘⇧B, the palette) it asks for focus; a file click opens it
- * without a request. Changes, Artifact and the trail stay as they are.
+ * Open `panel` and close the other two. With `focus` (⌘⇧B), Preview asks for
+ * focus. Never writes any tab's `trailPanel`.
  */
-export function openPreview(opts: { focus?: boolean } = {}): void {
+export function openExclusive(panel: SidePanel, opts: { focus?: boolean } = {}): void {
+  if (panel !== "preview") leavePreview();
   const s = useRightPanelStore.getState();
-  useRightPanelStore.setState({ preview: true, focusRequest: s.focusRequest + (opts.focus ? 1 : 0) });
+  useRightPanelStore.setState({
+    changes: panel === "changes",
+    preview: panel === "preview",
+    artifact: panel === "artifact",
+    focusRequest: panel === "preview" ? s.focusRequest + (opts.focus ? 1 : 0) : 0,
+  });
 }
 
-/** Close the pop-out: focus inside goes to the terminal, and the request goes back to 0. */
-export function closePreview(): void {
+export function closePanel(panel: SidePanel): void {
+  if (panel === "preview") {
+    leavePreview();
+    useRightPanelStore.setState({ preview: false, focusRequest: 0 });
+  } else {
+    useRightPanelStore.setState({ [panel]: false } as Partial<RightPanelState>);
+  }
+}
+
+/** Close `panel` when open, else open it alone. */
+export function togglePanel(panel: SidePanel, opts: { focus?: boolean } = {}): void {
+  if (useRightPanelStore.getState()[panel]) closePanel(panel);
+  else openExclusive(panel, opts);
+}
+
+function closeAllPanels(): void {
   leavePreview();
-  useRightPanelStore.setState({ preview: false, focusRequest: 0 });
-}
-
-/** Close the pop-out when open, else open it. */
-export function togglePreview(opts: { focus?: boolean } = {}): void {
-  if (useRightPanelStore.getState().preview) closePreview();
-  else openPreview(opts);
+  useRightPanelStore.setState({ changes: false, preview: false, artifact: false, focusRequest: 0 });
 }
 
 const activeTab = (): Tab | undefined => {
@@ -147,8 +130,7 @@ const activeTab = (): Tab | undefined => {
 /**
  * The palette's "Toggle Code trail", ⌘⇧E and the Changes panel's trail
  * button, on the active tab, by what is on screen: the trail showing →
- * "closed"; otherwise → "open" and Changes and Artifact close (Preview's
- * pop-out, over the window, stays). Nothing on a
+ * "closed"; otherwise → "open" and every other panel closes. Nothing on a
  * tab that is not a terminal. While a pane is `zoomed` (App's zoom) the frame
  * is hidden, so nothing is on screen: the toggle calls `unzoom` and shows the
  * trail (owner, 2026-12-03); with no `unzoom` it does nothing.

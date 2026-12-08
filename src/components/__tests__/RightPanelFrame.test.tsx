@@ -45,7 +45,7 @@ import { invoke } from "@tauri-apps/api/core";
 import RightPanelFrame, { EMPTY_TRAIL_MESSAGE, emptyTrailMessage } from "../RightPanelFrame";
 import { useTabStore, allTabPanes } from "../../stores/tabStore";
 import {
-  useRightPanelStore, toggleCodeTrail, openExclusive, closePanel, openPreview, closePreview, noteAgentLaunch, watchTrailAutoOpen, __resetTrailResolves,
+  useRightPanelStore, toggleCodeTrail, openExclusive, closePanel, noteAgentLaunch, watchTrailAutoOpen, __resetTrailResolves,
 } from "../../lib/rightPanel";
 import { useAgentStatusStore } from "../../stores/agentStatusStore";
 import { keyboardClaimed, __resetKeyboardOwners } from "../../lib/keyboardOwner";
@@ -152,17 +152,14 @@ describe("ct7_refused_folder (frame)", () => {
 });
 
 describe("ct7_toggle_replaces_tab (frame)", () => {
-  it("ct7_toggle_replaces_tab: an open Changes or Artifact hides the frame; Preview's pop-out does not (story PO1); a zoomed pane hides it", () => {
+  it("ct7_toggle_replaces_tab: an open Changes, Preview or Artifact hides the frame; a zoomed pane hides it", () => {
     const { rerender } = render(<RightPanelFrame zoomed={false} />);
-    for (const p of ["changes", "artifact"] as const) {
+    for (const p of ["changes", "preview", "artifact"] as const) {
       act(() => openExclusive(p));
       expect(screen.queryByRole("complementary", { name: "Code trail" })).toBeNull();
       act(() => closePanel(p));
       expect(screen.getByRole("complementary", { name: "Code trail" })).toBeTruthy();
     }
-    act(() => openPreview());
-    expect(screen.getByRole("complementary", { name: "Code trail" })).toBeTruthy();
-    act(() => closePreview());
     rerender(<RightPanelFrame zoomed />);
     expect(screen.queryByRole("complementary", { name: "Code trail" })).toBeNull();
   });

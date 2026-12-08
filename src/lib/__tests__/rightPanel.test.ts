@@ -38,9 +38,6 @@ import {
   openExclusive,
   togglePanel,
   closePanel,
-  openPreview,
-  closePreview,
-  togglePreview,
   closeTrailPanel,
   noteAgentLaunch,
   watchTrailAutoOpen,
@@ -249,36 +246,37 @@ describe("mt1_marks_agent_tab", () => {
 });
 
 describe("ct7_one_panel_at_a_time", () => {
-  it("ct7_one_panel_at_a_time: opening either side panel closes the other", () => {
+  it("ct7_one_panel_at_a_time: opening any panel closes the others", () => {
     terminal("/p/a", 1);
     openExclusive("changes");
-    expect(panels()).toMatchObject({ changes: true, artifact: false });
+    expect(panels()).toMatchObject({ changes: true, preview: false, artifact: false });
+    openExclusive("preview");
+    expect(panels()).toMatchObject({ changes: false, preview: true, artifact: false });
     openExclusive("artifact");
-    expect(panels()).toMatchObject({ changes: false, artifact: true });
+    expect(panels()).toMatchObject({ changes: false, preview: false, artifact: true });
     togglePanel("changes");
-    expect(panels()).toMatchObject({ changes: true, artifact: false });
+    expect(panels()).toMatchObject({ changes: true, preview: false, artifact: false });
     togglePanel("changes");
-    expect(panels()).toMatchObject({ changes: false, artifact: false });
+    expect(panels()).toMatchObject({ changes: false, preview: false, artifact: false });
   });
 
-  it("ct7_one_panel_at_a_time: trail open → Preview pops out over it → the trail still shows, trailPanel still open (story PO1)", async () => {
+  it("ct7_one_panel_at_a_time: trail open → Preview opens → Preview closes → the trail is back, trailPanel still open", async () => {
     const a = terminal("/p/a", 1);
     toggleCodeTrail();
     await flush();
-    openPreview();
-    expect(view()).toBe("trail");
+    openExclusive("preview");
+    expect(view()).toBe("preview");
     expect(tab(a).trailPanel).toBe("open");
-    closePreview();
+    closePanel("preview");
     expect(view()).toBe("trail");
     expect(tab(a).trailPanel).toBe("open");
   });
 
-  it("ct7_one_panel_at_a_time: a file link (open for file) pops Preview out over Changes, which stays open (story PO1)", () => {
+  it("ct7_one_panel_at_a_time: a file link (open for file) opens Preview and closes Changes", () => {
     terminal("/p/a", 1);
     openExclusive("changes");
-    openPreview();
-    expect(panels().changes).toBe(true);
-    expect(panels().preview).toBe(true);
+    openExclusive("preview");
+    expect(panels().changes).toBe(false);
     expect(panels().focusRequest).toBe(0);
   });
 
@@ -363,71 +361,16 @@ describe("ct7_toggle_replaces_tab", () => {
 });
 
 describe("ct7_preview_focus", () => {
-  it("ct7_preview_focus: Preview open by ⌘⇧B, then closed, then a file click: no focus request", () => {
+  it("ct7_preview_focus: Preview open by ⌘⇧B, then the trail, then a file click: no focus request", () => {
     terminal("/p/a", 1);
-    togglePreview({ focus: true });
+    togglePanel("preview", { focus: true });
     expect(panels().focusRequest).toBe(1);
-    closePreview();
+    toggleCodeTrail();
     expect(panels().preview).toBe(false);
     expect(panels().focusRequest).toBe(0);
-    openPreview(); // a file click
+    openExclusive("preview"); // a file click
     expect(panels().preview).toBe(true);
     expect(panels().focusRequest).toBe(0);
-  });
-});
-
-/** Story PO1: Preview pops out over the window; it is no longer a side panel. */
-describe("po1_terminal_keeps_width", () => {
-  it("po1_terminal_keeps_width: rightSideView never returns preview; it gives the trail, the empty message, Changes or Artifact", async () => {
-    terminal("/p/a", 1);
-    openPreview();
-    expect(view()).toBe("empty");
-    toggleCodeTrail();
-    await flush();
-    expect(view()).toBe("trail");
-    openExclusive("changes");
-    expect(view()).toBe("changes");
-    openExclusive("artifact");
-    expect(view()).toBe("artifact");
-    expect(panels().preview).toBe(true);
-    expect(rightSideView(tab(store().activeTabId), { changes: false, artifact: false }, true)).toBe(null);
-  });
-
-  it("po1_terminal_keeps_width: opening Preview leaves Changes or Artifact open, and they leave Preview open", () => {
-    terminal("/p/a", 1);
-    openExclusive("changes");
-    openPreview({ focus: true });
-    expect(panels()).toMatchObject({ changes: true, preview: true, artifact: false, focusRequest: 1 });
-    openExclusive("artifact");
-    expect(panels()).toMatchObject({ changes: false, preview: true, artifact: true, focusRequest: 1 });
-    closePanel("artifact");
-    expect(panels()).toMatchObject({ preview: true, focusRequest: 1 });
-    togglePanel("changes");
-    expect(panels()).toMatchObject({ changes: true, preview: true });
-    closePreview();
-    expect(panels()).toMatchObject({ changes: true, preview: false, focusRequest: 0 });
-  });
-
-  it("po1_terminal_keeps_width: the Code trail toggle leaves the pop-out and its focus request alone", async () => {
-    terminal("/p/a", 1);
-    togglePreview({ focus: true });
-    toggleCodeTrail();
-    await flush();
-    expect(view()).toBe("trail");
-    expect(panels()).toMatchObject({ preview: true, focusRequest: 1 });
-  });
-
-  it("po1_shortcut: togglePreview opens with a focus request and closes when open; a file click opens with none", () => {
-    terminal("/p/a", 1);
-    togglePreview({ focus: true });
-    expect(panels()).toMatchObject({ preview: true, focusRequest: 1 });
-    togglePreview({ focus: true });
-    expect(panels()).toMatchObject({ preview: false, focusRequest: 0 });
-    openPreview();
-    expect(panels()).toMatchObject({ preview: true, focusRequest: 0 });
-    // A second click while it is open keeps it open, still with no request.
-    openPreview();
-    expect(panels()).toMatchObject({ preview: true, focusRequest: 0 });
   });
 });
 

@@ -13,7 +13,7 @@ import { stub } from "../editor/__tests__/monacoStub";
 import PreviewPanel from "../PreviewPanel";
 import { useTabStore } from "../../stores/tabStore";
 import { usePreviewPanel } from "../../lib/previewFocus";
-import { useRightPanelStore } from "../../lib/rightPanel";
+import { useRightPanelStore, openExclusive } from "../../lib/rightPanel";
 
 /** What App does with the hook: the panel is mounted only while open. */
 let api: ReturnType<typeof usePreviewPanel>;
@@ -42,19 +42,20 @@ describe("opening and closing the panel", () => {
     render(<Host />);
     term.focus();
 
-    // ⌘⇧B opens it: focus goes in (story PO1: the path field, with no file).
+    // ⌘⇧B opens it: focus goes in (the empty panel's body).
     act(() => api.toggle());
     expect(api.focusRequest).toBeGreaterThan(0);
-    const panel = screen.getByRole("dialog", { name: "Preview" });
+    const panel = screen.getByRole("complementary", { name: "Preview" });
     await waitFor(() => expect(panel.contains(document.activeElement)).toBe(true));
 
     // ⌘⇧B closes it with focus inside: back to the terminal.
     act(() => api.toggle());
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("complementary")).toBeNull();
     expect(document.activeElement).toBe(term);
 
-    // A terminal click opens it on a code file: no request, so the editor
-    // takes no focus. Story PO1: a modal pop-out, it holds focus itself.
+    // A terminal click on a code file, with the panel open (story PO1: with
+    // it closed, the click pops out): no request, focus stays put.
+    act(() => openExclusive("preview"));
     act(() => {
       const { activeTabId, setPreviewPath } = useTabStore.getState();
       setPreviewPath(activeTabId, "/r/src/App.tsx");
@@ -64,13 +65,13 @@ describe("opening and closing the panel", () => {
     await waitFor(() => expect(stub.editors).toHaveLength(1));
     await tick();
     expect(stub.editors[0].focusCount).toBe(0);
-    expect(screen.getByRole("dialog", { name: "App.tsx" }).contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(term);
   });
 
   it("the close button also gives focus back to the terminal", async () => {
     render(<Host />);
     act(() => api.toggle());
-    const panel = screen.getByRole("dialog", { name: "Preview" });
+    const panel = screen.getByRole("complementary", { name: "Preview" });
     await waitFor(() => expect(panel.contains(document.activeElement)).toBe(true));
     act(() => api.close());
     expect(api.open).toBe(false);

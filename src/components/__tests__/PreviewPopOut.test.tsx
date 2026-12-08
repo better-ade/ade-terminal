@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 /**
- * Story PO1: the Preview pops out. A previewed file shows in the PopupDialog
- * Code trail's pop-out uses, over the window, instead of a column beside the
- * terminal. App-level tests mount App (as rightPanelApp.test.tsx does); the
- * viewer tests render PreviewPanel alone. The store rule's unit tests are in
- * src/lib/__tests__/rightPanel.test.ts.
+ * Story PO1: the Preview pops out. With the docked Preview panel closed, a
+ * clicked path shows in the PopupDialog Code trail's pop-out uses, over the
+ * window; with it open, the click shows there, as before. Dock and Pop out
+ * move the file between the two. App-level tests mount App (as
+ * rightPanelApp.test.tsx does); the viewer tests render the pop-out alone.
  */
 
 type Handler = (args: Record<string, unknown>) => unknown;
@@ -73,7 +73,7 @@ import PreviewPanel from "../PreviewPanel";
 import { stub, findMountedEditor } from "../editor/__tests__/monacoStub";
 import { useTabStore } from "../../stores/tabStore";
 import { useRightPanelStore, rightSideView, openExclusive, __resetTrailResolves } from "../../lib/rightPanel";
-import { usePreviewPanel } from "../../lib/previewFocus";
+import { usePreviewPopOut, closePopOut } from "../../lib/previewPopOut";
 import { WELCOME_DONE_KEY } from "../../lib/welcome";
 
 const head = (text: string, over: Partial<{ size: number; truncated: boolean; binary: boolean; lossy: boolean }> = {}) =>
@@ -85,6 +85,7 @@ const calls = (cmd: string) => vi.mocked(invoke).mock.calls.filter((c) => c[0] =
 const active = () => useTabStore.getState().tabs.find((t) => t.id === useTabStore.getState().activeTabId)!;
 const panels = () => useRightPanelStore.getState();
 const SIDE_COLUMN = '[role="complementary"][aria-label="Preview"]';
+const side = () => document.querySelector<HTMLElement>(SIDE_COLUMN);
 
 function openPreviewEvent(detail: { path: string; line?: number; col?: number }) {
   act(() => { window.dispatchEvent(new CustomEvent("open-preview", { detail })); });
@@ -130,6 +131,7 @@ beforeEach(() => {
   vi.mocked(invoke).mockClear();
   __resetTrailResolves();
   useRightPanelStore.setState({ changes: false, preview: false, artifact: false, focusRequest: 0 });
+  usePreviewPopOut.setState({ open: false, carriedLive: null });
   useTabStore.setState({ tabs: [], activeTabId: "", closedTabs: [] });
   // The terminal's input, as xterm renders it (PaneContainer is stubbed out).
   term = document.createElement("textarea");
@@ -138,7 +140,7 @@ beforeEach(() => {
 });
 
 describe("po1_file_pops_out", () => {
-  it("po1_file_pops_out: an open-preview event shows the file in a dialog named by its file name, with no side column", async () => {
+  it("po1_file_pops_out: with the side panel closed, an open-preview event shows the file in a dialog named by its file name", async () => {
     const { container } = await mountApp();
     openPreviewEvent({ path: "/p/app/src/main.rs" });
     const dialog = await screen.findByRole("dialog", { name: "main.rs" });
@@ -146,36 +148,114 @@ describe("po1_file_pops_out", () => {
     expect(dialog.querySelector('[title="/p/app/src/main.rs"]')?.textContent).toBe("main.rs");
     await findMountedEditor();
     expect(dialog.contains(screen.getByTestId("monaco-stub"))).toBe(true);
-    // Over the window, not in App's row.
+    // Over the window, not in App's row; the side panel stays closed.
     expect(container.contains(dialog)).toBe(false);
-    expect(document.querySelector(SIDE_COLUMN)).toBeNull();
-  });
-
-  it("po1_file_pops_out: with no file the dialog is named Preview", () => {
-    render(<PreviewPanel onClose={vi.fn()} />);
-    expect(screen.getByRole("dialog", { name: "Preview" })).toBeTruthy();
-    expect(document.querySelector(SIDE_COLUMN)).toBeNull();
+    expect(side()).toBeNull();
+    expect(panels().preview).toBe(false);
+    expect(usePreviewPopOut.getState().open).toBe(true);
   });
 });
 
-describe("po1_terminal_keeps_width", () => {
-  it("po1_terminal_keeps_width: the right side keeps its view under the pop-out, and an open Changes stays open", async () => {
+describe("po1_dock_stays", () => {
+  it("po1_dock_stays: ⌘⇧B still opens the docked side panel, which closes Changes (CT7), and closes it again", async () => {
     await mountApp();
-    const frame = () => screen.queryByRole("complementary", { name: "Code trail" });
-    // A fresh terminal tab shows the empty message on the right.
-    expect(frame()).toBeTruthy();
-    openPreviewEvent({ path: "/p/app/a.ts" });
-    await screen.findByRole("dialog", { name: "a.ts" });
-    expect(panels().preview).toBe(true);
-    expect(rightSideView(active(), panels())).toBe("empty");
-    expect(frame()).toBeTruthy();
-
     act(() => openExclusive("changes"));
-    openPreviewEvent({ path: "/p/app/b.ts" });
-    await screen.findByRole("dialog", { name: "b.ts" });
-    expect(panels().changes).toBe(true);
+    setPreview("/p/app/a.ts");
+    term.focus();
+    pressPreview(term);
+    await waitFor(() => expect(side()).toBeTruthy());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(panels()).toMatchObject({ changes: false, preview: true });
+    expect(rightSideView(active(), panels())).toBe("preview");
+    await findMountedEditor();
+    await waitFor(() => expect(stub.editors[0].focusCount).toBe(1));
+
+    pressPreview(document.activeElement ?? term);
+    await waitFor(() => expect(side()).toBeNull());
+    expect(document.activeElement).toBe(term);
+  });
+});
+
+describe("po1_dock_and_pop", () => {
+  it("po1_dock_and_pop: Dock puts the same file in the side panel and closes the pop-out; Pop out does the reverse; STATIC carries both ways", async () => {
+    h.handlers.read_file = async () => "# Plan";
+    await mountApp();
+    openPreviewEvent({ path: "/p/app/docs/plan.md" });
+    let dialog = await screen.findByRole("dialog", { name: "plan.md" });
+    fireEvent.click(within(dialog).getByTitle("Auto-refresh ON"));
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Dock" }));
+    await waitFor(() => expect(side()).toBeTruthy());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(usePreviewPopOut.getState().open).toBe(false);
     expect(panels().preview).toBe(true);
-    expect(rightSideView(active(), panels())).toBe("changes");
+    expect(within(side()!).getByTitle("Auto-refresh OFF").textContent).toBe("STATIC");
+    await waitFor(() => expect(side()!.querySelector("h1")?.textContent).toBe("Plan"));
+
+    fireEvent.click(within(side()!).getByRole("button", { name: "Pop out" }));
+    dialog = await screen.findByRole("dialog", { name: "plan.md" });
+    expect(side()).toBeNull();
+    expect(panels().preview).toBe(false);
+    expect(within(dialog).getByTitle("Auto-refresh OFF").textContent).toBe("STATIC");
+    await waitFor(() => expect(dialog.querySelector("h1")?.textContent).toBe("Plan"));
+
+    // LIVE carries too; and a pop-out opened afresh is LIVE again.
+    fireEvent.click(within(dialog).getByTitle("Auto-refresh OFF"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Dock" }));
+    await waitFor(() => expect(side()).toBeTruthy());
+    expect(within(side()!).getByTitle("Auto-refresh ON").textContent).toBe("LIVE");
+    fireEvent.click(within(side()!).getByTitle("Auto-refresh ON"));
+    fireEvent.click(within(side()!).getByRole("button", { name: "Close preview" }));
+    openPreviewEvent({ path: "/p/app/docs/plan.md" });
+    dialog = await screen.findByRole("dialog", { name: "plan.md" });
+    expect(within(dialog).getByTitle("Auto-refresh ON").textContent).toBe("LIVE");
+  });
+
+  it("po1_dock_and_pop: the line carries both ways", async () => {
+    h.handlers.read_text_head = async () => head(lines(100));
+    await mountApp();
+    openPreviewEvent({ path: "/p/app/src/b.ts", line: 42, col: 3 });
+    const dialog = await screen.findByRole("dialog", { name: "b.ts" });
+    await waitFor(() => expect(stub.editors[0]?.revealed).toEqual([42]));
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Dock" }));
+    await waitFor(() => expect(stub.editors[1]?.revealed).toEqual([42]));
+    expect(stub.editors[1].getPosition()).toEqual({ lineNumber: 42, column: 3 });
+    expect(side()!.contains(screen.getByTestId("monaco-stub"))).toBe(true);
+
+    // Moved in the side panel: the new line goes back out.
+    act(() => stub.editors[1].setPosition({ lineNumber: 77, column: 1 }));
+    fireEvent.click(within(side()!).getByRole("button", { name: "Pop out" }));
+    await waitFor(() => expect(stub.editors[2]?.revealed).toEqual([77]));
+    expect(screen.getByRole("dialog", { name: "b.ts" }).contains(screen.getByTestId("monaco-stub"))).toBe(true);
+  });
+
+  it("po1_dock_and_pop: ⌘⇧B with the pop-out open docks it, with focus in the side panel's editor", async () => {
+    await mountApp();
+    openPreviewEvent({ path: "/p/app/src/main.rs" });
+    const dialog = await screen.findByRole("dialog", { name: "main.rs" });
+    await findMountedEditor();
+    pressPreview(document.activeElement ?? dialog);
+    await waitFor(() => expect(side()).toBeTruthy());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(stub.editors[1]?.focusCount).toBe(1));
+    expect(side()!.contains(screen.getByTestId("monaco-stub"))).toBe(true);
+    expect(stub.editors[0].focusCount).toBe(0);
+  });
+});
+
+describe("po1_click_while_docked", () => {
+  it("po1_click_while_docked: with the side panel open, a clicked path shows there and no dialog opens", async () => {
+    await mountApp();
+    term.focus();
+    pressPreview(term);
+    await waitFor(() => expect(side()).toBeTruthy());
+    openPreviewEvent({ path: "/p/app/src/b.ts" });
+    await findMountedEditor();
+    expect(side()!.contains(screen.getByTestId("monaco-stub"))).toBe(true);
+    expect(within(side()!).getByDisplayValue("/p/app/src/b.ts")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(usePreviewPopOut.getState().open).toBe(false);
   });
 });
 
@@ -183,10 +263,10 @@ describe("po1_viewers", () => {
   it("po1_viewers: in the dialog, PDF gets BinaryView, Markdown MarkdownView, HTML the sandboxed iframe, code CodeView", async () => {
     h.handlers.read_file = async ({ path }) => (String(path).endsWith(".md") ? "# Hello" : "<p>page</p>");
     useTabStore.getState().addTab();
-    render(<PreviewPanel onClose={vi.fn()} />);
+    setPreview("/r/doc.pdf");
+    render(<PreviewPanel popOut onClose={vi.fn()} />);
     const dialog = () => screen.getByRole("dialog");
 
-    setPreview("/r/doc.pdf");
     const binary = await screen.findByTestId("binary-view");
     expect(binary.getAttribute("data-path")).toBe("/r/doc.pdf");
     expect(dialog().contains(binary)).toBe(true);
@@ -204,6 +284,7 @@ describe("po1_viewers", () => {
     await findMountedEditor();
     expect(dialog().contains(screen.getByTestId("monaco-stub"))).toBe(true);
     expect(stub.editors[0].getValue()).toBe("fn main() {}\n");
+    expect(side()).toBeNull();
   });
 });
 
@@ -214,7 +295,7 @@ describe("po1_live_follows", () => {
     h.handlers.watch_file = async () => 7;
     useTabStore.getState().addTab();
     setPreview("/r/docs/plan.md");
-    render(<PreviewPanel onClose={vi.fn()} />);
+    render(<PreviewPanel popOut onClose={vi.fn()} />);
     const dialog = screen.getByRole("dialog", { name: "plan.md" });
     const heading = () => dialog.querySelector("h1")?.textContent;
     await waitFor(() => expect(heading()).toBe("v1"));
@@ -251,7 +332,7 @@ describe("po1_line_reveal", () => {
 });
 
 describe("po1_close_returns_focus", () => {
-  it("po1_close_returns_focus: Esc closes it, focus goes back to the terminal, and the tab keeps previewPath", async () => {
+  it("po1_close_returns_focus: Esc closes it, focus goes back to the terminal it came from, and the tab keeps previewPath", async () => {
     await mountApp();
     term.focus();
     openPreviewEvent({ path: "/p/app/a.ts" });
@@ -261,77 +342,49 @@ describe("po1_close_returns_focus", () => {
 
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(panels().preview).toBe(false);
+    expect(usePreviewPopOut.getState().open).toBe(false);
     expect(document.activeElement).toBe(term);
     expect(active().previewPath).toBe("/p/app/a.ts");
   });
 
-  it("po1_close_returns_focus: ✕ closes it too, and ⌘⇧B shows the tab's file again", async () => {
+  it("po1_close_returns_focus: ✕ closes it too, and focus goes back to where it was", async () => {
     await mountApp();
-    term.focus();
+    // A file browser row, say: what had focus when the path was clicked.
+    const row = document.createElement("button");
+    row.textContent = "a.ts";
+    document.body.append(row);
+    row.focus();
     openPreviewEvent({ path: "/p/app/a.ts" });
     const dialog = await screen.findByRole("dialog", { name: "a.ts" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(document.activeElement).toBe(term);
+    expect(document.activeElement).toBe(row);
     expect(active().previewPath).toBe("/p/app/a.ts");
-
-    pressPreview(term);
-    expect(await screen.findByRole("dialog", { name: "a.ts" })).toBeTruthy();
-  });
-});
-
-describe("po1_shortcut", () => {
-  it("po1_shortcut: ⌘⇧B with no file opens the pop-out with the path field focused, and closes it when open", async () => {
-    await mountApp();
-    term.focus();
-    pressPreview(term);
-    const dialog = await screen.findByRole("dialog", { name: "Preview" });
-    const field = within(dialog).getByPlaceholderText(/path\/to\/any\/file/);
-    await waitFor(() => expect(document.activeElement).toBe(field));
-
-    pressPreview(field);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(panels().preview).toBe(false);
-    expect(document.activeElement).toBe(term);
-  });
-
-  it("po1_shortcut: ⌘⇧B on the tab's code file opens it with the editor focused", async () => {
-    await mountApp();
-    setPreview("/p/app/src/main.rs");
-    term.focus();
-    pressPreview(term);
-    const dialog = await screen.findByRole("dialog", { name: "main.rs" });
-    await findMountedEditor();
-    await waitFor(() => expect(stub.editors[0].focusCount).toBe(1));
-    expect(dialog.contains(screen.getByTestId("monaco-stub"))).toBe(true);
-
-    pressPreview(document.activeElement ?? term);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(document.activeElement).toBe(term);
+    row.remove();
   });
 });
 
 describe("po1_open_in_tab", () => {
-  /** What App does with the hook: the pop-out is mounted only while open. */
-  let api: ReturnType<typeof usePreviewPanel>;
+  /** What App does: the pop-out is mounted only while open. */
   function Host() {
-    api = usePreviewPanel();
-    return api.open ? <PreviewPanel onClose={api.close} focusRequest={api.focusRequest} /> : null;
+    const open = usePreviewPopOut((s) => s.open);
+    return open ? <PreviewPanel popOut onClose={closePopOut} /> : null;
   }
 
   it("po1_open_in_tab: \"Open in a tab\" opens the file in an editor tab and closes the pop-out", async () => {
     useTabStore.getState().addTab();
-    render(<Host />);
     setPreview("/r/src/main.rs");
-    act(() => api.openForFile());
+    act(() => usePreviewPopOut.setState({ open: true }));
+    render(<Host />);
     const dialog = await screen.findByRole("dialog", { name: "main.rs" });
     await findMountedEditor();
+    // One open action: the header's (CodeView's own is the side panel's).
+    expect(within(dialog).queryByRole("button", { name: "Open in tab" })).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Open in a tab" }));
     const editor = useTabStore.getState().tabs.find((t) => t.type === "editor");
     expect(editor?.editorFilePath).toBe("/r/src/main.rs");
     expect(useTabStore.getState().activeTabId).toBe(editor?.id);
-    expect(api.open).toBe(false);
+    expect(usePreviewPopOut.getState().open).toBe(false);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -339,7 +392,7 @@ describe("po1_open_in_tab", () => {
     h.handlers.read_text_head = async () => head("x".repeat(100), { size: 48 * 1024 * 1024, truncated: true });
     useTabStore.getState().addTab();
     setPreview("/r/big.log");
-    render(<PreviewPanel onClose={vi.fn()} />);
+    render(<PreviewPanel popOut onClose={vi.fn()} />);
     await findMountedEditor();
     expect(screen.queryByRole("button", { name: "Open in a tab" })).toBeNull();
   });

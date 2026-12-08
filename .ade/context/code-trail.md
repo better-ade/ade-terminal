@@ -35,18 +35,16 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
   one `trail_open` refuses); `trailAdded` (CT2's added repositories); `trailTree` (CT5b's explorer expansion, below).
   Setters: `setTrailPanel(id, state)`, `setTrailFolder(id, folder | null, refused)`, `setTrailTree(id, map)`. Only
   terminal tabs carry them (a saved `codetrail` tab also keeps `trailAdded` and `trailTree`).
-- **The rule** (`rightSideView(tab, panels, zoomed)` in `src/lib/rightPanel.ts`): an open Changes or Artifact
+- **The rule** (`rightSideView(tab, panels, zoomed)` in `src/lib/rightPanel.ts`): an open Changes, Preview or Artifact
   wins (in that order); else, on a terminal tab that is not zoomed, `"open"` shows the trail, unset shows the empty
-  message, `"closed"`/`"dismissed"` show nothing. Other tab types show no trail frame. Preview is not in the rule: it
-  pops out over the window (story PO1), so it never hides the trail or takes the right side's width.
+  message, `"closed"`/`"dismissed"` show nothing. Other tab types show no trail frame.
 - **Store:** `useRightPanelStore` holds `changes`, `preview`, `artifact` and Preview's `focusRequest`.
-  `openExclusive(panel)` (`"changes" | "artifact"`) opens one and closes the other; it only hides the trail and never
-  writes `trailPanel`. Preview has its own `openPreview`, `closePreview` and `togglePreview`, and neither side
-  touches the other (story PO1).
+  `openExclusive(panel)` opens one and closes the other two; it only hides the trail and never writes `trailPanel`.
+  Story PO1: a clicked file opens the docked Preview only while it is open; otherwise it pops out over the window
+  (`src/lib/previewPopOut.ts`), which is not a side panel, so Changes, Artifact and the trail stay as they are.
 - **Toggle** `toggleCodeTrail()`: the palette's "Toggle Code trail", `⌘⇧E` (`SHORTCUTS.toggleCodeTrail`,
   Ctrl+Alt+Shift+E off macOS), and the Changes header's button (through `requestCodeTrail()` /
-  `OPEN_CODE_TRAIL_EVENT`). Trail showing: `"closed"`. Otherwise: Changes and Artifact close (Preview's pop-out stays)
-  and the tab's trail is `"open"`.
+  `OPEN_CODE_TRAIL_EVENT`). Trail showing: `"closed"`. Otherwise: every panel closes and the tab's trail is `"open"`.
   A zoomed pane (nothing on the right on screen): the toggle unzooms and opens the trail (owner, 2026-12-03).
   The panel's Close button (`closeTrailPanel`): `"closed"` on the trail, `"dismissed"` on the empty message.
 - **Auto-open:** an agent start opens the trail when `trailPanel` is unset or `"dismissed"` (never over `"closed"`).
