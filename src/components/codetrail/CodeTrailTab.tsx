@@ -653,7 +653,7 @@ export default function CodeTrailTab({
   };
 
   // Story CT11: the divider between the tree and the file view. The CSS picks
-  // the layout (the panel's container query stacks the tab under 700 px), and
+  // the layout (the docked panel's container query always stacks the tab, CT17), and
   // the tab reads it back as its computed flex-direction. Stacked, the tree's
   // height is a fraction of the tab's; side by side, its width is in px. Either
   // is clamped to the space the tree shares with the file view, the file

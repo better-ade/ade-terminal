@@ -1,7 +1,7 @@
 /**
  * Story CT13: the stacked panel keeps the open file readable. jsdom has no
  * layout and no container queries, so these read `CodeTrail.css`: its rules in
- * order, inside `@container ct-panel (max-width: 700px)` (stacked) or outside it.
+ * order, inside `@container ct-panel (min-width: 0px)` (stacked; CT17, at every width) or outside it.
  * The code area is `.ct-tab__body`, the box the file's CodeView fills.
  * ct13_clamp_keeps_code renders the tab with CT11's approach: the rects are
  * mocked, from a model of what the stacked CSS lays out.
@@ -42,7 +42,7 @@ import { DIFF_MIN_PX } from "../../../lib/changes";
 
 const REPO = resolve(__dirname, "../../../..");
 const CSS = readFileSync(resolve(REPO, "src/components/codetrail/CodeTrail.css"), "utf8");
-const STACKED = "@container ct-panel (max-width: 700px)";
+const STACKED = "@container ct-panel (min-width: 0px)";
 
 type Rule = { selectors: string[]; body: string; at: number; stacked: boolean };
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();

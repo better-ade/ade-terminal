@@ -47,8 +47,10 @@ import { isPersistedKey } from "../../../lib/persistence";
 
 const REPO = resolve(__dirname, "../../../..");
 const CSS = readFileSync(resolve(REPO, "src/components/codetrail/CodeTrail.css"), "utf8");
-const STACKED_CSS = CSS.slice(CSS.indexOf("@container ct-panel (max-width: 700px)"));
-const SIDE_CSS = CSS.slice(0, CSS.indexOf("@container ct-panel (max-width: 700px)"));
+/** The docked panel's query: always true there (story CT17; it held at 700 px or less before). */
+const PANEL_QUERY = "@container ct-panel (min-width: 0px)";
+const STACKED_CSS = CSS.slice(CSS.indexOf(PANEL_QUERY));
+const SIDE_CSS = CSS.slice(0, CSS.indexOf(PANEL_QUERY));
 
 /** The tab's size, and the Trace column's (none unless a test gives it one). */
 let size = { width: 1000, height: 800 };
@@ -88,7 +90,7 @@ async function open(tabId = "t1") {
   return utils;
 }
 
-/** What the panel's container query does under 700 px: the tab becomes a column. */
+/** What the docked panel's container query does: the tab becomes a column. */
 function stack(on = true) {
   act(() => {
     tab().style.flexDirection = on ? "column" : "";
@@ -112,6 +114,19 @@ function dragY(from: number, to: number) {
   fireEvent.mouseMove(document, { clientY: to });
   fireEvent.mouseUp(document);
 }
+
+describe("CT17: the docked Code trail is always stacked", () => {
+  it("ct17_stacked_any_width: the panel's query has no width limit and makes the tab a column", () => {
+    expect(CSS.indexOf(PANEL_QUERY)).toBeGreaterThan(-1);
+    expect(STACKED_CSS).toMatch(/^@container ct-panel \(min-width: 0px\) \{\s*\.ct-tab \{ flex-direction: column; \}/);
+    expect(CSS).not.toMatch(/@container ct-panel \(max-width/);
+  });
+
+  it("ct17_tab_side_by_side: outside the panel's query the tab is not a column (the Code trail tab stays side by side)", () => {
+    expect(SIDE_CSS).toMatch(/\.ct-tab \{ display: flex;/);
+    expect(SIDE_CSS).not.toMatch(/\.ct-tab \{[^}]*flex-direction: column/);
+  });
+});
 
 describe("CT11: the divider between the trail's file tree and the file view", () => {
   it("ts_drag_stacked: stacked, dragging down makes the tree taller and the file view shorter; up does the reverse", async () => {
