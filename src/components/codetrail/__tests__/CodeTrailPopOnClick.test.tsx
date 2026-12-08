@@ -3,8 +3,9 @@ import { render, screen, fireEvent, waitFor, within } from "@testing-library/rea
 
 /**
  * Story CT14: a click on a file in the tree pops it out in the CT8 dialog at
- * once; trail steps, back and forward and Open path do not. Each describe is
- * one acceptance criterion, named as the story names it.
+ * once. Each describe is one acceptance criterion, named as the story names
+ * it. Since story CT19 every open pops out: trail steps, back and forward and
+ * Open path too (ct14_others_stay).
  */
 
 type Handler = (args: Record<string, unknown>) => unknown;
@@ -110,7 +111,8 @@ describe("ct14_click_pops", () => {
     const dialog = await screen.findByRole("dialog");
     expect(titleOf(dialog)).toContain("src/a.rs");
     await waitFor(() => expect(stub.editors.some((e) => e.getValue() === "// src/a.rs\nL2\n")).toBe(true));
-    expect(stub.editors).toHaveLength(2);
+    // Since CT19 the dialog is the only view of the file.
+    expect(stub.editors).toHaveLength(1);
   });
 });
 
@@ -160,7 +162,7 @@ describe("ct14_docked_pops", () => {
 });
 
 describe("ct14_close_keeps", () => {
-  it("ct14_close_keeps: Esc closes the dialog; the file stays selected, focus is on its row, back goes to the file before it", async () => {
+  it("ct14_close_keeps: Esc closes the dialog; the file stays selected, focus is on its row, back goes to the file before it (in the dialog, CT19)", async () => {
     render(<CodeTrailTab tabId="t1" folder="/hub" />);
     await clickRow(() => rowOf(A));
     await escapeDialog();
@@ -172,32 +174,37 @@ describe("ct14_close_keeps", () => {
     expect(viewPath()).toBe("src/b.rs");
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(viewPath()).toBe("src/a.rs"));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(titleOf(await screen.findByRole("dialog"))).toContain("src/a.rs");
   });
 });
 
 describe("ct14_others_stay", () => {
-  it("ct14_others_stay: a trail step, back and forward, and Open path show the file with no dialog", async () => {
+  it("ct14_others_stay: a trail step, back and forward, and Open path each show the file in the dialog (story CT19)", async () => {
     render(<CodeTrailTab tabId="t1" folder="/hub" />);
     await clickRow(() => rowOf(A));
     await escapeDialog();
     await clickRow(() => rowOf(B));
     await escapeDialog();
+    /** The dialog shows `path`, the selected row is its file; then it closes. */
+    const popped = async (path: string) => {
+      await waitFor(() => expect(viewPath()).toBe(path));
+      expect(titleOf(await screen.findByRole("dialog"))).toContain(path);
+      await escapeDialog();
+    };
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    await waitFor(() => expect(viewPath()).toBe("src/a.rs"));
+    await popped("src/a.rs");
     fireEvent.click(screen.getByRole("button", { name: "Forward" }));
-    await waitFor(() => expect(viewPath()).toBe("src/b.rs"));
+    await popped("src/b.rs");
     // A trail step.
     const trail = screen.getByRole("region", { name: "Trail" });
     const step = within(trail).getAllByRole("button").find((b) => /a\.rs/.test(b.textContent ?? ""))!;
     fireEvent.click(step);
-    await waitFor(() => expect(viewPath()).toBe("src/a.rs"));
+    await popped("src/a.rs");
     // Open path.
     const box = screen.getByRole("combobox", { name: "Open path" });
     fireEvent.change(box, { target: { value: "/code/api/src/b.rs" } });
     fireEvent.keyDown(box, { key: "Enter" });
-    await waitFor(() => expect(viewPath()).toBe("src/b.rs"));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await popped("src/b.rs");
   });
 });

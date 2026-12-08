@@ -54,7 +54,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { stub, mouseAt, type FakeEditor } from "../../editor/__tests__/monacoStub";
 import { IS_MAC } from "../../../lib/shortcuts";
 import CodeTrailTab from "../CodeTrailTab";
-import { dismissPop } from "./tree";
 import { useTabStore } from "../../../stores/tabStore";
 import type { TrailRepos } from "../../../lib/codeTrail";
 import { acquireTsProject } from "../../../lib/traceWorker";
@@ -162,7 +161,8 @@ beforeEach(() => {
 
 const box = () => screen.getByRole("combobox", { name: "Open path" });
 const last = () => stub.editors[stub.editors.length - 1] as FakeEditor;
-const shownPath = () => document.querySelector(".ct-tab__name")?.getAttribute("title");
+/** The file the dialog shows (story CT19: every open pops out). */
+const shownPath = () => document.querySelector(".ct-popup__name")?.getAttribute("title");
 const column = () => screen.getByRole("complementary", { name: "Trace column" });
 const calls = (cmd: string) => vi.mocked(invoke).mock.calls.filter((c) => c[0] === cmd);
 const trail = () => screen.getByRole("region", { name: "Trail" });
@@ -228,10 +228,9 @@ describe("tc_in_column", () => {
     // In Changes: the tab's Opened (kept per tab id) may list it until the status arrives.
     const hub = await within(await screen.findByRole("treeitem", { name: "hub" })).findByRole("treeitem", { name: "Changes" });
     fireEvent.click(await within(hub).findByTitle("api/src-tauri/src/main.rs"));
-    // CT14: the click pops the file out too. Close the dialog and forget its (second) editor.
-    await waitFor(() => expect(stub.editors).toHaveLength(2));
-    await dismissPop();
-    stub.editors.length = 1;
+    // CT14: the click pops the file out; since CT19 the dialog's editor is the only one.
+    await screen.findByRole("dialog");
+    await waitFor(() => expect(stub.editors).toHaveLength(1));
     await waitFor(() => expect(last()?.getValue()).toBe(DISK[HUB]["api/src-tauri/src/main.rs"]));
     await waitFor(() => expect(last().actions.length).toBeGreaterThan(0));
     expect(shownPath()).toBe(`${HUB}/api/src-tauri/src/main.rs`);
@@ -271,8 +270,13 @@ describe("tc_other_repos", () => {
     expect(calls("trace_grep").map((c) => c[1]).sort((a, b) => String((a as { root: string }).root).localeCompare((b as { root: string }).root)))
       .toEqual([{ root: API, name: "viewerKind" }, { root: WEB, name: "viewerKind" }]);
 
-    // Collapsed again, a new trace searches nothing until it is opened.
+    // Collapsed again, a new trace searches nothing until it is opened. (The
+    // first trace closed the dialog, story CT19: the file pops out again.)
     fireEvent.click(toggle);
+    fireEvent.change(box(), { target: { value: `${APP}/src/components/BinaryView.tsx` } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await screen.findByRole("dialog");
+    await waitFor(() => expect(last().actions.length).toBeGreaterThan(0));
     vi.mocked(invoke).mockClear();
     traceAt(last(), where(APP, "src/components/BinaryView.tsx", "viewerKind", 0));
     await waitFor(() => expect(within(column()).getByRole("region", { name: "Trace" })).toBeTruthy());
@@ -292,10 +296,9 @@ describe("tc_other_repos_nested", () => {
     // In Changes: the tab's Opened (kept per tab id) may list it until the status arrives.
     const hub = await within(await screen.findByRole("treeitem", { name: "hub" })).findByRole("treeitem", { name: "Changes" });
     fireEvent.click(await within(hub).findByTitle("api/src-tauri/src/main.rs"));
-    // CT14: the click pops the file out too. Close the dialog and forget its (second) editor.
-    await waitFor(() => expect(stub.editors).toHaveLength(2));
-    await dismissPop();
-    stub.editors.length = 1;
+    // CT14: the click pops the file out; since CT19 the dialog's editor is the only one.
+    await screen.findByRole("dialog");
+    await waitFor(() => expect(stub.editors).toHaveLength(1));
     await waitFor(() => expect(last()?.getValue()).toBe(DISK[HUB]["api/src-tauri/src/main.rs"]));
     await waitFor(() => expect(last().actions.length).toBeGreaterThan(0));
     traceAt(last(), where(HUB, "api/src-tauri/src/main.rs", "read_changes"));

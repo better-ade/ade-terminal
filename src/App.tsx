@@ -55,6 +55,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { watchAgentStatus } from "./stores/agentStatusStore";
 import { startTerminalOpen } from "./lib/terminalOpen";
+import { startAdeWebOnLaunch } from "./lib/adeWeb";
 import { useAgentStatusToasts } from "./hooks/useAgentStatusToasts";
 import { usePreviewPanel } from "./lib/previewFocus";
 import { useRightPanelStore, openExclusive, togglePanel, closePanel, toggleCodeTrail, useAutoOpenTrail } from "./lib/rightPanel";
@@ -122,6 +123,9 @@ export default function App() {
     applyThemeToDOM(useSettingsStore.getState().getActiveTheme());
     loadSession();
     startTerminalOpen();
+    // Story AW1: after the tabs are restored, so the ade web tab opens last,
+    // behind the restored active tab.
+    void startAdeWebOnLaunch();
   }, []);
 
   // Auto-save the session (tabs, splits, folders, scrollback) instead of only

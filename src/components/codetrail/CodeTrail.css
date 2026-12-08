@@ -1,17 +1,13 @@
 /* Story CT1: the Code trail tab. Loaded with the tab. */
 .ct-tab { display: flex; height: 100%; min-height: 0; background: var(--bg-primary); }
-.ct-tab__side { width: var(--ct-side-w, 300px); flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; overflow: auto; border-right: 1px solid var(--border); background: var(--bg-secondary); }
-/* Story CT11: the divider on the border between the tree and the file view; the tab sets --ct-side-w / --ct-side-h. */
-.ct-tab__split { flex: 0 0 6px; margin: 0 -3px; position: relative; z-index: 5; cursor: col-resize; }
-.ct-tab__split:hover, .ct-tab__split:focus-visible { outline: none; background-color: var(--accent-subtle); }
+/* Story CT19: the explorer fills the tab beside (or, docked, above) the Trace column, whose border is the line between
+   them. Its tree scrolls; the folder line, the tools row and the prompt tray keep their height and stay in view. */
+.ct-tab__side { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; background: var(--bg-secondary); }
+.ct-tab__tree { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .ct-tab__folder { padding: 8px 10px 4px; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
-.ct-tab__main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
-.ct-tab__bar { display: flex; align-items: center; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--text-muted); flex-shrink: 0; }
-.ct-tab__name { flex: 1; min-width: 0; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct-tab__toggle { display: flex; gap: 2px; flex-shrink: 0; }
 .ct-tab__toggle button { background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px 8px; font-size: 11px; color: var(--text-secondary); cursor: pointer; }
 .ct-tab__toggle button[aria-pressed="true"] { color: var(--text-primary); background: var(--bg-tertiary, var(--bg-secondary)); }
-.ct-tab__body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 .ct-sections { display: flex; flex-direction: column; padding-bottom: 8px; }
 .ct-sec { border-top: 1px solid var(--border); }
@@ -82,11 +78,11 @@
 .ct-line-removed { background: var(--red-subtle); }
 
 /* Story CT2: Open path, Add repository, removable and missing sections. */
-.ct-tab__tools { position: relative; display: flex; align-items: center; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.ct-tab__tools { position: relative; display: flex; align-items: center; gap: 8px; padding: 4px 12px; border-top: 1px solid var(--border); flex-shrink: 0; }
 .ct-open { flex: 1; min-width: 0; max-width: 520px; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 3px 8px; font-family: var(--font-mono); font-size: 11px; color: var(--text-primary); }
 .ct-open:focus { outline: 1px solid var(--accent, var(--border)); }
 .ct-open__note { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ct-open__choices { position: absolute; top: 100%; left: 12px; z-index: 5; min-width: 280px; max-width: 520px; max-height: 240px; overflow: auto; margin: 0; padding: 2px 0; list-style: none; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.ct-open__choices { position: absolute; bottom: 100%; left: 12px; z-index: 5; min-width: 280px; max-width: 520px; max-height: 240px; overflow: auto; margin: 0; padding: 2px 0; list-style: none; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .ct-open__choices li { padding: 3px 10px; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct-open__choices li:hover { color: var(--text-primary); background: var(--bg-tertiary, var(--bg-primary)); }
 .ct-add-repo { background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px 8px; font-size: 11px; color: var(--text-secondary); cursor: pointer; }
@@ -99,13 +95,18 @@
 .ct-sec--missing { position: relative; opacity: 0.6; padding-right: 24px; }
 .ct-sec:has(> .ct-sec__remove) > .ct-sec__toggle { padding-right: 24px; }
 
-/* Story CT7: the trail docked on a terminal tab's right. Below 700 px it stacks (the container query, last in this file). */
+/* Story CT7: the trail docked on a terminal tab's right. It stacks at every width (story CT17; the container query, last in
+   this file). */
 .ct-panel { container: ct-panel / inline-size; flex: 1; min-height: 0; display: flex; flex-direction: column; outline: none; }
 .ct-panel > .ct-tab { flex: 1; }
 .ct-panel__note { margin: 0; padding: 16px 12px; font-size: 12px; color: var(--text-muted); }
 /* Story CT8: the dialog's "Open in a tab", a secondary link. */
 .ct-popup__tab { background: none; border: 0; padding: 2px 4px; font-size: 11px; color: var(--text-secondary); text-decoration: underline; cursor: pointer; flex-shrink: 0; }
 .ct-popup__tab:hover { color: var(--text-primary); }
+/* Story CT19: the dialog's file name, and a ⌘-click's note or choices above its code. */
+.ct-popup__name { font-family: var(--font-mono); }
+.ct-popup__jump { display: flex; flex-direction: column; gap: 4px; padding: 4px 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.ct-popup__jump .ct-open__choices { position: static; max-width: none; }
 
 /* Story CT3: links, history and the trail. */
 .ct-link { text-decoration: underline; cursor: pointer; color: var(--accent, inherit); }
@@ -209,16 +210,12 @@
 .pr-review__who { color: var(--text-muted); }
 .pr-review__body { margin: 2px 0 0; color: var(--text-secondary); white-space: pre-wrap; }
 
-/* Stories CT7 and CT13: the docked panel at 700 px or less stacks the tree, the file view and the Trace column. Last in
-   the file, so it wins over the rules it overrides. The file view first: the code area keeps 160 px (DIFF_MIN_PX), and
-   the file view its content's height, so the Trace column gives way first (at most 30%, scrolling under its header), then
-   the tree. The prompt's text is capped in px, so a long prompt can't push the tray out of the panel. */
-@container ct-panel (max-width: 700px) {
+/* Stories CT7, CT13, CT17 and CT19: the docked panel stacks the explorer above the Trace column, at every width (CT17; at
+   700 px or less before). The Code trail tab, outside .ct-panel, stays side by side. Last in the file, so it wins over
+   the rules it overrides. The explorer takes the rest (CT19): the Trace column is at most 30%, scrolling under its
+   header. The prompt's text is capped in px, so a long prompt can't push the tray out of the panel. */
+@container ct-panel (min-width: 0px) {
   .ct-tab { flex-direction: column; }
-  .ct-tab__side { width: auto; height: var(--ct-side-h, auto); max-height: var(--ct-side-h, 40%); border-right: none; border-bottom: 1px solid var(--border); }
-  .ct-tab__split { margin: -3px 0; cursor: row-resize; }
-  .ct-tab__main { min-height: auto; }
-  .ct-tab__body { min-height: 160px; contain: size; }
   .ct-trace { width: auto; max-height: 30%; flex-shrink: 1; min-height: 0; border-left: none; border-top: 1px solid var(--border); }
   .ct-trace__sep { display: none; }
   .ct-trace.ct-trace--collapsed:not(.ct-trace--trail) { width: auto; }

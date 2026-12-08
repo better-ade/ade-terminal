@@ -35,8 +35,6 @@ const PERSISTED_KEYS = new Set([
   "ade-changes-list-split", // the Changes panel's file list / diff divider (story CV6)
   "ade-trail-panel-width", // the Code trail panel's width, app-wide (story CT7)
   "ade-codetrail-trace-width", // the Code trail's Trace column width (story CT4)
-  "ade-trail-side-split", // the Code trail's tree / file view divider, stacked (story CT11)
-  "ade-trail-side-width", // the same divider, side by side (story CT11)
   "ade-trail-pop-side-by-side", // the Code trail pop-out's Side by side (story CT16)
   "ade-artifact-tabs", // the Artifact panel's tab URLs (story AV1)
 ]);

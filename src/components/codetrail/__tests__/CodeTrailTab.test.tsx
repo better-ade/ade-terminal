@@ -193,8 +193,9 @@ describe("ct_repo_sections", () => {
     render(<CodeTrailTab tabId="t1" folder="/hub" />);
     const api = await section("api");
     await clickRow(() => within(api).findByText("a.rs"));
-    await dismissPop();
     await waitFor(() => expect(calls("trail_read")).toEqual([["trail_read", { tabId: "t1", root: "/code/api", path: "src/a.rs" }]]));
+    // In the dialog (story CT19: the tab has no file view).
+    await screen.findByRole("dialog");
     await findMountedEditor();
     expect(stub.editors).toHaveLength(1);
     expect(stub.editors[0].getValue()).toBe("L1\nL2\nN1\nL3\n");

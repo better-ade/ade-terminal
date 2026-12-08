@@ -48,6 +48,8 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
 - **Auto-open:** an agent start opens the trail when `trailPanel` is unset or `"dismissed"` (never over `"closed"`).
   Signals: the agent picker's launch (`noteAgentLaunch(paneId)`), and, with Agent status on, a PTY joining
   `agentStatusStore.byPty` (`watchTrailAutoOpen`, mounted by App's `useAutoOpenTrail()`).
+  An agent start also marks the terminal tab (`paneMetaStore.agentTabs`, `markAgentTab`; never saved), whatever its
+  `trailPanel`, and the tab bar shows the mascot (`AgentMascot`) for it in the chevron's place (story MT1).
 - **Folder:** `resolveTrailFolder(tabId, paneId)` reads the pane's cwd fresh (`getPtyCwd`) and runs `trailFolder`; one
   resolve in flight per tab. A resolved folder stays; refused or failed is retried on the next agent start or show.
   Refused shows "Code trail is off for this folder" and never calls `trail_open`.
@@ -57,19 +59,14 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
   `ade-trail-panel-width` (in `PERSISTED_KEYS`), first use 40% of the window, min 280 px, clamped so the terminal keeps
   320 px (`useDragWidth` options `storageKey`, `initialFraction`, `keep`). Under 700 px the trail stacks (a container
   query on `.ct-panel`).
-- **Tree / file view divider (story CT11):** `.ct-tab__split` (`separator` "Resize the file tree") between
-  `.ct-tab__side` and `.ct-tab__main`, in every trail panel and the old `codetrail` tab. The CSS picks the layout; the
-  tab reads it back as its computed `flex-direction` (`column`: stacked). Stacked: the tree's height as a fraction of
-  the tab's, localStorage `ade-trail-side-split` (first 0.4). Side by side: its width in px, `ade-trail-side-width`
-  (first 300). Keys in `src/lib/codeTrail.ts`, app-wide, in `PERSISTED_KEYS`. Limits are CV6's (`clampListPx`: tree
-  96 px, file view 160 px, the file view's first) over the tab less the Trace column. The value reaches the CSS as
-  `--ct-side-w` or `--ct-side-h` on `.ct-tab__side`; unset, the CSS defaults hold (300 px, 40%).
-- **Stacked, the file view first (story CT13):** the code area (`.ct-tab__body`, the box the file's CodeView fills)
-  keeps 160 px (`DIFF_MIN_PX`) and the file view (`.ct-tab__main`) its content's height, so the Trace column gives way
-  first (at most 30% of the tab, shrinkable, scrolling under its sticky header, full width, no left border), then the
-  tree (CT11's clamp). Stacked, CT11's clamp also takes off the file view's bars and prompt tray (`.ct-tab__main` less
-  `.ct-tab__body`, observed), so its 160 px is the code area's; the prompt's text is capped at 96 px. The container
-  query is last in `CodeTrail.css` so it wins over the rules it overrides; side by side is unchanged.
+- **The explorer fills the tab (story CT19):** no file view and no divider. `.ct-tab__side` grows (`flex: 1`) beside
+  the Trace column (in the docked panel, above it): the folder line, then `.ct-tab__tree` (the explorer, which
+  scrolls), then the tools row (`.ct-tab__tools`: ← →, Open path) and the prompt tray, which keep their height and stay
+  in view. Every open shows its file in the dialog ("The view"). CT11's keys `ade-trail-side-split` and
+  `ade-trail-side-width` are no longer read nor in `PERSISTED_KEYS`; a stored value stays, unused. Stacked, the Trace
+  column is at most 30% of the tab (shrinkable, scrolling under its sticky header, full width, no left border) and the
+  prompt's text is capped at 96 px. The container query is last in `CodeTrail.css` so it wins over the rules it
+  overrides.
 
 ## This session's edits (story CT9, `.ade/context/session-ledger.md`)
 
@@ -172,13 +169,16 @@ type TrailFile = { text: string; marks: Marks; truncated: boolean };
   (show everything) when nothing changed or the file is deleted. `hiddenAreas(keep, lineCount)` is its complement.
 - `setHiddenAreas(editor, areas)`: the one typed wrapper for Monaco's untyped `setHiddenAreas`; a no-op returning
   false when the method is missing or throws.
-- The tab opens on **File** (the whole file); **Changes only** is a toggle.
-- **Open action (story CT8):** the view's header button reads **Pop out** (`CodeView`'s `openLabel`) and shows the
-  picked file in `PopupDialog` (`.ade/context/changes-panel.md`), not a tab: the whole file, its marks, read-only (no
-  fold, whatever the toggle says). The dialog's header has **Open in a tab**, which calls
-  `addEditorTab(`${root}/${path}`)` and closes it. Esc, Close or a click outside closes it, and focus goes back to the
-  file's row (`.ct-file[aria-current="true"]`). A single click on a row still only selects it. A re-read that fails
-  closes the dialog. `CodeView`'s `onOpenInTab` is optional now: without it the header has no open button.
+- The dialog opens on **File** (the whole file); **Changes only** is a toggle, hidden while Side by side shows the diff.
+- **Every open pops out (stories CT8, CT14, CT19):** the tree (a click or Enter), Open path, back and forward, a trail
+  step, a ⌘-click jump and a Trace result each show the file in `PopupDialog` (`.ade/context/changes-panel.md`), not a
+  tab; the tab has no file view. The dialog holds what the view did: the file whole with its marks, read-only; the
+  notes in its header (Deleted: HEAD's text, Too large, text match); **Changes only | File** (`foldTo`); the ⌘-click
+  links; Trace; the jump to a line (`reveal`); and a ⌘-click's choices or note, above the code. A read that fails says
+  "Can't open <name>: <error>" in it. The header has **Open in a tab**, which calls `addEditorTab(`${root}/${path}`)`
+  and closes it. Esc, Close or a click outside closes it (and any choices or note), and focus goes back to the file's
+  row (`.ct-file[aria-current="true"]`). `CodeView`'s `onOpenInTab` is optional: without it the header has no open
+  button.
 - **Side by side in the pop-out (story CT16):** for a file in its repository's latest `changes_status` (kept per root
   as `ChangedFile[]`), the dialog's header has **Side by side** (`aria-pressed`) before "Open in a tab". On, the dialog
   shows `ChangesDiff` with `sideBySide` (HEAD left, the working copy right) from
@@ -186,7 +186,7 @@ type TrailFile = { text: string; marks: Marks; truncated: boolean };
   file changed", a cut diff "Showing the first 5,000 lines of N." (the Changes view's words). Off, or a file with no
   changes (no toggle), the file whole with its marks. Remembered for every trail under localStorage
   `ade-trail-pop-side-by-side` (`TRAIL_POP_SPLIT_KEY`, `true`/`false`, default off; in `PERSISTED_KEYS`), apart from
-  the Changes view's `ade-changes-view`. Pop-out only; the view beside the tree is unchanged.
+  the Changes view's `ade-changes-view`.
 - **Language (story CT16):** every Monaco view (`MonacoWrapper`: the trail's views and the editor tab; `ChangesDiff`)
   picks it with `detectLanguage(path, text?)` (`src/components/editor/MonacoWrapper.tsx`): the extension (a name with no
   dot has none; `toml` is `ini`), else a known name (`Dockerfile*`, `Makefile`/`GNUmakefile` as shell, shell dotfiles,
@@ -256,7 +256,7 @@ type TrailFiles = { files: string[]; capped: boolean };
 
 ### Open path
 
-- A box (`combobox` "Open path") at the top of the file column; ⌘P (the palette key, `SHORTCUTS.palette`) anywhere in
+- A box (`combobox` "Open path") in the tools row under the explorer (story CT19; its Matches open upward); ⌘P (the palette key, `SHORTCUTS.palette`) anywhere in
   the tab focuses it and does not reach the app's palette.
 - `parseOpenPath(text)` (`src/lib/codeTrail.ts`): `path`, `path:line`, `path:line:col`, `at path:line:col`,
   `(path:line)`, a Windows drive's colon kept; a line of 0 is no line. `null` when nothing is left.
@@ -311,8 +311,9 @@ type TrailHistory = { steps: TrailStep[]; at: number };   // at = -1 when empty;
 - **Only while a name is traced** (story CT12): the header, collapse, pane and "In other repositories" show while a
   name is traced. With nothing traced the column holds the Trail alone (its resize edge stays, no hint), and it is
   absent with nothing traced and no trail steps. The pane's × goes back to nothing traced.
-- It traces a name from ⌥⇧H or the context menu's Trace in the tab's CodeView (`onTrace`), and after a ⌘-click name
-  jump that found a definition (the name clicked, at the click). The popped-out dialog's CodeView has no Trace.
+- It traces a name from ⌥⇧H or the context menu's Trace in the dialog's CodeView (`onTrace`), which closes the dialog
+  so the column shows (story CT19), and after a ⌘-click name jump that found a definition (the name clicked, at the
+  click; the dialog stays).
 - **Root**: `containingRoot(<file's absolute path>, registered roots)` (the longest wins), else the file's section
   root; `target.path` is relative to that root, and `changed` is that root's changed set from the sections.
 - A pane row opens `go({ root: trace.root, path }, { line })`: shown and a history step.
@@ -331,12 +332,12 @@ type TrailHistory = { steps: TrailStep[]; at: number };   // at = -1 when empty;
 
 ## Comments to a prompt (story CT10)
 
-- In the file view (the panel and the CT8 dialog), a selection shows "Comment" (`src/components/codetrail/LineComments.tsx`,
+- In the dialog's code (story CT19: the only view of a file), a selection shows "Comment" (`src/components/codetrail/LineComments.tsx`,
   drawn over the editor through `CodeView`'s `overlay` prop). The box opens under the last selected line, in a view zone;
   Add (or ⌘↵, Ctrl+Enter off the Mac) keeps a pending comment, marked `ct-comment-mark` / `ct-comment-line`; Esc
   cancels. A selection ending at column 1 of a later line stops at the line before (`selectedLines`).
 - Pending comments live in the tab's state only (not saved). The tray (`PromptTray.tsx`, region "Prompt") shows them,
-  under the file view, or in the dialog while it is open.
+  in the dialog while it is open, else under the explorer's tools row (story CT19).
 - **The prompt format** (`formatPrompt` in `src/lib/linePrompt.ts`): one block per comment, in the order added, joined
   by a blank line:
   ```
