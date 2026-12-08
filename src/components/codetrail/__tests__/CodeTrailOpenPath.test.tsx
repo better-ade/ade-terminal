@@ -134,6 +134,9 @@ describe("op_resolve_order", () => {
   it("op_resolve_order: then the shortest unique suffix, asking each root's index lazily; ambiguous lists choices", async () => {
     render(<CodeTrailTab tabId="t1" folder="/w/app" />);
     await screen.findByRole("treeitem", { name: "api" });
+    // A root's status drops its cached index. Both first statuses land before the
+    // count below, or one landing mid-test (a slow runner) asks the index again.
+    await waitFor(() => expect(new Set(calls("changes_status").map((c) => (c[1] as { dir: string }).dir))).toEqual(new Set(["/w/app", "/w/api"])));
     // A path from another checkout: one file ends it.
     await openPath("(/ci/build/apps/api/src/x.ts:10)");
     await waitFor(() => expect(stub.editors.length).toBe(1));

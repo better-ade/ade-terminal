@@ -40,7 +40,7 @@ import CodeTrailTab from "../CodeTrailTab";
 import { useTabStore } from "../../../stores/tabStore";
 import { IS_MAC, shortcutLabel } from "../../../lib/shortcuts";
 import type { RelatedRepos } from "../../../lib/relatedRepos";
-import { repoItem } from "./tree";
+import { repoItem, clickRow, escapeDialog } from "./tree";
 
 beforeAll(async () => {
   await import("../../viewer/CodeView");
@@ -88,8 +88,8 @@ const row = async () => {
 /** Picks a.rs in the trail: since CT14 the click pops it out at once. */
 async function openDialog() {
   render(<CodeTrailTab tabId="t1" folder="/hub" />);
-  fireEvent.click(await row());
-  return screen.findByRole("dialog");
+  await clickRow(row);
+  return screen.findByRole("dialog", {}, { timeout: 3000 });
 }
 
 describe("ct8_opens_dialog", () => {
@@ -112,8 +112,7 @@ describe("ct8_opens_dialog", () => {
 describe("ct8_close_returns_focus", () => {
   it("ct8_close_returns_focus: Esc closes the dialog and focus is back on the file row", async () => {
     await openDialog();
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await escapeDialog();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("treeitem", { name: /a\.rs/, current: true })));
   });
 

@@ -41,7 +41,7 @@ import CodeTrailTab from "../CodeTrailTab";
 import TrailPanel from "../TrailPanel";
 import { useTabStore } from "../../../stores/tabStore";
 import type { RelatedRepos } from "../../../lib/relatedRepos";
-import { repoItem } from "./tree";
+import { repoItem, clickRow, escapeDialog } from "./tree";
 import type { SessionLedger } from "../../../lib/codeTrail";
 
 beforeAll(async () => {
@@ -106,7 +106,7 @@ const viewPath = () => document.querySelector(".ct-file[aria-current='true']")?.
 describe("ct14_click_pops", () => {
   it("ct14_click_pops: a click on a file row in the folder view shows the dialog with that file's name and code", async () => {
     render(<CodeTrailTab tabId="t1" folder="/hub" />);
-    fireEvent.click(await rowOf(A));
+    await clickRow(() => rowOf(A));
     const dialog = await screen.findByRole("dialog");
     expect(titleOf(dialog)).toContain("src/a.rs");
     await waitFor(() => expect(stub.editors.some((e) => e.getValue() === "// src/a.rs\nL2\n")).toBe(true));
@@ -118,7 +118,7 @@ describe("ct14_ledger_click_pops", () => {
   it("ct14_ledger_click_pops: a click on a row in the session's edits shows the dialog", async () => {
     ledger = { sessions: 1, repos: [{ ...API, files: [{ path: "src/b.rs", first: "2026-12-03T01:00:00Z", last: "2026-12-03T01:00:00Z" }] }], outside: 0 };
     render(<CodeTrailTab tabId="t1" folder="/hub" ptyIds={[1]} />);
-    fireEvent.click(await rowOf(B));
+    await clickRow(() => rowOf(B));
     const dialog = await screen.findByRole("dialog");
     expect(titleOf(dialog)).toContain("src/b.rs");
     await waitFor(() => expect(stub.editors.some((e) => e.getValue() === "// src/b.rs\nL2\n")).toBe(true));
@@ -139,7 +139,7 @@ describe("ct14_docked_pops", () => {
   it("ct14_docked_pops: in the docked panel, a click on a file row shows the dialog", async () => {
     ledger = { sessions: 0, repos: [], outside: 0 };
     render(<TrailPanel tabId="t1" folder="/hub" />);
-    fireEvent.click(await rowOf(A));
+    await clickRow(() => rowOf(A));
     expect(titleOf(await screen.findByRole("dialog"))).toContain("src/a.rs");
   });
 });
@@ -147,17 +147,13 @@ describe("ct14_docked_pops", () => {
 describe("ct14_close_keeps", () => {
   it("ct14_close_keeps: Esc closes the dialog; the file stays selected, focus is on its row, back goes to the file before it", async () => {
     render(<CodeTrailTab tabId="t1" folder="/hub" />);
-    fireEvent.click(await rowOf(A));
-    await screen.findByRole("dialog");
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await clickRow(() => rowOf(A));
+    await escapeDialog();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("treeitem", { name: A, current: true })));
     expect(viewPath()).toBe("src/a.rs");
 
-    fireEvent.click(await rowOf(B));
-    await screen.findByRole("dialog");
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await clickRow(() => rowOf(B));
+    await escapeDialog();
     expect(viewPath()).toBe("src/b.rs");
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(viewPath()).toBe("src/a.rs"));
@@ -168,13 +164,10 @@ describe("ct14_close_keeps", () => {
 describe("ct14_others_stay", () => {
   it("ct14_others_stay: a trail step, back and forward, and Open path show the file with no dialog", async () => {
     render(<CodeTrailTab tabId="t1" folder="/hub" />);
-    fireEvent.click(await rowOf(A));
-    await screen.findByRole("dialog");
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    fireEvent.click(await rowOf(B));
-    await screen.findByRole("dialog");
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await clickRow(() => rowOf(A));
+    await escapeDialog();
+    await clickRow(() => rowOf(B));
+    await escapeDialog();
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(viewPath()).toBe("src/a.rs"));
