@@ -152,7 +152,7 @@ describe("ct9_other_changes", () => {
     const api = await repoItem("api");
     await waitFor(() => expect(rows(api)).toEqual(["src/a.rs", "src/done.rs"]));
     // A ledger file with no diff left says so.
-    expect(within(api).getByText("edited, no uncommitted change")).toBeTruthy();
+    expect(await within(api).findByText("edited, no uncommitted change")).toBeTruthy();
     const other = await screen.findByRole("button", { name: "Other changes in these repos (1)" });
     expect(screen.queryByTitle("src/b.rs")).toBeNull();
     fireEvent.click(other);
