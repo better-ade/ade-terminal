@@ -177,10 +177,10 @@ type TrailFile = { text: string; marks: Marks; truncated: boolean };
   tab; the tab has no file view. The dialog holds what the view did: the file whole with its marks, read-only; the
   notes in its header (Deleted: HEAD's text, Too large, text match); **Changes only | File** (`foldTo`); the ⌘-click
   links; Trace; the jump to a line (`reveal`); and a ⌘-click's choices or note, above the code. A read that fails says
-  "Can't open <name>: <error>" in it. The header has **Open in a tab**, which calls `addEditorTab(`${root}/${path}`)`
-  and closes it. Esc, Close or a click outside closes it (and any choices or note), and focus goes back to the file's
-  row (`.ct-file[aria-current="true"]`). `CodeView`'s `onOpenInTab` is optional: without it the header has no open
-  button.
+  "Can't open <name>: <error>" in it (story CT20: a PDF, .docx, image or video shows in its viewer instead, below).
+  The header has **Open in a tab**, which calls `addEditorTab(`${root}/${path}`)` and closes it. Esc, Close or a click
+  outside closes it (and any choices or note), and focus goes back to the file's row (`.ct-file[aria-current="true"]`).
+  `CodeView`'s `onOpenInTab` is optional: without it the header has no open button.
 - **Side by side in the pop-out (story CT16):** for a file in its repository's latest `changes_status` (kept per root
   as `ChangedFile[]`), the dialog's header has **Side by side** (`aria-pressed`) before "Open in a tab". On, the dialog
   shows `ChangesDiff` with `sideBySide` (HEAD left, the working copy right) from
@@ -189,6 +189,14 @@ type TrailFile = { text: string; marks: Marks; truncated: boolean };
   changes (no toggle), the file whole with its marks. Remembered for every trail under localStorage
   `ade-trail-pop-side-by-side` (`TRAIL_POP_SPLIT_KEY`, `true`/`false`, default off; in `PERSISTED_KEYS`), apart from
   the Changes view's `ade-changes-view`.
+- **Each file in its viewer (story CT20):** the dialog picks the view by `viewerKind(path)` (`src/lib/viewerKind.ts`),
+  as the file tab does. `pdf`, `docx`, `image`, `video`: `BinaryView` at `${root}/${path}` (its `read_file_base64`;
+  `trail_read`, which refuses binary files, is not asked); a status of its repository bumps its `reloadKey`, so it
+  reads the bytes again. `markdown`, `html`: **Rendered | Source** (`aria-pressed`, group "View") in the header,
+  Rendered on each open; Rendered is `MarkdownView` / `HtmlView` (`sandbox=""`, no scripts) of the text `trail_read`
+  gave, Source the code view with its marks. `text`: the code view. Changes only | File, Side by side, the ⌘-click
+  links, Trace and line comments belong to the code: they show for code and in Source, never over a rendered or
+  binary view (a remembered Side by side waits for Source). "Open in a tab" shows for every kind.
 - **Language (story CT16):** every Monaco view (`MonacoWrapper`: the trail's views and the editor tab; `ChangesDiff`)
   picks it with `detectLanguage(path, text?)` (`src/components/editor/MonacoWrapper.tsx`): the extension (a name with no
   dot has none; `toml` is `ini`), else a known name (`Dockerfile*`, `Makefile`/`GNUmakefile` as shell, shell dotfiles,
