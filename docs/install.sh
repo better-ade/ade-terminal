@@ -61,10 +61,14 @@ case "$OS" in
     esac
     ;;
   Linux)
-    [ "$ARCH" = "x86_64" ] || die \
-      "Linux builds are x86_64 only; $ARCH is not published yet. Build from source: https://github.com/$REPO"
-    if [ "$FORMAT" = "deb" ]; then PATTERN="amd64.deb"; LABEL="Linux (.deb)"
-    else PATTERN="amd64.AppImage"; LABEL="Linux (AppImage)"; fi
+    # Tauri names the arm64 builds _arm64.deb and _aarch64.AppImage
+    case "$ARCH" in
+      x86_64)        DEB="amd64.deb"; APPIMAGE="amd64.AppImage";   CPU="" ;;
+      aarch64|arm64) DEB="arm64.deb"; APPIMAGE="aarch64.AppImage"; CPU="arm64 " ;;
+      *) die "Linux builds are x86_64 and arm64 only; $ARCH is not published. Build from source: https://github.com/$REPO" ;;
+    esac
+    if [ "$FORMAT" = "deb" ]; then PATTERN="$DEB"; LABEL="Linux ${CPU}(.deb)"
+    else PATTERN="$APPIMAGE"; LABEL="Linux ${CPU}(AppImage)"; fi
     ;;
   *)
     die "unsupported platform: $OS. Windows support is not ready yet."

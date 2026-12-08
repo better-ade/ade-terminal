@@ -67,7 +67,7 @@ jobs:
             |----------|------|-------------|
             | **macOS (Apple Silicon)** | `.dmg` | M1/M2/M3/M4 |
             | **macOS (Intel)** | `.dmg` | x86_64 |
-            | **Linux** | `.deb` / `.AppImage` | x64 |
+            | **Linux** | `.deb` / `.AppImage` | x64, arm64 |
 
             ### Install from the terminal
             ```bash
@@ -95,8 +95,15 @@ jobs:
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             label: Linux-x64
+          # GitHub's arm64 runner (free for public repos): the ADE Computer on an Apple Silicon Mac is linux/arm64.
+          # Optional while it is new: a failed arm64 build must not hold back the other installers or SHA256SUMS.
+          - platform: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            label: Linux-ARM64
+            optional: true
 
     runs-on: ${{ matrix.platform }}
+    continue-on-error: ${{ matrix.optional == true }}
     name: Build (${{ matrix.label }})
     env:
       # vite build needs more than Node's default ~2 GB heap on the macOS runners.
@@ -128,7 +135,7 @@ jobs:
           workspaces: src-tauri -> target
 
       - name: Install Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: startsWith(matrix.platform, 'ubuntu')
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -196,7 +203,7 @@ jobs:
       # It fails silently — the AppImage still builds and runs — so this asserts
       # it rather than trusting the bundler.
       - name: AppImage must carry a .DirIcon
-        if: matrix.platform == 'ubuntu-22.04'
+        if: startsWith(matrix.platform, 'ubuntu')
         shell: bash
         run: |
           set -euo pipefail
