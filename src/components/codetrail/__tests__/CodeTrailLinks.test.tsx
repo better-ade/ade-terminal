@@ -127,12 +127,18 @@ beforeEach(() => {
 
 const box = () => screen.getByRole("combobox", { name: "Open path" });
 const last = () => stub.editors[stub.editors.length - 1] as FakeEditor;
-const shownPath = () => document.querySelector(".ct-tab__name")?.getAttribute("title");
+/** The file the dialog shows (story CT19: every open pops out). */
+const shownPath = () => document.querySelector(".ct-popup__name")?.getAttribute("title");
 
 /** Renders the tab and opens `root/path` with Open path; resolves with its editor. */
 async function openFile(root: string, path: string): Promise<FakeEditor> {
   render(<CodeTrailTab tabId="t1" folder={APP} />);
   await screen.findByRole("treeitem", { name: "api" });
+  return openPath(root, path);
+}
+
+/** Opens `root/path` with Open path in the rendered tab; resolves with its editor, in the dialog. */
+async function openPath(root: string, path: string): Promise<FakeEditor> {
   fireEvent.change(box(), { target: { value: `${root}/${path}` } });
   fireEvent.keyDown(box(), { key: "Enter" });
   await waitFor(() => expect(last()?.getValue()).toBe(DISK[root][path]));
@@ -186,8 +192,8 @@ describe("ln_name_text", () => {
     await click(ed, where(API, "src-tauri/src/main.rs", "read_changes"));
     await waitFor(() => expect(shownPath()).toBe(`${API}/src-tauri/src/git.rs`));
     await waitFor(() => expect(last().revealed).toContain(2));
-    // The file bar's mark (story CT4's Trace column shows its own).
-    expect(within(document.querySelector<HTMLElement>(".ct-tab__bar")!).getByText("text match")).toBeTruthy();
+    // The dialog's mark, the file bar's before CT19 (story CT4's Trace column shows its own).
+    expect(within(screen.getByRole("dialog")).getByText("text match")).toBeTruthy();
     expect(calls("trace_grep")[0][1]).toEqual({ root: API, name: "read_changes" });
   });
 });
@@ -298,7 +304,10 @@ describe("ln_trail", () => {
     // The pane's own reference, released by the collapse: not the tab's.
     await waitFor(() => expect(h.released).toEqual([APP]));
     h.released = [];
-    await click(ed, where(APP, "src/components/BinaryView.tsx", "viewerKind(path)"));
+    // Trace closed the dialog (story CT19): the file pops out again.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const again = await openPath(APP, "src/components/BinaryView.tsx");
+    await click(again, where(APP, "src/components/BinaryView.tsx", "viewerKind(path)"));
     await waitFor(() => expect(shownPath()).toBe(`${APP}/src/lib/viewerKind.ts`));
     const before = vi.mocked(acquireTsProject).mock.calls.length;
     await waitFor(() => expect(last().listeners.onMouseDown?.length ?? 0).toBeGreaterThan(0));

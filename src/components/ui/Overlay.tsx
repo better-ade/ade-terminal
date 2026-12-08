@@ -113,6 +113,9 @@ export default function Overlay({
         // Both ends of the gesture must be the backdrop itself.
         if (e.target !== e.currentTarget) return;
         if (!pressedBackdrop.current) return;
+        // A double click's second click (CT18): its first click may have
+        // opened this overlay under the pointer, so it never closes it.
+        if (e.detail > 1) return;
         onClose();
       }}
     >

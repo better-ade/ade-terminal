@@ -1,11 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { DIFF_MAX_LINES, type ChangedFile, type FileDiff } from "../../lib/changes";
 import {
-  clampListPx, DIFF_MAX_LINES, LIST_MIN_PX, LIST_SPLIT_DEFAULT, readSplit, SPLIT_STEP_PX, type ChangedFile, type FileDiff,
-} from "../../lib/changes";
-import {
-  bestTail, isTrailSuperseded, keepRanges, parseOpenPath, readSideWidth, SIDE_WIDTH_DEFAULT, TRAIL_POP_SPLIT_KEY,
-  TRAIL_SPLIT_KEY, TRAIL_WIDTH_KEY, watchSessionLedger,
+  bestTail, isTrailSuperseded, keepRanges, parseOpenPath, TRAIL_POP_SPLIT_KEY, watchSessionLedger,
   type LedgerFile, type SessionLedger, type TrailFile, type TrailFiles, type TrailRepos,
 } from "../../lib/codeTrail";
 import { containingRoot, type Repo } from "../../lib/relatedRepos";
@@ -63,14 +60,14 @@ function lineCount(text: string): number {
 /**
  * The Code trail tab (story CT1, `.ade/context/code-trail.md`): the folder's
  * repositories (`trail_open`, which registers their roots for this tab id) and
- * their changed files on the left, the picked file whole in the middle with
- * its changes against HEAD marked. Read-only.
+ * their changed files, the picked file whole with its changes against HEAD
+ * marked (in the dialog, story CT19). Read-only.
  *
  * Story CT2 adds the Open path box (⌘P in the tab), which resolves against
  * the registered roots, and Add repository…, whose folder the backend picks.
  *
- * Story CT8: the file's open action ("Pop out") shows it in a modal dialog
- * instead of a tab; the dialog's "Open in a tab" keeps the old path.
+ * Story CT8: the file shows in a modal dialog instead of a tab; the dialog's
+ * "Open in a tab" keeps the old path.
  *
  * Story CT9 (`.ade/context/session-ledger.md`): given the tab's panes
  * (`ptyIds`), the trail lists only the files their agent sessions edited,
@@ -87,8 +84,10 @@ function lineCount(text: string): number {
  * Story CT10: selected lines take a comment; the pending comments make one
  * prompt, sent to the terminal (typed, never submitted) or the scratchpad.
  *
- * Story CT11: a divider between the tree and the file view, dragged, moved
- * by the arrow keys, reset by a double-click (CV6's, on either axis).
+ * Story CT19: the explorer fills the tab, the tools row and the prompt tray
+ * under it; every open (the tree, Open path, back and forward, a trail step,
+ * a jump, a Trace result) shows its file in the dialog, which holds what the
+ * file view did. CT11's divider and the file view are gone.
  */
 export default function CodeTrailTab({
   tabId, folder, ptyIds, onRepos,
@@ -203,6 +202,8 @@ export default function CodeTrailTab({
   /** Opens `pick`, with its text when it was already read. */
   const open = useCallback((pick: TrailPick, file?: TrailFile) => {
     setSelected(pick);
+    // Story CT19: every open shows the file in the dialog.
+    setPopped(true);
     if (file) {
       ++asked.current;
       setLoaded({ pick, file });
@@ -300,17 +301,6 @@ export default function CodeTrailTab({
     push(pick, null);
     setTextMatch(false);
   }, [open, push]);
-
-  // Story CT14: a click (or Enter) on a file in the tree pops it out at once.
-  // Only the tree does this; trail steps, back, Open path and Trace do not.
-  const popOut = useCallback((pick: TrailPick) => {
-    open(pick);
-    setPopped(true);
-  }, [open]);
-  const popOutStep = useCallback((pick: TrailPick) => {
-    openStep(pick);
-    setPopped(true);
-  }, [openStep]);
 
   /** Back, forward or a trail step: moves in the history and shows that step. */
   const travel = useCallback((move: (h: TrailHistory) => TrailHistory) => {
@@ -416,10 +406,12 @@ export default function CodeTrailTab({
     setTrace({ root, target: { name, path: abs.slice(root.length + 1), line, column } });
   }, []);
 
-  /** ⌥⇧H or the context menu's Trace on the open file. */
+  /** ⌥⇧H or the context menu's Trace on the open file: the dialog closes, so the Trace column shows (story CT19). */
   const onTrace = useCallback((sym: PickedSymbol) => {
     const from = selectedRef.current;
-    if (from) traceFrom(from, sym.name, sym.line, sym.column);
+    if (!from) return;
+    traceFrom(from, sym.name, sym.line, sym.column);
+    setPopped(false);
   }, [traceFrom]);
 
   /** ⌘-click on a name: its definition (TS/JS exact, else text match); several are a choice. */
@@ -612,12 +604,6 @@ export default function CodeTrailTab({
       side.current?.querySelector<HTMLElement>('.ct-file[aria-current="true"]')?.focus();
     }
   }, [popped]);
-  // A file that can no longer be shown (a failed read) closes the dialog. One
-  // still being read (story CT14: a click pops it out first) keeps it waiting.
-  const failed = current !== null && "error" in current;
-  useEffect(() => {
-    if (popped && failed) setPopped(false);
-  }, [popped, failed]);
 
   // Story CT16: side by side, the pop-out shows a changed file's diff against
   // HEAD (`changes_diff`, with the file's status and old path from its
@@ -652,203 +638,100 @@ export default function CodeTrailTab({
     try { localStorage.setItem(TRAIL_POP_SPLIT_KEY, JSON.stringify(next)); } catch { /* not remembered */ }
   };
 
-  // Story CT11: the divider between the tree and the file view. The CSS picks
-  // the layout (the panel's container query stacks the tab under 700 px), and
-  // the tab reads it back as its computed flex-direction. Stacked, the tree's
-  // height is a fraction of the tab's; side by side, its width is in px. Either
-  // is clamped to the space the tree shares with the file view, the file
-  // view's minimum first (CV6's clampListPx): the tab less the Trace column.
-  // Stacked (story CT13), less the file view's bars and prompt tray too, so the
-  // minimum is the code area's.
-  const tabRef = useRef<HTMLDivElement>(null);
-  const mainRef = useRef<HTMLDivElement>(null);
-  const [stacked, setStacked] = useState(false);
-  const [total, setTotal] = useState(0);
-  const [space, setSpace] = useState(0);
-  const [split, setSplit] = useState(() => readSplit(readJson<unknown>(TRAIL_SPLIT_KEY, null)));
-  const [sideWidth, setSideWidth] = useState(() => readSideWidth(readJson<unknown>(TRAIL_WIDTH_KEY, null)));
-  useLayoutEffect(() => {
-    const el = tabRef.current;
-    if (!el) return;
-    const measure = () => {
-      const r = el.getBoundingClientRect();
-      // Hidden (the panel shows Pull requests): the last measure stays.
-      if (r.width === 0 && r.height === 0) return;
-      const column = getComputedStyle(el).flexDirection.startsWith("column");
-      const all = column ? r.height : r.width;
-      const trace = el.querySelector(":scope > .ct-trace")?.getBoundingClientRect();
-      let bars = 0;
-      if (column) {
-        const main = mainRef.current?.getBoundingClientRect();
-        const body = mainRef.current?.querySelector(":scope > .ct-tab__body")?.getBoundingClientRect();
-        if (main && body) bars = Math.max(0, main.height - body.height);
-      }
-      setStacked(column);
-      setTotal(all);
-      setSpace(Math.max(0, all - (trace ? (column ? trace.height : trace.width) : 0) - bars));
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    // The tab; the file view, which a resized Trace column changes too; and the
-    // code area, which a prompt tray or the file bar changes.
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    ro?.observe(el);
-    if (mainRef.current) ro?.observe(mainRef.current);
-    const body = mainRef.current?.querySelector(":scope > .ct-tab__body");
-    if (body) ro?.observe(body);
-    return () => { window.removeEventListener("resize", measure); ro?.disconnect(); };
-  }, []);
-  const sidePx = space > 0 ? Math.round(clampListPx(stacked ? split * total : sideWidth, space)) : null;
-  // Until measured, the CSS defaults hold (300 px, or 40% stacked).
-  const sideStyle = sidePx === null ? undefined
-    : ({ [stacked ? "--ct-side-h" : "--ct-side-w"]: `${sidePx}px` } as React.CSSProperties);
-  const sideKey = stacked ? TRAIL_SPLIT_KEY : TRAIL_WIDTH_KEY;
-  /** The tree at `px`, clamped, in this layout's unit: a fraction stacked, px side by side. */
-  const sideValue = (px: number) => {
-    const clamped = clampListPx(px, space);
-    return stacked ? clamped / total : clamped;
+  const close = () => {
+    setPopped(false);
+    setChoices(null);
+    setPathNote(null);
   };
-  const setSide = (value: number) => (stacked ? setSplit(value) : setSideWidth(value));
-  const saveSide = (key: string, value: number) => {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not remembered */ }
-  };
-  // CV6's drag: blur and visibilitychange also end it, so an interrupted one doesn't stick.
-  const onSideDragStart = (e: React.MouseEvent) => {
-    if (sidePx === null) return;
-    e.preventDefault();
-    const at = (ev: { clientX: number; clientY: number }) => (stacked ? ev.clientY : ev.clientX);
-    const start = at(e);
-    const startPx = sidePx;
-    const key = sideKey;
-    const valueAt = sideValue;
-    const set = setSide;
-    let value = stacked ? split : sideWidth;
-
-    const cleanup = () => {
-      document.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseup", cleanup);
-      window.removeEventListener("blur", cleanup);
-      document.removeEventListener("visibilitychange", cleanup);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-      saveSide(key, value);
-    };
-    const onMove = (ev: MouseEvent) => {
-      value = valueAt(startPx + at(ev) - start);
-      set(value);
-    };
-
-    document.body.style.cursor = stacked ? "row-resize" : "col-resize";
-    document.body.style.userSelect = "none";
-    document.addEventListener("mousemove", onMove);
-    document.addEventListener("mouseup", cleanup);
-    window.addEventListener("blur", cleanup);
-    document.addEventListener("visibilitychange", cleanup);
-  };
-  // The arrows along the divider's axis move it; Home and End jump to the limits.
-  const onSideKey = (e: React.KeyboardEvent) => {
-    if (sidePx === null) return;
-    const [less, more] = stacked ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
-    const to = e.key === less ? sidePx - SPLIT_STEP_PX
-      : e.key === more ? sidePx + SPLIT_STEP_PX
-      : e.key === "Home" ? LIST_MIN_PX
-      : e.key === "End" ? space
-      : null;
-    if (to === null) return;
-    e.preventDefault();
-    const value = sideValue(to);
-    setSide(value);
-    saveSide(sideKey, value);
-  };
-  const resetSide = () => {
-    const value = stacked ? LIST_SPLIT_DEFAULT : SIDE_WIDTH_DEFAULT;
-    setSide(value);
-    saveSide(sideKey, value);
-  };
+  // Story CT19: a ⌘-click's note and choices show where the person is, in the
+  // dialog while it is open, else under Open path.
+  const jump = (pathNote || choices) && (
+    <>
+      {pathNote && <span className="ct-open__note">{pathNote}</span>}
+      {choices && (
+        <ul className="ct-open__choices" id="ct-open-matches" role="listbox" aria-label="Matches">
+          {choices.map((c) => (
+            <li key={`${c.root}\0${c.path}`} role="option" aria-selected={false} tabIndex={-1}
+              onClick={() => go({ root: c.root, path: c.path }, c.at, undefined, c.symbol, c.textMatch)}>
+              {c.label}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
 
   return (
-    <div className="ct-tab" ref={tabRef} onKeyDown={onTabKey} onKeyDownCapture={onTabKeyCapture}>
-      <div className="ct-tab__side" ref={side} style={sideStyle}>
+    <div className="ct-tab" onKeyDown={onTabKey} onKeyDownCapture={onTabKeyCapture}>
+      <div className="ct-tab__side" ref={side}>
         <div className="ct-tab__folder" title={folder}>{folder}</div>
-        {openError && <Status>Can't open this folder: {openError}</Status>}
-        {addError && <div className="ct-sec__note ct-add-error" role="alert">{addError}</div>}
-        {related && ledger?.error && (
-          <div className="ct-sec__note" role="alert">Can't list this session's edits: {ledger.error}</div>
-        )}
-        {related && ledger && !ledger.error && ledger.sessions === 0 && (
-          <div className="ct-sec__note ct-ledger-off">
-            <span>Turn on Agent status to see only this session's edits</span>
-            <AgentStatusToggle cwd={folder} />
-          </div>
-        )}
-        {related && byLedger && byLedger.repos.length === 0 && (
-          <div className="ct-sec__note">This session hasn't edited a file yet.</div>
-        )}
-        {related && byLedger && (
-          <RepoSections
-            repos={ledgerRepos}
-            listFiles={filesOf}
-            onRefresh={onRefresh}
-            retry={retry}
-            tree={tree}
-            onTree={onTree}
-            edited={edited}
-            othersFrom={[...linked, ...added].map((r) => r.root)}
-            outside={byLedger.outside}
-            skipped={[]}
-            overflow={[]}
-            opened={notChanged}
-            selected={selected}
-            onOpen={popOut}
-            onStatus={onStatus}
-          />
-        )}
-        {related && !waiting && !byLedger && repos.length === 0 && (
-          <Centered>
-            <div className="ct-empty">
-              <div>Not a git repository and no ACCESS.md</div>
-              <button type="button" className="ct-add-repo" onClick={add}>Add repository…</button>
+        {/* Story CT19: the explorer takes the column and scrolls; the tools row and the tray under it stay in view. */}
+        <div className="ct-tab__tree">
+          {openError && <Status>Can't open this folder: {openError}</Status>}
+          {addError && <div className="ct-sec__note ct-add-error" role="alert">{addError}</div>}
+          {related && ledger?.error && (
+            <div className="ct-sec__note" role="alert">Can't list this session's edits: {ledger.error}</div>
+          )}
+          {related && ledger && !ledger.error && ledger.sessions === 0 && (
+            <div className="ct-sec__note ct-ledger-off">
+              <span>Turn on Agent status to see only this session's edits</span>
+              <AgentStatusToggle cwd={folder} />
             </div>
-          </Centered>
-        )}
-        {related && !waiting && !byLedger && repos.length > 0 && (
-          <RepoSections
-            own={related.own ?? null}
-            repos={related.repos}
-            hub={related.hub ?? false}
-            added={added}
-            skipped={related.skipped}
-            missing={related.addedMissing ?? []}
-            overflow={related.overflow}
-            opened={notChanged}
-            selected={selected}
-            onOpen={popOutStep}
-            onStatus={onStatus}
-            onAdd={add}
-            onRemove={remove}
-            onForget={forget}
-            listFiles={filesOf}
-            onRefresh={onRefresh}
-            retry={retry}
-            tree={tree}
-            onTree={onTree}
-          />
-        )}
-      </div>
-      <div
-        className="ct-tab__split"
-        role="separator"
-        aria-orientation={stacked ? "horizontal" : "vertical"}
-        aria-label="Resize the file tree"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={sidePx !== null ? Math.round((sidePx / space) * 100) : undefined}
-        tabIndex={0}
-        onMouseDown={onSideDragStart}
-        onDoubleClick={resetSide}
-        onKeyDown={onSideKey}
-      />
-      <div className="ct-tab__main" ref={mainRef}>
+          )}
+          {related && byLedger && byLedger.repos.length === 0 && (
+            <div className="ct-sec__note">This session hasn't edited a file yet.</div>
+          )}
+          {related && byLedger && (
+            <RepoSections
+              repos={ledgerRepos}
+              listFiles={filesOf}
+              onRefresh={onRefresh}
+              retry={retry}
+              tree={tree}
+              onTree={onTree}
+              edited={edited}
+              othersFrom={[...linked, ...added].map((r) => r.root)}
+              outside={byLedger.outside}
+              skipped={[]}
+              overflow={[]}
+              opened={notChanged}
+              selected={selected}
+              onOpen={open}
+              onStatus={onStatus}
+            />
+          )}
+          {related && !waiting && !byLedger && repos.length === 0 && (
+            <Centered>
+              <div className="ct-empty">
+                <div>Not a git repository and no ACCESS.md</div>
+                <button type="button" className="ct-add-repo" onClick={add}>Add repository…</button>
+              </div>
+            </Centered>
+          )}
+          {related && !waiting && !byLedger && repos.length > 0 && (
+            <RepoSections
+              own={related.own ?? null}
+              repos={related.repos}
+              hub={related.hub ?? false}
+              added={added}
+              skipped={related.skipped}
+              missing={related.addedMissing ?? []}
+              overflow={related.overflow}
+              opened={notChanged}
+              selected={selected}
+              onOpen={openStep}
+              onStatus={onStatus}
+              onAdd={add}
+              onRemove={remove}
+              onForget={forget}
+              listFiles={filesOf}
+              onRefresh={onRefresh}
+              retry={retry}
+              tree={tree}
+              onTree={onTree}
+            />
+          )}
+        </div>
         <div className="ct-tab__tools">
           <div className="ct-nav" role="group" aria-label="History">
             <button type="button" aria-label="Back" title={IS_MAC ? "Back (⌥←)" : "Back (Alt+Left)"}
@@ -861,7 +744,7 @@ export default function CodeTrailTab({
             className="ct-open"
             role="combobox"
             aria-label="Open path"
-            aria-expanded={!!choices}
+            aria-expanded={!popped && !!choices}
             aria-controls="ct-open-matches"
             placeholder="Open path: file, file:line, a stack-trace line"
             spellCheck={false}
@@ -869,51 +752,7 @@ export default function CodeTrailTab({
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onBoxKey}
           />
-          {pathNote && <span className="ct-open__note">{pathNote}</span>}
-          {choices && (
-            <ul className="ct-open__choices" id="ct-open-matches" role="listbox" aria-label="Matches">
-              {choices.map((c) => (
-                <li key={`${c.root}\0${c.path}`} role="option" aria-selected={false} tabIndex={-1}
-                  onClick={() => go({ root: c.root, path: c.path }, c.at, undefined, c.symbol, c.textMatch)}>
-                  {c.label}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        {selected && (
-          <div className="ct-tab__bar">
-            <span className="ct-tab__name" title={`${selected.root}/${selected.path}`}>{selected.path}</span>
-            {file?.marks.deleted && <Status inline>Deleted: HEAD's text</Status>}
-            {file?.truncated && <Status inline>Too large: showing the first 8 MB</Status>}
-            {textMatch && <span className="ct-tab__match" title="Found by name, not by the TypeScript project">text match</span>}
-            <div className="ct-tab__toggle" role="group" aria-label="Show">
-              <button type="button" aria-pressed={mode === "changes"} onClick={() => setMode("changes")}>Changes only</button>
-              <button type="button" aria-pressed={mode === "file"} onClick={() => setMode("file")}>File</button>
-            </div>
-          </div>
-        )}
-        <div className="ct-tab__body">
-          {!selected && <Centered>Pick a file to read it whole, its changes marked.</Centered>}
-          {selected && current && "error" in current && <Status>Can't open {baseName(selected.path)}: {current.error}</Status>}
-          {selected && file && (
-            <Suspense fallback={null}>
-              <CodeView
-                path={`${selected.root}/${selected.path}`}
-                head={{ text: file.text, size: file.text.length, truncated: false, binary: false, lossy: false }}
-                focusOnMount={false}
-                onOpenInTab={() => setPopped(true)}
-                openLabel="Pop out"
-                marks={file.marks}
-                foldTo={foldTo}
-                links={links}
-                onTrace={onTrace}
-                reveal={reveal}
-                onRevealed={(n) => setReveal((r) => (r && r.nonce === n ? null : r))}
-                overlay={overlay}
-              />
-            </Suspense>
-          )}
+          {!popped && jump}
         </div>
         {!popped && tray}
       </div>
@@ -945,14 +784,24 @@ export default function CodeTrailTab({
           </section>
         )}
       </TraceColumn>
-      {popped && selected && file && (
+      {popped && selected && (
         <PopupDialog
-          title={<span title={`${selected.root}/${selected.path}`}>{selected.path}</span>}
-          onClose={() => setPopped(false)}
+          title={<span className="ct-popup__name" title={`${selected.root}/${selected.path}`}>{selected.path}</span>}
+          onClose={close}
           actions={
             <>
+              {/* Story CT19: the file view's bar, in the dialog. */}
+              {file?.marks.deleted && <Status inline>Deleted: HEAD's text</Status>}
+              {file?.truncated && <Status inline>Too large: showing the first 8 MB</Status>}
+              {textMatch && <span className="ct-tab__match" title="Found by name, not by the TypeScript project">text match</span>}
+              {file && !showDiff && (
+                <div className="ct-tab__toggle" role="group" aria-label="Show">
+                  <button type="button" aria-pressed={mode === "changes"} onClick={() => setMode("changes")}>Changes only</button>
+                  <button type="button" aria-pressed={mode === "file"} onClick={() => setMode("file")}>File</button>
+                </div>
+              )}
               {changedFile && (
-                // The view's Changes only | File look (CodeTrail.css is pinned by CT13's test).
+                // The Changes only | File look.
                 <div className="ct-tab__toggle">
                   <button type="button" aria-pressed={popSplit} onClick={toggleSplit}
                     title="Its changes: HEAD on the left, the working copy on the right">Side by side</button>
@@ -962,8 +811,11 @@ export default function CodeTrailTab({
             </>
           }
         >
+          {jump && <div className="ct-popup__jump">{jump}</div>}
           <div className="ct-popup__code">
-            {showDiff ? (
+            {current && "error" in current ? (
+              <Status>Can't open {baseName(selected.path)}: {current.error}</Status>
+            ) : showDiff ? (
               <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
                 {shownDiff?.error && <Status>Couldn't read the diff: {shownDiff.error}</Status>}
                 {shownDiff?.data?.binary && <Status>binary file changed</Status>}
@@ -988,13 +840,18 @@ export default function CodeTrailTab({
                   </>
                 )}
               </div>
-            ) : (
+            ) : file && (
               <Suspense fallback={null}>
                 <CodeView
                   path={`${selected.root}/${selected.path}`}
                   head={{ text: file.text, size: file.text.length, truncated: false, binary: false, lossy: false }}
                   focusOnMount={false}
                   marks={file.marks}
+                  foldTo={foldTo}
+                  links={links}
+                  onTrace={onTrace}
+                  reveal={reveal}
+                  onRevealed={(n) => setReveal((r) => (r && r.nonce === n ? null : r))}
                   overlay={overlay}
                 />
               </Suspense>
