@@ -10,10 +10,13 @@ interface PaneMeta {
   /** Project root for a folder: the nearest parent with a .git, or the folder itself. */
   projects: Record<string, string>;
   attention: Record<string, true>;
+  /** Terminal tabs an agent was started in (story MT1); never saved. */
+  agentTabs: Record<string, true>;
   collapsedGroups: Record<string, true>;
   setCwd: (paneId: string, cwd: string) => void;
   setProject: (cwd: string, root: string) => void;
   markAttention: (tabId: string) => void;
+  markAgentTab: (tabId: string) => void;
   clearAttention: (tabId: string) => void;
   toggleGroup: (project: string) => void;
 }
@@ -22,10 +25,12 @@ export const usePaneCwd = create<PaneMeta>((set) => ({
   cwds: {},
   projects: {},
   attention: {},
+  agentTabs: {},
   collapsedGroups: {},
   setCwd: (paneId, cwd) => set((s) => (s.cwds[paneId] === cwd ? s : { cwds: { ...s.cwds, [paneId]: cwd } })),
   setProject: (cwd, root) => set((s) => (s.projects[cwd] === root ? s : { projects: { ...s.projects, [cwd]: root } })),
   markAttention: (tabId) => set((s) => (s.attention[tabId] ? s : { attention: { ...s.attention, [tabId]: true } })),
+  markAgentTab: (tabId) => set((s) => (s.agentTabs[tabId] ? s : { agentTabs: { ...s.agentTabs, [tabId]: true } })),
   clearAttention: (tabId) =>
     set((s) => {
       if (!s.attention[tabId]) return s;
