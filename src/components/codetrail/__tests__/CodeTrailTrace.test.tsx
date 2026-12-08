@@ -54,6 +54,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { stub, mouseAt, type FakeEditor } from "../../editor/__tests__/monacoStub";
 import { IS_MAC } from "../../../lib/shortcuts";
 import CodeTrailTab from "../CodeTrailTab";
+import { dismissPop } from "./tree";
 import { useTabStore } from "../../../stores/tabStore";
 import type { TrailRepos } from "../../../lib/codeTrail";
 import { acquireTsProject } from "../../../lib/traceWorker";
@@ -227,6 +228,10 @@ describe("tc_in_column", () => {
     // In Changes: the tab's Opened (kept per tab id) may list it until the status arrives.
     const hub = await within(await screen.findByRole("treeitem", { name: "hub" })).findByRole("treeitem", { name: "Changes" });
     fireEvent.click(await within(hub).findByTitle("api/src-tauri/src/main.rs"));
+    // CT14: the click pops the file out too. Close the dialog and forget its (second) editor.
+    await waitFor(() => expect(stub.editors).toHaveLength(2));
+    await dismissPop();
+    stub.editors.length = 1;
     await waitFor(() => expect(last()?.getValue()).toBe(DISK[HUB]["api/src-tauri/src/main.rs"]));
     await waitFor(() => expect(last().actions.length).toBeGreaterThan(0));
     expect(shownPath()).toBe(`${HUB}/api/src-tauri/src/main.rs`);
@@ -287,6 +292,10 @@ describe("tc_other_repos_nested", () => {
     // In Changes: the tab's Opened (kept per tab id) may list it until the status arrives.
     const hub = await within(await screen.findByRole("treeitem", { name: "hub" })).findByRole("treeitem", { name: "Changes" });
     fireEvent.click(await within(hub).findByTitle("api/src-tauri/src/main.rs"));
+    // CT14: the click pops the file out too. Close the dialog and forget its (second) editor.
+    await waitFor(() => expect(stub.editors).toHaveLength(2));
+    await dismissPop();
+    stub.editors.length = 1;
     await waitFor(() => expect(last()?.getValue()).toBe(DISK[HUB]["api/src-tauri/src/main.rs"]));
     await waitFor(() => expect(last().actions.length).toBeGreaterThan(0));
     traceAt(last(), where(HUB, "api/src-tauri/src/main.rs", "read_changes"));

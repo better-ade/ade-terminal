@@ -38,6 +38,7 @@ Element.prototype.scrollIntoView = vi.fn();
 import { invoke } from "@tauri-apps/api/core";
 import { stub } from "../../editor/__tests__/monacoStub";
 import CodeTrailTab from "../CodeTrailTab";
+import { dismissPop } from "./tree";
 import { FILTER_MS, FOLDER_MAX } from "../RepoSections";
 import { useTabStore, saveSession, loadSession } from "../../../stores/tabStore";
 import type { ChangedFile, Changes } from "../../../lib/changes";
@@ -316,9 +317,11 @@ describe("ct5b_keyboard", () => {
     expect(document.activeElement).toBe(item("src/a.ts", app));
     key("Enter");
     await waitFor(() => expect(calls("trail_read").map((c) => c[1])).toEqual([{ tabId: "t1", root: APP, path: "src/a.ts" }]));
+    await dismissPop();
     key("ArrowDown");
     key(" ");
     await waitFor(() => expect(calls("trail_read")).toHaveLength(2));
+    await dismissPop();
     expect(calls("trail_read")[1][1]).toEqual({ tabId: "t1", root: APP, path: "src/new.ts" });
     // Space toggles a group.
     item("Changes", app).focus();

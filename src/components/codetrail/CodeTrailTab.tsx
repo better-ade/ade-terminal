@@ -291,6 +291,17 @@ export default function CodeTrailTab({
     setTextMatch(false);
   }, [open, push]);
 
+  // Story CT14: a click (or Enter) on a file in the tree pops it out at once.
+  // Only the tree does this; trail steps, back, Open path and Trace do not.
+  const popOut = useCallback((pick: TrailPick) => {
+    open(pick);
+    setPopped(true);
+  }, [open]);
+  const popOutStep = useCallback((pick: TrailPick) => {
+    openStep(pick);
+    setPopped(true);
+  }, [openStep]);
+
   /** Back, forward or a trail step: moves in the history and shows that step. */
   const travel = useCallback((move: (h: TrailHistory) => TrailHistory) => {
     const next = move(historyRef.current);
@@ -591,10 +602,12 @@ export default function CodeTrailTab({
       side.current?.querySelector<HTMLElement>('.ct-file[aria-current="true"]')?.focus();
     }
   }, [popped]);
-  // A file that can no longer be shown (a failed re-read) closes the dialog.
+  // A file that can no longer be shown (a failed read) closes the dialog. One
+  // still being read (story CT14: a click pops it out first) keeps it waiting.
+  const failed = current !== null && "error" in current;
   useEffect(() => {
-    if (popped && !file) setPopped(false);
-  }, [popped, file]);
+    if (popped && failed) setPopped(false);
+  }, [popped, failed]);
 
   // Story CT11: the divider between the tree and the file view. The CSS picks
   // the layout (the panel's container query stacks the tab under 700 px), and
@@ -743,7 +756,7 @@ export default function CodeTrailTab({
             overflow={[]}
             opened={notChanged}
             selected={selected}
-            onOpen={open}
+            onOpen={popOut}
             onStatus={onStatus}
           />
         )}
@@ -766,7 +779,7 @@ export default function CodeTrailTab({
             overflow={related.overflow}
             opened={notChanged}
             selected={selected}
-            onOpen={openStep}
+            onOpen={popOutStep}
             onStatus={onStatus}
             onAdd={add}
             onRemove={remove}
