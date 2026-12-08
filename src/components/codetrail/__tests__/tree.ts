@@ -26,6 +26,22 @@ export async function clickRow(find: () => Promise<HTMLElement>): Promise<HTMLEl
 }
 
 /**
+ * Story CT14: Enter on the row `find` gives, focused first. As with clickRow, a
+ * row redrawn just after the find is detached and takes neither the focus nor
+ * the key, so it is found again.
+ */
+export async function pressRow(find: () => Promise<HTMLElement>, key: string): Promise<HTMLElement> {
+  for (let tries = 0; ; tries++) {
+    const row = await find();
+    if (row.isConnected) row.focus();
+    if ((row.isConnected && document.activeElement === row) || tries === 10) {
+      fireEvent.keyDown(row, { key });
+      return row;
+    }
+  }
+}
+
+/**
  * Story CT14: Esc until the dialog is gone. The dialog listens for Esc from an
  * effect, so on a slow runner the first Esc can land before it does.
  */

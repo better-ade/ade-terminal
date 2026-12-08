@@ -41,7 +41,7 @@ import CodeTrailTab from "../CodeTrailTab";
 import TrailPanel from "../TrailPanel";
 import { useTabStore } from "../../../stores/tabStore";
 import type { RelatedRepos } from "../../../lib/relatedRepos";
-import { repoItem, clickRow, escapeDialog } from "./tree";
+import { repoItem, clickRow, pressRow, escapeDialog } from "./tree";
 import type { SessionLedger } from "../../../lib/codeTrail";
 
 beforeAll(async () => {
@@ -128,10 +128,8 @@ describe("ct14_ledger_click_pops", () => {
 describe("ct14_enter_pops", () => {
   it("ct14_enter_pops: Enter on a focused file row does the same", async () => {
     render(<CodeTrailTab tabId="t1" folder="/hub" />);
-    const r = await rowOf(A);
-    r.focus();
-    fireEvent.keyDown(r, { key: "Enter" });
-    expect(titleOf(await screen.findByRole("dialog"))).toContain("src/a.rs");
+    await pressRow(() => rowOf(A), "Enter");
+    expect(titleOf(await screen.findByRole("dialog", {}, { timeout: 3000 }))).toContain("src/a.rs");
   });
 });
 
