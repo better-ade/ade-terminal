@@ -71,7 +71,7 @@ pub fn valid_name(name: &str) -> bool {
         && name.len() <= 128
 }
 
-fn index_path(app: &AppHandle) -> Result<PathBuf, String> {
+fn index_path<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("vault-index.json"))
 }
 
@@ -177,7 +177,7 @@ pub fn vault_delete(app: AppHandle, name: String) -> Result<(), String> {
 /// Every stored secret, for a new terminal's environment. Secrets that can't
 /// be read (keychain locked or missing) are skipped, and read again for the
 /// next terminal: only a complete read is cached.
-pub fn env_for_terminals(app: &AppHandle) -> HashMap<String, String> {
+pub fn env_for_terminals<R: tauri::Runtime>(app: &AppHandle<R>) -> HashMap<String, String> {
     let mut guard = cache().lock().unwrap();
     if let Some(map) = guard.as_ref() {
         return map.clone();
@@ -195,6 +195,13 @@ pub fn env_for_terminals(app: &AppHandle) -> HashMap<String, String> {
         *guard = Some(map.clone());
     }
     map
+}
+
+/// Sets the values new terminals get, as if read from the keychain, so a test
+/// never reads the real one.
+#[cfg(test)]
+pub(crate) fn set_cache_for_test(map: HashMap<String, String>) {
+    *cache().lock().unwrap() = Some(map);
 }
 
 #[cfg(test)]

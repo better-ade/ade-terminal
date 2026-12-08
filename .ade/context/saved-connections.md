@@ -1,14 +1,14 @@
 # Saved connections: the store, the record, the commands, the start, the guards
 
 Status: **approved by the owner on 2026-12-08** with stories DT1, DT1b, DT2 and DT3 (ADR 0048). Replaces
-`saved-servers.md` and `server-panes.md`. Not built yet: each part lands with its story. Parts marked (DT2) or (DT3)
-land with those stories. Stories: `_bmad-output/backlog/story-saved-ssh-sessions-open-ssh-in-a-tab.md` (DT1),
+`saved-servers.md` and `server-panes.md`. Each part lands with its story: DT1's parts are built; parts marked (DT1b),
+(DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/story-saved-ssh-sessions-open-ssh-in-a-tab.md` (DT1),
 `_bmad-output/backlog/story-a-connection-tab-is-the-users-alone.md` (DT1b).
 
 ## The store (`src-tauri/src/devtools.rs`)
 
-- `devtools.json` in the app-data folder (`app_dir`), not under `state/`. Written whole to a temp file and renamed;
-  mode 0600 on unix. Only Rust reads and writes it.
+- `devtools.json` in the app-data folder (`app_dir`), not under `state/`: a JSON array of `Conn`. Written whole to a
+  temp file and renamed; mode 0600 on unix. Only Rust reads and writes it, one save or delete at a time.
 - It never holds a secret. (DT2) A saved password shows there only as `hasPassword: true`.
 - A file that does not parse lists nothing, and a save refuses to overwrite it, naming the file.
 - `~/.ssh/config` is read, never written. Its `Host` names are listed; patterns (`*`, `?`, `!`) and `Match` blocks are
@@ -56,7 +56,8 @@ land with those stories. Stories: `_bmad-output/backlog/story-saved-ssh-sessions
 ## How a connection tab starts
 
 - `create_pty` with `connection: null` is today's terminal: the user's shell with the vault. With an id,
-  `devtools::launch(app, id)` gives `((program, args), env)` and the vault is not applied. The tab keeps every other
+  `devtools::launch(app, id)` gives `((program, args), env)` and the vault is not applied. The choice is
+  `pty::program_and_env(app, connection)`. The tab keeps every other
   variable a plain terminal gets; this narrows `terminal-open.md`'s "Environment of a new terminal" for that tab.
 - `launch` loads the connection, runs `check`, builds `argv` and wraps it with `through_login_shell`. DT1: `env` is
   empty.
@@ -116,8 +117,8 @@ land with those stories. Stories: `_bmad-output/backlog/story-saved-ssh-sessions
   kill) and reaps it before the writer drops, so the writer's newline and end-of-file reach no one. A local terminal
   keeps today's close.
 
-## Pending on DT1
+## Done with DT1
 
-DT1's build updates two contracts in the same change:
+DT1's build updated two contracts in the same change:
 - `terminal-open.md`, "Environment of a new terminal": a connection tab gets no vault variables.
 - `restart-terminals.md`: Restart of a connection pane reconnects rather than giving a fresh shell.

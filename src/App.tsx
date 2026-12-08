@@ -33,6 +33,8 @@ const ContractsPanel = lazy(() => import("./components/ContractsPanel"));
 const TokensPanel = lazy(() => import("./components/TokensPanel"));
 const IntegrationsPanel = lazy(() => import("./components/IntegrationsPanel"));
 const NewTabDialog = lazy(() => import("./components/NewTabDialog"));
+// Story DT1: saved SSH sessions, opened from New tab or the palette.
+const ConnectDialog = lazy(() => import("./components/ConnectDialog"));
 const ShortcutsOverlay = lazy(() => import("./components/ShortcutsOverlay"));
 const TabSwitcher = lazy(() => import("./components/TabSwitcher"));
 const ContractsWorkbench = lazy(() => import("./components/ContractsWorkbench"));
@@ -61,6 +63,7 @@ import { usePreviewPanel } from "./lib/previewFocus";
 import { useRightPanelStore, openExclusive, togglePanel, closePanel, toggleCodeTrail, useAutoOpenTrail } from "./lib/rightPanel";
 import RightPanelFrame from "./components/RightPanelFrame";
 import { openSourceView, OPEN_SOURCE_VIEW_EVENT } from "./lib/sourceTab";
+import { CONNECT_EVENT } from "./lib/connect";
 import { OPEN_CODE_TRAIL_EVENT } from "./lib/codeTrailOpen";
 import { setArtifactHost, OPEN_ARTIFACT_EVENT } from "./lib/artifactLinks";
 
@@ -86,6 +89,7 @@ export default function App() {
   const [contractsOpen, setContractsOpen] = useState(false);
   const [tokensOpen, setTokensOpen] = useState(false);
   const [newTabOpen, setNewTabOpen] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
   const [integrations, setIntegrations] = useState<"mcp" | "secrets" | "antislop" | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -250,6 +254,7 @@ export default function App() {
       ["open-secrets", () => setIntegrations("secrets")],
       ["open-antislop", () => setIntegrations("antislop")],
       ["request-new-tab", () => setNewTabOpen(true)],
+      [CONNECT_EVENT, () => setConnectOpen(true)],
       ["toggle-shortcuts", toggleShortcuts],
       ["toggle-tab-switcher", toggleTabSwitcher],
       ["toggle-contracts", toggleContracts],
@@ -467,6 +472,7 @@ export default function App() {
         )}
         {tokensOpen && <TokensPanel cwd={activeCwd} onClose={() => setTokensOpen(false)} />}
         {newTabOpen && <NewTabDialog onClose={() => setNewTabOpen(false)} />}
+        {connectOpen && <ConnectDialog onClose={() => setConnectOpen(false)} />}
         {integrations && <IntegrationsPanel cwd={activeCwd} initialTab={integrations} onClose={() => setIntegrations(null)} />}
         {shortcutsOpen && <ShortcutsOverlay onClose={() => setShortcutsOpen(false)} />}
         {switcherOpen && <TabSwitcher onClose={() => setSwitcherOpen(false)} />}

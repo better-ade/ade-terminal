@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import NewTabDialog from "../NewTabDialog";
-import { recentProjects } from "../../lib/newTab";
+import { recentProjects, rememberProject } from "../../lib/newTab";
+import { CONNECT_EVENT } from "../../lib/connect";
 import { useTabStore } from "../../stores/tabStore";
 
 // Opening a project is IPC only: every call is recorded, and git init is the one that may write.
@@ -94,5 +95,62 @@ describe("d1_open_copy", () => {
     const row = screen.getByRole("option", { name: /Open project/ });
     expect(row.textContent).toContain("nothing is written into it");
     expect(row.textContent).not.toContain("adds what's missing");
+  });
+});
+
+describe("dt1_connect_reachable", () => {
+  const dialog = () => screen.getByRole("dialog", { name: "New tab" });
+  const lastCwd = () => {
+    const all = useTabStore.getState().tabs;
+    const tab = all[all.length - 1];
+    return (tab.views[tab.shownView].root as { pane: { initialCwd?: string } }).pane.initialCwd;
+  };
+  const listening = () => {
+    const heard = vi.fn();
+    window.addEventListener(CONNECT_EVENT, heard);
+    return heard;
+  };
+
+  it("dt1_connect_reachable: New tab shows Connect… with key D, and D asks for Connect", () => {
+    const heard = listening();
+    const onClose = renderDialog();
+    const row = screen.getByRole("option", { name: /Connect…/ });
+    expect(row.textContent).toContain("~/.ssh/config");
+    expect(row.querySelector("kbd")?.textContent).toBe("D");
+    fireEvent.keyDown(dialog(), { key: "d" });
+    expect(heard).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+    window.removeEventListener(CONNECT_EVENT, heard);
+  });
+
+  it("dt1_connect_reachable: clicking the row asks for Connect too", () => {
+    const heard = listening();
+    renderDialog();
+    open(/Connect…/);
+    expect(heard).toHaveBeenCalledOnce();
+    window.removeEventListener(CONNECT_EVENT, heard);
+  });
+
+  it("dt1_connect_reachable: recent projects still open with 1 to 9", async () => {
+    rememberProject("/code/b");
+    rememberProject("/code/a");
+    renderDialog();
+    const before = tabs();
+    fireEvent.keyDown(dialog(), { key: "2" });
+    await waitFor(() => expect(tabs()).toBe(before + 1));
+    expect(lastCwd()).toBe("/code/b");
+  });
+
+  it("dt1_connect_reachable: Enter on a recent project's row opens that project", async () => {
+    rememberProject("/code/b");
+    rememberProject("/code/a");
+    renderDialog();
+    const before = tabs();
+    // Five fixed rows (Terminal, New, Open, Source view, Connect), then the projects.
+    for (let i = 0; i < 5; i++) fireEvent.keyDown(dialog(), { key: "ArrowDown" });
+    expect(screen.getByRole("option", { selected: true }).textContent).toContain("/code/a");
+    fireEvent.keyDown(dialog(), { key: "Enter" });
+    await waitFor(() => expect(tabs()).toBe(before + 1));
+    expect(lastCwd()).toBe("/code/a");
   });
 });

@@ -39,6 +39,8 @@ interface TerminalInstance {
   inputHeld?: () => boolean;
   /** The channel the PTY's output comes in on: a restart mutes the old one. */
   channel?: Channel<PtyEvent>;
+  /** The saved connection it runs (story DT1): a restart reconnects it. */
+  connection?: string;
 }
 
 const instances = new Map<string, TerminalInstance>();
@@ -583,16 +585,18 @@ interface NewInstanceOptions {
   inputHeld?: () => boolean;
   /** For a tab opened behind (story AW1): a mount can fit it while create_pty awaits. */
   behind?: boolean;
+  /** The saved connection the pane runs (story DT1), instead of a shell. */
+  connection?: string;
 }
 
 async function createInstance(paneId: string, setPtyId: (paneId: string, ptyId: number) => void, opts: NewInstanceOptions): Promise<TerminalInstance> {
-  const { initialCwd, serializedBuffer, isNewTab = false, container, size, requestId, inputHeld, behind = false } = opts;
+  const { initialCwd, serializedBuffer, isNewTab = false, container, size, requestId, inputHeld, behind = false, connection } = opts;
   const { term, fitAddon, searchAddon, serializeAddon, wrapper } = openTerminal(paneId);
   if (size && !container) term.resize(size.cols, size.rows);
 
   if (serializedBuffer) term.write(serializedBuffer);
 
-  const inst: TerminalInstance = { term, fitAddon, searchAddon, serializeAddon, ptyId: null, wrapper, inputHeld };
+  const inst: TerminalInstance = { term, fitAddon, searchAddon, serializeAddon, ptyId: null, wrapper, inputHeld, connection };
   instances.set(paneId, inst);
 
   // Seat and fit the terminal before anything is decided from its size.
@@ -620,6 +624,7 @@ async function createInstance(paneId: string, setPtyId: (paneId: string, ptyId: 
       cols: made.cols,
       cwd: initialCwd || null,
       requestId: requestId ?? null,
+      connection: connection ?? null,
       onEvent: inst.channel,
     });
     // The pane can be closed while the shell is starting. destroyInstance ran
@@ -650,8 +655,9 @@ async function createInstance(paneId: string, setPtyId: (paneId: string, ptyId: 
  * and killed, the screen cleared, and a new PTY from `create_pty` (start-up
  * files and vault keys read again) starts in `cwd`. The pane, its terminal and
  * its input wiring stay. Only a terminal with a PTY id is restarted, an exited
- * one included: one still starting has none yet. Returns the new PTY's id, or
- * null when nothing was started.
+ * one included: one still starting has none yet. A saved connection's pane
+ * reconnects that connection (story DT1). Returns the new PTY's id, or null
+ * when nothing was started.
  */
 async function restartInstance(paneId: string, cwd: string | null, setPtyId: (paneId: string, ptyId: number) => void): Promise<number | null> {
   const inst = instances.get(paneId);
@@ -670,6 +676,7 @@ async function restartInstance(paneId: string, cwd: string | null, setPtyId: (pa
       cols: inst.term.cols || 80,
       cwd: cwd || null,
       requestId: null,
+      connection: inst.connection ?? null,
       onEvent: inst.channel,
     });
     // Closed while the shell was starting: as in createInstance.
@@ -761,6 +768,7 @@ export function useTerminal(paneId: string, containerRef: React.RefObject<HTMLDi
             serializedBuffer: pane?.serializedBuffer,
             isNewTab: pane?.isNewTab,
             container: cancelled ? null : container,
+            connection: pane?.connection,
           });
         }
       }

@@ -266,13 +266,27 @@ pub fn create_pty(
     cols: u16,
     cwd: Option<String>,
     request_id: Option<u64>,
+    connection: Option<String>,
     on_event: Channel<PtyEvent>,
 ) -> Result<u32, String> {
-    let shell = crate::platform::shell_from(crate::platform::IS_WINDOWS, |k| std::env::var(k).ok());
-    // Vault secrets, so agents and MCP servers started here can use them.
-    let vault = crate::vault::env_for_terminals(&app).into_iter().collect();
+    let (shell, vault) = program_and_env(&app, connection)?;
     let new = NewPty { rows, cols, cwd, request_id, owner: window.label(), shell, vault };
     create_pty_core(&state, &agent, new, channel_out(on_event))
+}
+
+/// What a new terminal runs, and the variables it adds. Story DT1: a saved
+/// connection runs its own program, with none of the vault's secrets. A plain
+/// terminal is the user's shell with the vault, so agents and MCP servers
+/// started there can use them.
+pub(crate) fn program_and_env<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    connection: Option<String>,
+) -> Result<crate::devtools::Launch, String> {
+    let user_shell = crate::platform::shell_from(crate::platform::IS_WINDOWS, |k| std::env::var(k).ok());
+    match connection {
+        Some(id) => crate::devtools::launch(app, &id),
+        None => Ok((user_shell, crate::vault::env_for_terminals(app).into_iter().collect())),
+    }
 }
 
 /// What `create_pty` is asked for, without the window.
@@ -1048,6 +1062,53 @@ mod tests {
         if let Some(mut inst) = removed {
             inst._child.kill().ok();
         }
+    }
+
+    /// Story DT1: a connection's terminal gets none of the vault's secrets; a
+    /// plain terminal still gets them. The vault is the test's cache (never the
+    /// keychain) and the folders are temp ones (never real app data or ~/.ssh).
+    #[test]
+    fn dt1_connection_gets_no_vault() {
+        use crate::devtools::tests::{fake_program, scratch, ssh};
+        use crate::ptysink::testing::{wait_for, Window};
+        use tauri::Manager;
+        const PROBE: (&str, &str) = ("ADE_DT1_VAULT_PROBE", "vault-secret-dt1");
+        crate::vault::set_cache_for_test([(PROBE.0.to_string(), PROBE.1.to_string())].into());
+        let dir = scratch("no-vault");
+        let app = tauri::test::mock_builder().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
+        app.manage(crate::devtools::Places { app_dir: dir.clone(), home: dir.clone(), shell: "/bin/sh".into() });
+        let conn = crate::devtools::save_in(&dir, ssh("web1")).unwrap();
+
+        let (launched, env) = crate::devtools::launch(app.handle(), &conn.id).unwrap();
+        assert_eq!(env, vec![], "launch adds no variable");
+        let (program, env) = program_and_env(app.handle(), Some(conn.id.clone())).unwrap();
+        assert_eq!(program, launched, "a connection runs what launch gives");
+        assert_eq!(env, vec![], "a connection gets no vault variable");
+        let (_, plain) = program_and_env(app.handle(), None).unwrap();
+        assert!(plain.contains(&(PROBE.0.into(), PROBE.1.into())), "a plain terminal still gets the vault");
+
+        // Through create_pty_core, a fake ssh prints its environment. It runs by
+        // absolute path and not under `-l`, so the real ssh never can.
+        let fake = fake_program(&dir, "ssh", "env; echo env-printed");
+        let mut args = program.1.clone();
+        assert_eq!(args.remove(0), "-l");
+        assert_eq!(args[2], "ssh");
+        args[2] = fake.to_string_lossy().into_owned();
+        let seen = |vault: Vec<(String, String)>| {
+            let manager = PtyManager::new();
+            let agent = crate::agent_status::AgentStatus::start(Err("helper missing".into()));
+            let window = Window::new();
+            let shell = ("/bin/sh".to_string(), args.clone());
+            let new = NewPty { rows: 24, cols: 200, cwd: None, request_id: None, owner: "main", shell, vault };
+            create_pty_core(&manager, &agent, new, window.out()).unwrap();
+            wait_for("the fake ssh to exit", || window.exited());
+            window.text()
+        };
+        let connection = seen(env);
+        assert!(connection.contains("env-printed"), "{connection}");
+        assert!(!connection.contains(PROBE.0) && !connection.contains(PROBE.1), "{connection}");
+        let plain = seen(plain);
+        assert!(plain.contains(&format!("{}={}", PROBE.0, PROBE.1)), "{plain}");
     }
 }
 
