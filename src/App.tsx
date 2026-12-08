@@ -123,7 +123,8 @@ export default function App() {
     applyThemeToDOM(useSettingsStore.getState().getActiveTheme());
     loadSession();
     startTerminalOpen();
-    // Story AW1: after the tabs are restored, so a restored "ade web" tab counts.
+    // Story AW1: after the tabs are restored, so the ade web tab opens last,
+    // behind the restored active tab.
     void startAdeWebOnLaunch();
   }, []);
 

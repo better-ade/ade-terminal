@@ -79,7 +79,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke, Channel: class { onme
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.0.0" }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: async () => {} }));
 
-import { useTerminal, destroyInstance, stopIdlePolling, createSubTerminalInstance } from "../useTerminal";
+import { useTerminal, destroyInstance, stopIdlePolling, createSubTerminalInstance, createBehindInstance } from "../useTerminal";
 import { handleOpenMessage } from "../../lib/terminalOpen";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useTabStore, ownViewOnly, findAllPanes, type Tab } from "../../stores/tabStore";
@@ -215,5 +215,46 @@ describe("the size", () => {
     h.starts[0](15);
     await act(async () => { await handled; });
     expect(callsOf("resize_pty")).toEqual([]);
+  });
+});
+
+describe("aw1_keeps_focus: a tab opened behind gets its shell at once", () => {
+  /** Tab c, opened behind: in the store, never mounted. */
+  const behind = () => {
+    const c: Tab = { id: "c", name: "ade web", adeWeb: true, ...ownViewOnly({ type: "pane", pane: { id: "c1", ptyId: null } }, "c1") };
+    useTabStore.setState((s) => ({ tabs: [...s.tabs, c] }));
+  };
+  const ptyOf = (paneId: string) => useTabStore.getState().tabs.flatMap((t) => findAllPanes(t.views[t.viewOrder[0]].root)).find((p) => p.id === paneId)?.ptyId;
+
+  it("aw1_keeps_focus: one create_pty, in its folder at the given size, with no ade open request", async () => {
+    behind();
+    const made = createBehindInstance("c1", useTabStore.getState().setPtyId, { cwd: "/Users/me", size: { cols: 132, rows: 43 } });
+    expect(callsOf("create_pty")).toEqual([expect.objectContaining({ cwd: "/Users/me", cols: 132, rows: 43, requestId: null })]);
+    h.starts[0](21);
+    await act(async () => { await made; });
+    expect(ptyOf("c1")).toBe(21);
+    expect(useTabStore.getState().activeTabId).toBe("b");
+  });
+
+  it("aw1_keeps_focus: shown while its shell starts, the tab keeps that one PTY and resizes it", async () => {
+    behind();
+    const made = createBehindInstance("c1", useTabStore.getState().setPtyId, { cwd: "/Users/me", size: { cols: 80, rows: 24 } });
+    render(<Pane id="c1" />);
+    await settle();
+    h.starts[0](22);
+    await act(async () => { await made; });
+    await settle();
+    expect(callsOf("create_pty")).toHaveLength(1);
+    expect(callsOf("resize_pty")).toEqual([{ id: 22, rows: 40, cols: 120 }]);
+  });
+
+  it("aw1_keeps_focus: a pane with a terminal already, or no longer in a tab, gets none", async () => {
+    behind();
+    render(<Pane id="c1" />);
+    await settle();
+    h.calls.length = 0;
+    await expect(createBehindInstance("c1", () => {}, { cwd: null, size: { cols: 80, rows: 24 } })).resolves.toBeNull();
+    await expect(createBehindInstance("gone", () => {}, { cwd: null, size: { cols: 80, rows: 24 } })).resolves.toBeNull();
+    expect(callsOf("create_pty")).toEqual([]);
   });
 });

@@ -101,9 +101,23 @@ export interface Tab {
   previewReveal?: PreviewReveal | null;
   /** Accent chosen from the tab's context menu. */
   color?: string;
+  /**
+   * The tab ADE opens at launch to run ade web (story AW1): never saved, so
+   * each launch opens a fresh one. Set only through addTab's `adeWeb`; a tab
+   * merely named "ade web" is an ordinary tab.
+   */
+  adeWeb?: boolean;
   views: Record<string, View>;
   viewOrder: string[];
   shownView: string;
+}
+
+/** How addTab opens a terminal tab. */
+export interface NewTabOptions {
+  /** False: open it last, behind; the active tab stays. Default true. */
+  focus?: boolean;
+  /** Mark it as the ade web tab (`Tab.adeWeb`, story AW1). */
+  adeWeb?: boolean;
 }
 
 /** The view fields of a tab whose only view is its own, holding `root`. */
@@ -201,8 +215,8 @@ interface TabStore {
   /** Most recently closed terminal tabs, newest last. */
   closedTabs: ClosedTab[];
 
-  /** Opens a terminal tab; returns its id. */
-  addTab: (name?: string, initialCwd?: string) => string;
+  /** Opens a terminal tab, active unless `opts.focus` is false; returns its id. */
+  addTab: (name?: string, initialCwd?: string, opts?: NewTabOptions) => string;
   addBrowserTab: (url?: string) => string;
   addFleetTab: () => string;
   addContractsTab: (root: string) => string;
@@ -413,10 +427,10 @@ export const useTabStore = create<TabStore>((set, get) => {
   const initialPane = createNewTabPane();
   const initialTabId = newTabId();
 
-  /** Append a tab and activate it. Non-terminal tabs carry a placeholder pane. */
-  const openTab = (fields: Omit<Tab, "id" | "views" | "viewOrder" | "shownView">, pane = createDefaultPane()): string => {
+  /** Append a tab and activate it, unless `focus` is false. Non-terminal tabs carry a placeholder pane. */
+  const openTab = (fields: Omit<Tab, "id" | "views" | "viewOrder" | "shownView">, pane = createDefaultPane(), focus = true): string => {
     const tab: Tab = { ...fields, id: newTabId(), ...ownViewOnly({ type: "pane", pane }, pane.id) };
-    set((s) => ({ tabs: [...s.tabs, tab], activeTabId: tab.id }));
+    set((s) => ({ tabs: [...s.tabs, tab], ...(focus ? { activeTabId: tab.id } : {}) }));
     return tab.id;
   };
 
@@ -450,7 +464,8 @@ export const useTabStore = create<TabStore>((set, get) => {
     activeTabId: initialTabId,
     closedTabs: [],
 
-    addTab: (name, initialCwd) => openTab({ name: name || "Terminal" }, createNewTabPane(initialCwd)),
+    addTab: (name, initialCwd, opts) =>
+      openTab({ name: name || "Terminal", ...(opts?.adeWeb ? { adeWeb: true } : {}) }, createNewTabPane(initialCwd), opts?.focus ?? true),
 
     addBrowserTab: (url) =>
       openTab({ name: "Browser", type: "browser", browserUrl: url || "http://localhost:3000" }),
@@ -817,6 +832,8 @@ async function saveSession(): Promise<void> {
 
   const savedTabs: SavedTab[] = [];
   for (const tab of state.tabs) {
+    // Story AW1: the ade web tab is never saved; each launch opens a fresh one.
+    if (tab.adeWeb) continue;
     if (tab.type && tab.type !== "terminal") {
       // Non-terminal tabs have no shell to capture: save what reopens them.
       savedTabs.push({

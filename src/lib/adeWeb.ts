@@ -5,7 +5,7 @@ import { runInNewTab } from "./terminalCommands";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useTabStore } from "../stores/tabStore";
 
-/** The tab ade web runs in (story AW1). One at a time: a tab of this name is it. */
+/** The name of the tab ade web runs in (story AW1). The tab is known by its mark, `Tab.adeWeb`. */
 export const ADE_WEB_TAB = "ade web";
 
 /** What the tab says before ade web runs (story AW1). */
@@ -35,13 +35,16 @@ async function adeInstalled(): Promise<boolean> {
   }
 }
 
-const adeWebTabOpen = () => useTabStore.getState().tabs.some((t) => t.name === ADE_WEB_TAB);
+/** Whether this run's ade web tab is open: the marked one, whatever a tab is named. */
+const adeWebTabOpen = () => useTabStore.getState().tabs.some((t) => t.adeWeb);
 
 /**
  * At launch, after the tabs are restored (story AW1): with `startAdeWeb` on,
- * ade installed and no "ade web" tab open, open one in the home folder and run
- * `ADE_WEB_COMMAND` there. The tab check is made again just before opening,
- * so two calls at once open one tab. Never rejects.
+ * ade installed and no ade web tab open, open one in the home folder, last and
+ * behind the active tab, and run `ADE_WEB_COMMAND` there. The tab is marked
+ * (`Tab.adeWeb`) and never saved, so each launch opens a fresh one. The tab
+ * check is made again just before opening, so two calls at once open one tab.
+ * Never rejects.
  */
 export async function startAdeWebOnLaunch(): Promise<void> {
   if (!useSettingsStore.getState().startAdeWeb || adeWebTabOpen()) return;
@@ -50,7 +53,7 @@ export async function startAdeWebOnLaunch(): Promise<void> {
   const home = await homeDir().catch(() => null);
   if (!useSettingsStore.getState().startAdeWeb || adeWebTabOpen()) return;
   try {
-    await runInNewTab(ADE_WEB_TAB, home || undefined, ADE_WEB_COMMAND);
+    await runInNewTab(ADE_WEB_TAB, home || undefined, ADE_WEB_COMMAND, { focus: false, adeWeb: true });
   } catch (e) {
     console.error("ade web tab failed", e);
   }

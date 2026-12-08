@@ -37,8 +37,12 @@ address, else nothing and exit 1.
 +  startAdeWeb: boolean;          // default true
 ```
 - At launch, after the tabs are restored: if `startAdeWeb` is on, `ade` is installed (`check_command_exists`), and no
-  tab named "ade web" is open, open one with `runInNewTab("ade web", <home>, "ade web --print-link || ade web --no-open")`.
+  ade web tab is open, open one with `runInNewTab("ade web", <home>, "ade web --print-link || ade web --no-open")`.
   That shows the running page's address, or starts one and prints its link and code. Nothing is opened in a browser.
+- Every launch (coordinator, 2026-12-08, after the build: a restored tab is only a shell, so the first build started
+  ade web on the first launch only). The tab is marked (`Tab.adeWeb: true`) and `saveSession` leaves it out, so the
+  next launch opens a fresh one. A user's own tab that happens to be named "ade web" is an ordinary tab. The tab
+  opens behind: the tab that was active after the restore stays active.
 - The tab's first lines explain it: open the link, type the code it shows; stop with Ctrl-C here or `ade web --stop`;
   turn it off in Settings. The command prints them with `printf` before it runs ade web.
 - Settings: a switch, "Start ade web when Better Terminal opens", on by default.
@@ -49,9 +53,12 @@ address, else nothing and exit 1.
 1. `aw1_default_on`: a fresh settings store has `startAdeWeb === true`. A stored `false` stays false.
 2. `aw1_starts_tab`: at launch, with ade installed and the setting on, one tab named "ade web" is opened via
    `runInNewTab` with the command above, in the home folder.
-3. `aw1_no_second_tab`: with a tab named "ade web" already open (restored), no second one is opened.
+3. `aw1_fresh_each_launch`: the marked tab is left out of the saved session, and the next launch opens a fresh one
+   that runs ade web. A user's own tab named "ade web" is saved as before. Two calls in one run open one tab.
 4. `aw1_off_or_missing`: with the setting off, or `check_command_exists("ade")` rejecting, no tab is opened.
 5. `aw1_instructions`: the command starts with the printed lines (link, code, Ctrl-C or `ade web --stop`, Settings).
 6. `aw1_settings_switch`: the Settings switch flips `startAdeWeb`.
 7. `aw1_welcome_line`: the start screen shows the ade web line.
 8. The existing Welcome, Settings and tab-restore tests pass unchanged.
+9. `aw1_keeps_focus`: after the launch, the tab that was active after the restore is still active, and the ade web
+   tab is last in the tab bar.
