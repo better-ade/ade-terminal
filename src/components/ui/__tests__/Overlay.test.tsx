@@ -20,6 +20,18 @@ describe("Overlay", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("ct18_second_click_stays: a double click's second click on the backdrop does not close it", () => {
+    const onClose = vi.fn();
+    render(<Overlay onClose={onClose}><p>Body</p></Overlay>);
+    const backdrop = screen.getByTestId("overlay-backdrop");
+    fireEvent.mouseDown(backdrop, { detail: 2 });
+    fireEvent.click(backdrop, { detail: 2 });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.mouseDown(backdrop, { detail: 1 });
+    fireEvent.click(backdrop, { detail: 1 });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("does not close when the content is clicked", () => {
     const onClose = vi.fn();
     render(<Overlay onClose={onClose}><p>Body</p></Overlay>);
