@@ -48,6 +48,8 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
 - **Auto-open:** an agent start opens the trail when `trailPanel` is unset or `"dismissed"` (never over `"closed"`).
   Signals: the agent picker's launch (`noteAgentLaunch(paneId)`), and, with Agent status on, a PTY joining
   `agentStatusStore.byPty` (`watchTrailAutoOpen`, mounted by App's `useAutoOpenTrail()`).
+  An agent start also marks the terminal tab (`paneMetaStore.agentTabs`, `markAgentTab`; never saved), whatever its
+  `trailPanel`, and the tab bar shows the mascot (`AgentMascot`) for it in the chevron's place (story MT1).
 - **Folder:** `resolveTrailFolder(tabId, paneId)` reads the pane's cwd fresh (`getPtyCwd`) and runs `trailFolder`; one
   resolve in flight per tab. A resolved folder stays; refused or failed is retried on the next agent start or show.
   Refused shows "Code trail is off for this folder" and never calls `trail_open`.

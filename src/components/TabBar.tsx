@@ -8,6 +8,7 @@ import { usePaneCwd, baseName } from "../stores/paneMetaStore";
 import { DEFAULT_NAME, TAB_COLORS, groupRuns, projectColor, tabCwd, tabLabel, tabProject } from "../lib/tabDisplay";
 import { runningSubTerminals } from "../hooks/useGuardedClose";
 import AgentDot from "./AgentDot";
+import AgentMascot from "./AgentMascot";
 import { revealLabel, revealPath, tabRevealPath } from "../lib/reveal";
 import { requestCloseAll as closeAll, requestRestartTabs as restartTabs } from "../lib/restartTerminals";
 
@@ -34,7 +35,7 @@ interface MenuItem {
 export default function TabBar() {
   const { tabs, activeTabId, setActiveTab, addTab, addView, renameTab, reorderTabs, setTabColor, sortTabsBy, reopenClosedTab, closedTabs } =
     useTabStore();
-  const { cwds, projects, attention, collapsedGroups, toggleGroup, clearAttention } = usePaneCwd();
+  const { cwds, projects, attention, agentTabs, collapsedGroups, toggleGroup, clearAttention } = usePaneCwd();
   const stripRef = useRef<HTMLDivElement>(null);
 
   // Looking at a tab clears its "finished while you were away" dot.
@@ -275,6 +276,8 @@ export default function TabBar() {
                 <path d="M4 1.5H10L13.5 5V13.5C13.5 14.05 13.05 14.5 12.5 14.5H4C3.45 14.5 3 14.05 3 13.5V2.5C3 1.95 3.45 1.5 4 1.5Z" />
                 <path d="M10 1.5V5H13.5" />
               </svg>
+            ) : agentTabs[tab.id] ? (
+              <AgentMascot dim={!isActive} />
             ) : (
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" style={{ opacity: isActive ? 0.9 : 0.4, flexShrink: 0 }}>
                 <path d="M5.5 4L9.5 8L5.5 12" stroke={isActive && activeTabs.has(tab.id) ? "#3fb950" : isActive ? "var(--accent)" : "currentColor"} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>

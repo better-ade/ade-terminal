@@ -361,6 +361,8 @@ interface Settings {
   askOnNewTab: boolean;
   /** Print the ADE logo and version at the top of a new terminal. */
   showBanner: boolean;
+  /** Start ade web (the agents' dashboard) in its own tab when the app opens (AW1). */
+  startAdeWeb: boolean;
 }
 
 /** Warn when a Claude session's context passes `threshold` of its window. */
@@ -393,6 +395,7 @@ interface SettingsStore extends Settings {
   setAskOnNewTab: (ask: boolean) => void;
   setShowBanner: (show: boolean) => void;
   setGpuRendering: (on: boolean) => void;
+  setStartAdeWeb: (on: boolean) => void;
   getActiveTheme: () => ThemeColors;
 
   saveWorkspace: (name: string, tabs: { name: string; splits: "none" | "horizontal" | "vertical" }[]) => void;
@@ -425,6 +428,7 @@ const defaults: Settings = {
   gpuRendering: true,
   askOnNewTab: true,
   showBanner: true,
+  startAdeWeb: true,
 };
 
 /**
@@ -502,6 +506,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
     setAskOnNewTab: (askOnNewTab) => save({ askOnNewTab }),
     setShowBanner: (showBanner) => save({ showBanner }),
     setGpuRendering: (gpuRendering) => save({ gpuRendering }),
+    setStartAdeWeb: (startAdeWeb) => save({ startAdeWeb }),
 
     getActiveTheme: () => {
       const s = get();

@@ -11,12 +11,17 @@ import { useFleetStore } from "../stores/fleetStore";
 import { usePaneCwd } from "../stores/paneMetaStore";
 import { revealLabel, revealPath, tabRevealPath } from "../lib/reveal";
 import { requestCloseAll, requestRestartTabs } from "../lib/restartTerminals";
+import { invoke } from "@tauri-apps/api/core";
+import { ADE_COMMANDS } from "../lib/adeCommands";
+import { runInNewTab, sendToActiveTerminal } from "../lib/terminalCommands";
 
 interface PaletteItem {
   id: string;
   label: string;
   shortcut?: string;
   category: string;
+  /** More text the search matches: an ADE entry's command ("ade doctor"). */
+  keywords?: string;
   action: () => void;
 }
 
@@ -27,6 +32,7 @@ const CATEGORY_COLORS: Record<string, string> = {
   Themes: "#d29922",
   Recording: "#ff7b72",
   Contracts: "#f0883e",
+  ADE: "#39c5cf",
 };
 
 // One import for every caller: two imports of the terminal module in flight
@@ -54,6 +60,13 @@ export default function CommandPalette({ onClose, onToggleScratchpad, onOpenAgen
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const { tabs, activeTabId, addTab, setActiveTab } = useTabStore();
+  // The ADE entries show only when ade is installed (story AP1).
+  const [adeFound, setAdeFound] = useState(false);
+  useEffect(() => {
+    let live = true;
+    invoke("check_command_exists", { command: "ade" }).then(() => { if (live) setAdeFound(true); }, () => {});
+    return () => { live = false; };
+  }, []);
 
   const items = useMemo<PaletteItem[]>(() => {
     const activeTab = tabs.find((t) => t.id === activeTabId);
@@ -186,8 +199,33 @@ export default function CommandPalette({ onClose, onToggleScratchpad, onOpenAgen
       });
     });
 
+    // A view runs in a new tab in the active pane's folder; anything else is
+    // typed on the active terminal's prompt, without Enter (src/lib/adeCommands.ts).
+    if (adeFound) {
+      const paneId = activeTab ? shownView(activeTab).activePaneId : null;
+      for (const { command, label, kind } of ADE_COMMANDS) {
+        actions.push({
+          id: `ade-${command}`,
+          label,
+          category: "ADE",
+          keywords: command,
+          action: () => {
+            onClose();
+            if (kind === "type") {
+              void sendToActiveTerminal(`${command} `, false).catch((e) => console.error("ade type failed", e));
+              return;
+            }
+            void (async () => {
+              const cwd = paneId ? await (await terminalModule()).getPtyCwd(paneId) : null;
+              await runInNewTab(command, cwd ?? undefined, command);
+            })().catch((e) => console.error("ade run failed", e));
+          },
+        });
+      }
+    }
+
     return actions;
-  }, [tabs, activeTabId, addTab, setActiveTab, onClose, onToggleScratchpad, onOpenAgentPicker, onTogglePreview, onToggleFileBrowser, onOpenRecordings]);
+  }, [tabs, activeTabId, addTab, setActiveTab, onClose, onToggleScratchpad, onOpenAgentPicker, onTogglePreview, onToggleFileBrowser, onOpenRecordings, adeFound]);
 
   const filtered = useMemo(() => {
     if (!query) return items;
@@ -195,7 +233,8 @@ export default function CommandPalette({ onClose, onToggleScratchpad, onOpenAgen
     return items.filter(item =>
       item.label.toLowerCase().includes(q) ||
       item.category.toLowerCase().includes(q) ||
-      (item.shortcut?.toLowerCase().includes(q))
+      (item.shortcut?.toLowerCase().includes(q)) ||
+      (item.keywords?.toLowerCase().includes(q))
     );
   }, [items, query]);
 
