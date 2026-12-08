@@ -19,6 +19,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { useTabStore, allTabPanes, type Tab } from "../stores/tabStore";
 import { useAgentStatusStore } from "../stores/agentStatusStore";
+import { usePaneCwd } from "../stores/paneMetaStore";
 import { tabFolderPaneId } from "./tabDisplay";
 import { trailFolder } from "./newTab";
 
@@ -211,6 +212,7 @@ function agentStarted(tabId: string, paneId: string): void {
   const store = useTabStore.getState();
   const tab = store.tabs.find((t) => t.id === tabId);
   if (!isTerminalTab(tab)) return;
+  usePaneCwd.getState().markAgentTab(tabId); // story MT1: the tab shows the mascot
   if (tab.trailPanel === undefined || tab.trailPanel === "dismissed") store.setTrailPanel(tabId, "open");
   if (!tab.trailFolder) void resolveTrailFolder(tabId, paneId);
 }
