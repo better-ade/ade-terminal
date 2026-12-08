@@ -54,7 +54,7 @@ import { OPEN_CODE_TRAIL_EVENT } from "../../../lib/codeTrailOpen";
 import { useTabStore, saveSession, loadSession } from "../../../stores/tabStore";
 import type { ChangedFile, Changes } from "../../../lib/changes";
 import type { RelatedRepos } from "../../../lib/relatedRepos";
-import { repoItem } from "./tree";
+import { repoItem, dismissPop } from "./tree";
 
 const REPO = resolve(__dirname, "../../../..");
 const calls = (cmd: string) => vi.mocked(invoke).mock.calls.filter((c) => c[0] === cmd);
@@ -193,6 +193,7 @@ describe("ct_repo_sections", () => {
     render(<CodeTrailTab tabId="t1" folder="/hub" />);
     const api = await section("api");
     fireEvent.click(await within(api).findByText("a.rs"));
+    await dismissPop();
     await waitFor(() => expect(calls("trail_read")).toEqual([["trail_read", { tabId: "t1", root: "/code/api", path: "src/a.rs" }]]));
     await findMountedEditor();
     expect(stub.editors).toHaveLength(1);
@@ -204,6 +205,7 @@ describe("ct_repo_sections", () => {
     render(<CodeTrailTab tabId="t-opened" folder="/hub" />);
     const api = await section("api");
     fireEvent.click(await within(api).findByText("a.rs"));
+    await dismissPop();
     // Committed meanwhile: no longer a change, so it moves to Opened.
     status["/code/api"] = { ...status["/code/api"], files: [changed("src/b.rs", 1, 3)] };
     h.watches["/code/api"].onmessage?.({ type: "changed", path: "/code/api/src/a.rs" });

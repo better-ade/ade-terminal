@@ -35,7 +35,7 @@ vi.mock("../../../hooks/useTerminal", () => ({
 Element.prototype.scrollIntoView = vi.fn();
 
 import { invoke } from "@tauri-apps/api/core";
-import { stub, findMountedEditor } from "../../editor/__tests__/monacoStub";
+import { stub } from "../../editor/__tests__/monacoStub";
 import CodeTrailTab from "../CodeTrailTab";
 import { useTabStore } from "../../../stores/tabStore";
 import { IS_MAC, shortcutLabel } from "../../../lib/shortcuts";
@@ -85,12 +85,10 @@ const row = async () => {
   return within(api).findByRole("treeitem", { name: /a\.rs/ });
 };
 
-/** Picks a.rs in the trail, then uses the trail's open action. */
+/** Picks a.rs in the trail: since CT14 the click pops it out at once. */
 async function openDialog() {
   render(<CodeTrailTab tabId="t1" folder="/hub" />);
   fireEvent.click(await row());
-  await findMountedEditor();
-  fireEvent.click(await screen.findByRole("button", { name: "Pop out" }));
   return screen.findByRole("dialog");
 }
 
@@ -108,15 +106,7 @@ describe("ct8_opens_dialog", () => {
     expect(useTabStore.getState().tabs).toHaveLength(tabsBefore);
     expect(useTabStore.getState().tabs.some((t) => t.type === "editor")).toBe(false);
   });
-
-  it("ct8_opens_dialog: a single click on a row still only selects it", async () => {
-    render(<CodeTrailTab tabId="t1" folder="/hub" />);
-    const r = await row();
-    fireEvent.click(r);
-    await findMountedEditor();
-    expect(r.getAttribute("aria-current")).toBe("true");
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
+  // CT14: a click on a row now pops the file out (CodeTrailPopOnClick.test.tsx), so the CT8 "click only selects" case is gone.
 });
 
 describe("ct8_close_returns_focus", () => {
