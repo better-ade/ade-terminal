@@ -80,7 +80,8 @@ describe("code in the side panel", () => {
   it("shows source files in a read-only editor", async () => {
     h.handlers.read_text_head = async () => head("export const a = 1;\n");
     openInPanel("/r/src/App.tsx");
-    const { container } = render(<PreviewPanel onClose={vi.fn()} />);
+    // Story PO1: the panel pops out into a portal on document.body.
+    const { baseElement: container } = render(<PreviewPanel onClose={vi.fn()} />);
     await findMountedEditor();
     // The open, and the re-read once the watch is armed (3-AC8d).
     const call = ["read_text_head", { path: "/r/src/App.tsx", maxBytes: 2097152 }];
@@ -156,7 +157,7 @@ describe("code in the side panel", () => {
 
   it("each kind gets its viewer", async () => {
     h.handlers.read_file = async ({ path }) => (String(path).endsWith(".md") ? "# Hello" : "<p>page</p>");
-    const { container } = render(<PreviewPanel onClose={vi.fn()} />);
+    const { baseElement: container } = render(<PreviewPanel onClose={vi.fn()} />);
 
     for (const p of ["/r/doc.pdf", "/r/spec.docx", "/r/shot.png"]) {
       openInPanel(p);
@@ -223,7 +224,7 @@ describe("code in the side panel", () => {
     h.handlers.read_file = async () => `# v${version}`;
     h.handlers.watch_file = async () => 7;
     openInPanel("/r/docs/plan.md");
-    const { container } = render(<PreviewPanel onClose={vi.fn()} />);
+    const { baseElement: container } = render(<PreviewPanel onClose={vi.fn()} />);
     await waitFor(() => expect(container.querySelector("h1")?.textContent).toBe("v1"));
     expect(calls("watch_file")).toHaveLength(1);
     version = 2;
@@ -366,7 +367,7 @@ describe("go to line from path:line", () => {
 
   it("rendered views ignore the line", async () => {
     h.handlers.read_file = async ({ path }) => (String(path).endsWith(".md") ? "# Hello" : "<p>page</p>");
-    const { container } = render(<PreviewPanel onClose={vi.fn()} />);
+    const { baseElement: container } = render(<PreviewPanel onClose={vi.fn()} />);
     openAt("/r/plan.md", 10);
     await waitFor(() => expect(container.querySelector("h1")?.textContent).toBe("Hello"));
     openAt("/r/page.html", 10, 2);

@@ -219,8 +219,9 @@ export default function App() {
   const toggleShortcuts = useCallback(() => setShortcutsOpen((prev) => !prev), []);
   const toggleTabSwitcher = useCallback(() => setSwitcherOpen((prev) => !prev), []);
   const toggleContracts = useCallback(() => setContractsOpen((prev) => !prev), []);
-  // Story CT7 (ADR 0033): Changes, Preview and Artifact open one at a time,
-  // in useRightPanelStore; any of them hides the active tab's Code trail.
+  // Story CT7 (ADR 0033): Changes and Artifact open one at a time, in
+  // useRightPanelStore; either hides the active tab's Code trail. Preview
+  // pops out over the window and leaves them be (story PO1).
   const changesOpen = useRightPanelStore((s) => s.changes);
   const toggleChanges = useCallback(() => togglePanel("changes"), []);
   // Story AV1: the Artifact panel, opened by a claude.ai artifact link.
@@ -411,6 +412,7 @@ export default function App() {
         </div>
         {/* The active terminal tab's Code trail, or its empty message (story CT7). */}
         <RightPanelFrame zoomed={zoomedPane} />
+        {/* Preview pops out over the window (story PO1): portalled, it takes none of this row. */}
         {previewOpen && (
           <Suspense fallback={null}>
             <PreviewPanel

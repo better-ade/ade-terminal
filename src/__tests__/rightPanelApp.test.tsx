@@ -136,12 +136,12 @@ describe("ct7_toggle_replaces_tab (App)", () => {
 });
 
 describe("ct7_one_panel_at_a_time (App)", () => {
-  it("ct7_one_panel_at_a_time: a file link (the open-preview event) opens Preview and closes Changes", async () => {
+  it("ct7_one_panel_at_a_time: a file link (the open-preview event) pops Preview out over Changes, which stays open (story PO1)", async () => {
     await mountApp();
     act(() => openExclusive("changes"));
     expect(panels().changes).toBe(true);
     act(() => { window.dispatchEvent(new CustomEvent("open-preview", { detail: { path: "/p/app/a.ts" } })); });
-    expect(panels().changes).toBe(false);
+    expect(panels().changes).toBe(true);
     expect(panels().preview).toBe(true);
     expect(panels().focusRequest).toBe(0);
     expect(trailFrame()).toBeNull();

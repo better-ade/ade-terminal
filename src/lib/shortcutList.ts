@@ -54,7 +54,7 @@ export const SHORTCUT_GROUPS: { group: string; items: ShortcutItem[] }[] = [
       { keys: L("shortcuts"), action: "Keyboard shortcuts", short: "Shortcuts" },
       { keys: L("palette"), action: "Command palette", short: "Commands" },
       { keys: L("fileBrowser"), action: "File browser", short: "Files" },
-      { keys: L("preview"), action: "Preview panel", short: "Preview" },
+      { keys: L("preview"), action: "Preview", short: "Preview" },
       { keys: L("changes"), action: "Changes panel", short: "Changes" },
       { keys: L("toggleCodeTrail"), action: "Code trail", short: "Trail" },
       { keys: L("contracts"), action: "Contracts panel", short: "Contracts" },

@@ -23,6 +23,7 @@ import { stub } from "../editor/__tests__/monacoStub";
 import PreviewPanel from "../PreviewPanel";
 import { useTabStore } from "../../stores/tabStore";
 import { useKeybindings } from "../../hooks/useKeybindings";
+import { useRightPanelStore, closePreview } from "../../lib/rightPanel";
 
 const head = (text: string) => ({ text, size: text.length, truncated: false, binary: false, lossy: false });
 const tick = () => act(() => new Promise<void>((r) => setTimeout(r, 0)));
@@ -34,7 +35,8 @@ function openInPanel(path: string) {
   });
 }
 
-const panelRoot = () => screen.getByRole("complementary", { name: "Preview" });
+// Story PO1: the panel pops out, a dialog named by its file (or "Preview").
+const panelRoot = () => screen.getByRole("dialog");
 const bodyRegion = () => panelRoot().querySelector<HTMLElement>('[tabindex="-1"]');
 
 let term: HTMLTextAreaElement;
@@ -59,9 +61,9 @@ beforeEach(() => {
 afterEach(() => { term.remove(); outside.remove(); });
 
 describe("keyboard and the side panel", () => {
-  it("is a labelled complementary region", () => {
+  it("is a labelled dialog", () => {
     render(<PreviewPanel onClose={vi.fn()} />);
-    expect(panelRoot()).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Preview" })).toBe(panelRoot());
     expect(bodyRegion()).not.toBeNull();
   });
 
@@ -160,7 +162,8 @@ describe("keyboard and the side panel", () => {
     await waitFor(() => expect(stub.editors).toHaveLength(1));
     await tick();
     expect(stub.editors[0].focusCount).toBe(0);
-    expect(document.activeElement).toBe(outside);
+    // Story PO1: a modal pop-out holds focus itself, never in the editor.
+    expect(panelRoot().contains(document.activeElement)).toBe(true);
   });
 
   it("Esc returns to the terminal", () => {
@@ -176,7 +179,9 @@ describe("keyboard and the side panel", () => {
       });
       return null;
     }
-    render(<><Keys /><PreviewPanel onClose={vi.fn()} /></>);
+    // Story PO1: the pop-out's Esc closes it (as App's onClose does).
+    useRightPanelStore.setState({ preview: true });
+    render(<><Keys /><PreviewPanel onClose={closePreview} /></>);
     const body = bodyRegion() as HTMLElement;
     body.focus();
     expect(document.activeElement).toBe(body);

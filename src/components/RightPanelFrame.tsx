@@ -28,14 +28,14 @@ export const EMPTY_TRAIL_MESSAGE = emptyTrailMessage();
  * Story CT7: the right-hand frame of a terminal tab, holding its Code trail
  * or, for a tab whose panel was never opened, the empty message. Small and
  * eager; shows only when `rightSideView` says "trail" or "empty" (no
- * Changes, Preview or Artifact open, a terminal tab, no zoomed pane).
+ * Changes or Artifact open, a terminal tab, no zoomed pane). Preview pops
+ * out over the window (story PO1) and never hides it.
  */
 export default function RightPanelFrame({ zoomed }: { zoomed: boolean }) {
   const tab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
   const changes = useRightPanelStore((s) => s.changes);
-  const preview = useRightPanelStore((s) => s.preview);
   const artifact = useRightPanelStore((s) => s.artifact);
-  const view = rightSideView(tab, { changes, preview, artifact }, zoomed);
+  const view = rightSideView(tab, { changes, artifact }, zoomed);
   const { width, onDragStart } = useDragWidth(TRAIL_FRAME_MIN_WIDTH, 4000, 480, {
     storageKey: TRAIL_PANEL_WIDTH_KEY,
     initialFraction: 0.4,

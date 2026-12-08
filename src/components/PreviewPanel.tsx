@@ -1,11 +1,10 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from "react";
-import { shortcutLabel } from "../lib/shortcuts";
-import { useDragWidth } from "../hooks/useDragWidth";
 import { invoke } from "@tauri-apps/api/core";
 import { arm, closeFollow, isNotFound, newFollow, readNotFound, readSucceeded, type Follow, type WatchState } from "../lib/followFile";
 import MarkdownView from "./viewer/MarkdownView";
 import BinaryView from "./viewer/BinaryView";
 import { Status } from "./viewer/shared";
+import PopupDialog from "./ui/PopupDialog";
 import { isBinaryKind, viewerKind, type ViewerKind } from "../lib/viewerKind";
 import { PANEL_TEXT_MAX_BYTES, type TextHead } from "../lib/textHead";
 import { useTabStore } from "../stores/tabStore";
@@ -36,13 +35,21 @@ interface Loaded {
 interface PreviewPanelProps {
   onClose: () => void;
   /**
-   * Bumped by App only when ⌘⇧B (or the palette) opens the panel. A new value
-   * is served once: the editor of a code file once it has mounted, else the
-   * panel's body. Opening a file never moves focus.
+   * Bumped by App only when ⌘⇧B (or the palette) opens the pop-out. A new
+   * value is served once: the editor of a code file once it has mounted, the
+   * path field when there is no file, else the pop-out's body. Opening a file
+   * never moves focus into the editor.
    */
   focusRequest?: number;
 }
 
+/**
+ * Preview, popped out over the window (story PO1) in the PopupDialog Code
+ * trail's pop-out uses: the title is the file's name (its full path as the
+ * tooltip), the header holds LIVE/STATIC, Refresh and Open in a tab, and the
+ * footer stays at the dialog's foot. Esc, ✕ or a click on the backdrop close
+ * it (`onClose`).
+ */
 export default function PreviewPanel({ onClose, focusRequest = 0 }: PreviewPanelProps) {
   /**
    * The document belongs to the tab, not to this component. That is what makes
@@ -63,7 +70,6 @@ export default function PreviewPanel({ onClose, focusRequest = 0 }: PreviewPanel
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   /** Bumped to make BinaryView read its file again. */
   const [reloadKey, setReloadKey] = useState(0);
-  const { width, onDragStart } = useDragWidth(280, 900, 480);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const [watch, setWatch] = useState<WatchState | null>(null);
@@ -200,15 +206,19 @@ export default function PreviewPanel({ onClose, focusRequest = 0 }: PreviewPanel
     if (!wantsFocus) return;
     // A text file still loading: wait. One with an editor: CodeView focuses it.
     if (kind === "text" && (!current || editorTakesFocus)) return;
-    bodyRef.current?.focus();
+    // No file yet: the path field, to type one.
+    (filePath ? bodyRef.current : inputRef.current)?.focus();
     setFocusFor(null);
-  }, [wantsFocus, kind, current, editorTakesFocus]);
+  }, [wantsFocus, kind, current, editorTakesFocus, filePath]);
 
   const focusServed = useCallback(() => setFocusFor(null), []);
 
+  // Into an editor tab; the pop-out closes, its file stays the tab's preview.
   const openInTab = useCallback(() => {
-    if (filePath) useTabStore.getState().addEditorTab(filePath);
-  }, [filePath]);
+    if (!filePath) return;
+    useTabStore.getState().addEditorTab(filePath);
+    onClose();
+  }, [filePath, onClose]);
 
   // Follow the file live with watch_file while LIVE is on. A new path, the
   // toggle going off or the panel closing stops it: timers cleared, watch
@@ -236,127 +246,54 @@ export default function PreviewPanel({ onClose, focusRequest = 0 }: PreviewPanel
     openFile(inputPath);
   };
 
+  const name = filePath.split("/").pop() || filePath;
+  // A tab reads the whole file as UTF-8: as CodeView's own button, not for a
+  // text head that is truncated, lossy or binary, nor before it has loaded.
+  const head = kind === "text" ? current?.head : undefined;
+  const opensInTab = !!filePath && (kind !== "text" || (!!head && !head.truncated && !head.lossy && !head.binary));
+
   return (
-    <div
-      role="complementary"
-      aria-label="Preview"
-      style={{
-        width: `${width}px`,
-        height: "100%",
-        display: "flex",
-        flexDirection: "column",
-        backgroundColor: "var(--bg-secondary)",
-        borderLeft: "1px solid var(--border)",
-        position: "relative",
-        // Gives way, down to its minimum, before the terminal area does.
-        flexShrink: 1,
-        minWidth: 280,
-      }}
+    <PopupDialog
+      title={filePath ? <span title={filePath}>{name}</span> : "Preview"}
+      onClose={onClose}
+      actions={
+        <>
+          {kind && (
+            <span style={{
+              fontSize: "9px",
+              fontWeight: 700,
+              fontFamily: "monospace",
+              padding: "2px 6px",
+              borderRadius: "4px",
+              backgroundColor: BADGE[kind][1],
+              color: BADGE[kind][2],
+              flexShrink: 0,
+            }}>
+              {BADGE[kind][0]}
+            </span>
+          )}
+          <button
+            type="button"
+            className="ui-popup__btn"
+            onClick={() => setAutoRefresh(!autoRefresh)}
+            style={{ color: autoRefresh ? "var(--accent)" : "var(--text-muted)", fontFamily: "monospace" }}
+            title={autoRefresh ? "Auto-refresh ON" : "Auto-refresh OFF"}
+          >
+            {autoRefresh ? "LIVE" : "STATIC"}
+          </button>
+          <button type="button" className="ui-popup__btn" onClick={() => loadContent(filePath)} title="Refresh">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+              <path d="M2 8C2 4.68629 4.68629 2 8 2C10.0503 2 11.8567 3.0054 12.9282 4.5M14 8C14 11.3137 11.3137 14 8 14C5.9497 14 4.14329 12.9946 3.07178 11.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+              <path d="M13 2V5H10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+              <path d="M3 14V11H6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          </button>
+          {opensInTab && (
+            <button type="button" className="ui-popup__btn" onClick={openInTab}>Open in a tab</button>
+          )}
+        </>
+      }
     >
-      {/* Resize handle */}
-      <div
-        onMouseDown={onDragStart}
-        style={{
-          position: "absolute",
-          top: 0,
-          left: "-3px",
-          width: "6px",
-          height: "100%",
-          cursor: "col-resize",
-          zIndex: 10,
-        }}
-      />
-
-      {/* Header */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          padding: "8px 12px",
-          borderBottom: "1px solid var(--border)",
-          gap: "8px",
-          flexShrink: 0,
-        }}
-      >
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-          <rect x="1" y="2" width="14" height="12" rx="2" stroke="var(--accent)" strokeWidth="1.3"/>
-          <path d="M1 5H15" stroke="var(--accent)" strokeWidth="1.3"/>
-          <circle cx="3.5" cy="3.5" r="0.7" fill="#ef4444"/>
-          <circle cx="5.5" cy="3.5" r="0.7" fill="#eab308"/>
-          <circle cx="7.5" cy="3.5" r="0.7" fill="#22c55e"/>
-        </svg>
-        <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-primary)" }}>
-          Preview
-        </span>
-        {kind && (
-          <span style={{
-            fontSize: "9px",
-            fontWeight: 700,
-            fontFamily: "monospace",
-            padding: "2px 6px",
-            borderRadius: "4px",
-            backgroundColor: BADGE[kind][1],
-            color: BADGE[kind][2],
-          }}>
-            {BADGE[kind][0]}
-          </span>
-        )}
-        <div style={{ flex: 1 }} />
-        <button
-          onClick={() => setAutoRefresh(!autoRefresh)}
-          style={{
-            background: "none",
-            border: "1px solid var(--border)",
-            borderRadius: "var(--radius-sm)",
-            padding: "2px 6px",
-            fontSize: "10px",
-            cursor: "pointer",
-            color: autoRefresh ? "var(--accent)" : "var(--text-muted)",
-            fontFamily: "monospace",
-          }}
-          title={autoRefresh ? "Auto-refresh ON" : "Auto-refresh OFF"}
-        >
-          {autoRefresh ? "LIVE" : "STATIC"}
-        </button>
-        <button
-          onClick={() => loadContent(filePath)}
-          style={{
-            background: "none",
-            border: "none",
-            color: "var(--text-muted)",
-            cursor: "pointer",
-            padding: "2px",
-            borderRadius: "var(--radius-sm)",
-          }}
-          title="Refresh"
-        >
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
-            <path d="M2 8C2 4.68629 4.68629 2 8 2C10.0503 2 11.8567 3.0054 12.9282 4.5M14 8C14 11.3137 11.3137 14 8 14C5.9497 14 4.14329 12.9946 3.07178 11.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-            <path d="M13 2V5H10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-            <path d="M3 14V11H6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
-        </button>
-        <button
-          onClick={onClose}
-          title={`Close preview (${shortcutLabel("preview")})`}
-          aria-label="Close preview"
-          style={{
-            background: "none",
-            border: "none",
-            color: "var(--text-muted)",
-            cursor: "pointer",
-            padding: "2px",
-            borderRadius: "var(--radius-sm)",
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.color = "var(--text-primary)"; }}
-          onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-muted)"; }}
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-            <path d="M4 4L12 12M12 4L4 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-          </svg>
-        </button>
-      </div>
-
       {/* File path input */}
       <div style={{
         display: "flex",
@@ -408,8 +345,8 @@ export default function PreviewPanel({ onClose, focusRequest = 0 }: PreviewPanel
         </button>
       </div>
 
-      {/* Preview content */}
-      <div ref={bodyRef} tabIndex={-1} style={{ flex: 1, overflow: "auto", position: "relative", outline: "none" }}>
+      {/* Preview content; the marker finds the pop-out (PREVIEW_PANEL_SELECTOR). */}
+      <div ref={bodyRef} tabIndex={-1} data-preview-popout style={{ flex: 1, minHeight: 0, overflow: "auto", position: "relative", outline: "none" }}>
         {!filePath && (
           <div style={{
             display: "flex",
@@ -459,7 +396,7 @@ export default function PreviewPanel({ onClose, focusRequest = 0 }: PreviewPanel
         {deleted && <Status>Deleted on disk</Status>}
 
         {kind && current?.error && (
-          <Status>Can't open {filePath.split("/").pop() || filePath}: {current.error}</Status>
+          <Status>Can't open {name}: {current.error}</Status>
         )}
 
         {kind === "html" && current?.text !== undefined && (
@@ -520,7 +457,7 @@ export default function PreviewPanel({ onClose, focusRequest = 0 }: PreviewPanel
           flexShrink: 0,
         }}>
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
-            {filePath.split("/").pop()}
+            {name}
           </span>
           {showsLive && (
             <span style={{ color: "var(--accent)", flexShrink: 0 }}>
@@ -535,6 +472,6 @@ export default function PreviewPanel({ onClose, focusRequest = 0 }: PreviewPanel
           )}
         </div>
       )}
-    </div>
+    </PopupDialog>
   );
 }
