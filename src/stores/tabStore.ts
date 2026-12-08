@@ -16,6 +16,8 @@ export interface Pane {
    * and restored panes never carry it, and it is never saved with a session.
    */
   isNewTab?: boolean;
+  /** The saved connection this pane runs (story DT1). Never saved. */
+  connection?: string;
 }
 
 export interface SplitNode {
@@ -118,6 +120,8 @@ export interface NewTabOptions {
   focus?: boolean;
   /** Mark it as the ade web tab (`Tab.adeWeb`, story AW1). */
   adeWeb?: boolean;
+  /** Run a saved connection in the first pane (story DT1). */
+  connection?: string;
 }
 
 /** The view fields of a tab whose only view is its own, holding `root`. */
@@ -309,8 +313,8 @@ function createDefaultPane(initialCwd?: string | null): Pane {
 }
 
 /** The first pane of a new terminal tab: the one that shows the banner. */
-function createNewTabPane(initialCwd?: string | null): Pane {
-  return { ...createDefaultPane(initialCwd), isNewTab: true };
+function createNewTabPane(initialCwd?: string | null, connection?: string): Pane {
+  return { ...createDefaultPane(initialCwd), isNewTab: true, ...(connection ? { connection } : {}) };
 }
 
 function findPane(node: PaneNode, paneId: string): Pane | null {
@@ -465,7 +469,7 @@ export const useTabStore = create<TabStore>((set, get) => {
     closedTabs: [],
 
     addTab: (name, initialCwd, opts) =>
-      openTab({ name: name || "Terminal", ...(opts?.adeWeb ? { adeWeb: true } : {}) }, createNewTabPane(initialCwd), opts?.focus ?? true),
+      openTab({ name: name || "Terminal", ...(opts?.adeWeb ? { adeWeb: true } : {}) }, createNewTabPane(initialCwd, opts?.connection), opts?.focus ?? true),
 
     addBrowserTab: (url) =>
       openTab({ name: "Browser", type: "browser", browserUrl: url || "http://localhost:3000" }),
@@ -834,6 +838,8 @@ async function saveSession(): Promise<void> {
   for (const tab of state.tabs) {
     // Story AW1: the ade web tab is never saved; each launch opens a fresh one.
     if (tab.adeWeb) continue;
+    // Story DT1: nor is a connection's tab; it reopens from Connect.
+    if (allTabPanes(tab).some((p) => p.connection)) continue;
     if (tab.type && tab.type !== "terminal") {
       // Non-terminal tabs have no shell to capture: save what reopens them.
       savedTabs.push({

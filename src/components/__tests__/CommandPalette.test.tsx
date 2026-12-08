@@ -122,3 +122,19 @@ describe("Close Pane with sub-terminals", () => {
     }
   });
 });
+
+describe("dt1_connect_reachable", () => {
+  it("dt1_connect_reachable: the palette has Connect…, which asks for Connect and closes", () => {
+    const heard = vi.fn();
+    window.addEventListener("request-connect", heard);
+    try {
+      const onClose = vi.fn();
+      render(<CommandPalette onClose={onClose} onToggleScratchpad={vi.fn()} onOpenAgentPicker={vi.fn()} />);
+      fireEvent.click(screen.getByText("Connect…"));
+      expect(heard).toHaveBeenCalledOnce();
+      expect(onClose).toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("request-connect", heard);
+    }
+  });
+});

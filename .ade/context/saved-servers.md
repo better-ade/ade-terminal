@@ -1,5 +1,7 @@
 # Saved servers: the record, the store, the commands, the kinds
 
+> **Superseded** by ADR 0048 and `saved-connections.md` (owner, 2026-12-08). Kept as history; never built.
+
 Status: **approved by the owner on 2026-11-18** with the F7 S1 design
 (`docs/superpowers/specs/2026-11-18-saved-servers-design.md`, revision 4). Not
 built yet: each shape here is made by the story the design names. PRD:

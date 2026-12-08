@@ -34,3 +34,5 @@ Read it before `kill_pty`: a kill forgets the pane's sessions (`forget_pty`).
   `initialCwd`.
 - `restartInstance` mutes the old PTY channel, kills it, resets the terminal, and starts the new PTY; the
   instance, its input wiring and the pane id stay. A running tracker session in the pane is ended.
+- A saved connection's pane (story DT1) reconnects: the instance keeps its `connection`, and the new
+  `create_pty` gets the same `connection`, not a shell.

@@ -3698,6 +3698,8 @@ Tab for non-terminal tabs is not asked: F3 no longer extends it (F3.5).
 
 ## F7: Saved servers (SSH)
 
+> **Superseded** by ADR 0048 and `.ade/context/saved-connections.md` (owner, 2026-12-08): stories DT1, DT1b, DT2 and DT3 replace F7. Kept as history; never built.
+
 - **Status:** **Slices S1 and S1b approved by the owner 2026-11-18** (revision 10).
   **S1's PRD, design and UX are all approved by the owner, and S1 is ready for
   sharding, the UI stories included.** **The S1 design was approved by the owner on

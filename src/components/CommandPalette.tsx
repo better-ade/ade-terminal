@@ -1,5 +1,6 @@
 import { requestNewTab } from "../lib/newTab";
 import { requestSourceView } from "../lib/sourceTab";
+import { requestConnect } from "../lib/connect";
 import { requestCodeTrail } from "../lib/codeTrailOpen";
 import { requestWelcome } from "../lib/welcome";
 import { useState, useEffect, useRef, useMemo } from "react";
@@ -84,6 +85,7 @@ export default function CommandPalette({ onClose, onToggleScratchpad, onOpenAgen
     const actions: PaletteItem[] = [
       // Tab actions
       { id: "new-tab", label: "New Tab", shortcut: L("newTab"), category: "Tabs", action: () => { onClose(); requestNewTab(); } },
+      { id: "connect", label: "Connect…", category: "Tabs", action: () => { onClose(); requestConnect(); } },
       { id: "close-tab", label: "Close Tab", shortcut: L("closeTab"), category: "Tabs", action: () => {
         // Through App's guarded close, which asks first over a busy pane.
         window.dispatchEvent(new CustomEvent("request-close-tab", { detail: { tabId: activeTabId } }));
