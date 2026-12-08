@@ -129,6 +129,9 @@ export default function Welcome() {
             );
           })}
         </ul>
+        <p style={{ fontSize: "13px", color: "var(--text-secondary)", lineHeight: "1.5", margin: "0 0 12px" }}>
+          ade web: the agents' dashboard opens in its own tab; open its link and type the code.
+        </p>
         <button style={{ ...button(false), marginBottom: "20px" }} onClick={check}>Check again</button>
 
         <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
