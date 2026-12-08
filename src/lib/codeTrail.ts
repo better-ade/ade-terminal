@@ -91,26 +91,11 @@ export function isTrailSuperseded(err: unknown): boolean {
 }
 
 /**
- * Story CT11: the divider between the file tree and the file view, one
- * setting for every trail. Stacked: the tree's share of the tab's height
- * (CV6's `readSplit`, 40% the first time). Side by side: its width in px.
- */
-export const TRAIL_SPLIT_KEY = "ade-trail-side-split";
-export const TRAIL_WIDTH_KEY = "ade-trail-side-width";
-/** The tree's width side by side the first time, and after a double-click. */
-export const SIDE_WIDTH_DEFAULT = 300;
-
-/**
  * Story CT16: whether the pop-out shows a changed file's diff side by side
  * (`true`) or the file whole (`false`, the default). One setting for every
  * trail, apart from the Changes view's `CHANGES_VIEW_KEY`.
  */
 export const TRAIL_POP_SPLIT_KEY = "ade-trail-pop-side-by-side";
-
-/** A stored width, or the default when it is missing or not a positive number. */
-export function readSideWidth(raw: unknown): number {
-  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : SIDE_WIDTH_DEFAULT;
-}
 
 /** `trail_files`: a root's tracked and untracked files, at most 50 000. */
 export interface TrailFiles {

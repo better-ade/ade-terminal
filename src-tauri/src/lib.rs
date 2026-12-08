@@ -31,6 +31,8 @@ mod trace;
 mod terminal_open_e2e;
 mod usage;
 mod vault;
+// Story DT1: saved SSH sessions, opened in a tab.
+mod devtools;
 mod watcher;
 
 #[derive(serde::Serialize)]
@@ -619,6 +621,9 @@ pub fn run() {
             vault::vault_get,
             vault::vault_set,
             vault::vault_delete,
+            devtools::devtools_list,
+            devtools::devtools_save,
+            devtools::devtools_delete,
             mcp::mcp_list,
             mcp::mcp_install,
             mcp::mcp_remove,

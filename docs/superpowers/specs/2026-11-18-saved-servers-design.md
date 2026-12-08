@@ -1,5 +1,7 @@
 # F7 Saved servers (SSH), slice S1: design
 
+> **Superseded** by ADR 0048 and `.ade/context/saved-connections.md` (owner, 2026-12-08). Kept as history; never built.
+
 - **Status:** revision 4. **Approved by the owner on 2026-11-18** (at
   revision 3, after its re-check passed with one major to settle at approval
   and fourteen minors). **The CI gate for the stories that start processes is

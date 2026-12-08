@@ -1,6 +1,6 @@
 # 0045: A remote terminal is ended by signals and never written to
 
-- Status: Accepted (2026-11-18, the owner), with the F7 S1 design
+- Status: Superseded by 0048 (owner, 2026-12-08). Was: Accepted (2026-11-18, the owner), with the F7 S1 design
   (`docs/superpowers/specs/2026-11-18-saved-servers-design.md`, section 1;
   approved at revision 3, recorded in revision 4). The re-check of revision 3
   found the delta review's blocking finding, A2-B1, resolved by the "only

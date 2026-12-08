@@ -43,7 +43,7 @@ import CodeTrailTab from "../CodeTrailTab";
 import { useTabStore, saveSession, loadSession } from "../../../stores/tabStore";
 import type { TrailRepos } from "../../../lib/codeTrail";
 import { IS_MAC } from "../../../lib/shortcuts";
-import { repoItem } from "./tree";
+import { repoItem, escapeDialog } from "./tree";
 
 const calls = (cmd: string) => vi.mocked(invoke).mock.calls.filter((c) => c[0] === cmd);
 
@@ -321,11 +321,13 @@ describe("ar_remove", () => {
     expect(within(screen.getByRole("treeitem", { name: "api" })).queryByRole("button", { name: /Remove/ })).toBeNull();
     await openPath("/w/lib/a.ts");
     await waitFor(() => expect(stub.editors.length).toBe(1));
+    await escapeDialog();
     fireEvent.click(within(lib).getByRole("button", { name: "Remove lib" }));
     await waitFor(() => expect(screen.queryByRole("treeitem", { name: "lib" })).toBeNull());
     expect(calls("trail_remove_repo")).toEqual([["trail_remove_repo", { tabId, root: "/w/lib" }]]);
     expect(useTabStore.getState().tabs.find((t) => t.id === tabId)?.trailAdded).toEqual([]);
-    expect(screen.getByText("Pick a file to read it whole, its changes marked.")).toBeTruthy();
+    // Story CT19: no file view to empty; its file is closed and nothing pops out.
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("treeitem", { name: "a.ts" })).toBeNull();
   });
 

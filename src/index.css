@@ -715,6 +715,21 @@ select.bench-input option { background: var(--bg-secondary); color: var(--text-p
 .new-tab-list li:hover .new-tab-forget { opacity: 1; }
 .new-tab-foot { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-muted); cursor: pointer; }
 
+/* Connect (story DT1): saved SSH sessions and ~/.ssh/config hosts. */
+.connect-top { display: flex; gap: 8px; padding: 10px 12px 0; }
+.connect-top input, .connect-field input, .connect-field textarea { min-width: 0; padding: 6px 9px; border-radius: 6px; background: var(--bg-tertiary); border: 1px solid var(--border); color: var(--text-primary); font-size: 12px; outline: none; }
+.connect-top input { flex: 1; }
+.connect-top input:focus, .connect-field input:focus, .connect-field textarea:focus { border-color: var(--accent); }
+.connect-field textarea { font-family: var(--font-mono); resize: vertical; }
+.connect-row-actions { display: flex; gap: 6px; opacity: 0; }
+.new-tab-list li:hover .connect-row-actions, .new-tab-list li[aria-selected="true"] .connect-row-actions { opacity: 1; }
+.connect-form { display: grid; gap: 8px; padding: 12px 16px 14px; overflow-y: auto; }
+.connect-field { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 10px; font-size: 12px; color: var(--text-secondary); }
+.connect-actions, .connect-confirm { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.connect-confirm { padding: 8px 12px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-primary); }
+.connect-confirm span { flex: 1; }
+.connect-dialog > .integrations-msg { margin: 0 12px 10px; }
+
 /* The source tab (story SV1): tree or search results, then the open file. */
 .source-tab { display: flex; height: 100%; min-height: 0; background: var(--bg-primary); }
 .source-tab__side { width: 280px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--bg-secondary); }

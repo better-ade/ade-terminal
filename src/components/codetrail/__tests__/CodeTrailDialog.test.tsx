@@ -99,9 +99,9 @@ describe("ct8_opens_dialog", () => {
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     expect(dialog.getAttribute("aria-labelledby")).toBeTruthy();
     expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)?.textContent).toContain("src/a.rs");
-    // The same view the trail shows: the file whole, read-only.
-    await waitFor(() => expect(stub.editors).toHaveLength(2));
-    expect(stub.editors[1].getValue()).toBe("L1\nL2\nN1\nL3\n");
+    // The file whole, read-only; since CT19 the dialog is the only view of it.
+    await waitFor(() => expect(stub.editors).toHaveLength(1));
+    expect(stub.editors[0].getValue()).toBe("L1\nL2\nN1\nL3\n");
     expect(within(dialog).getByText("Read-only")).toBeTruthy();
     expect(useTabStore.getState().tabs).toHaveLength(tabsBefore);
     expect(useTabStore.getState().tabs.some((t) => t.type === "editor")).toBe(false);
@@ -122,7 +122,8 @@ describe("ct8_close_returns_focus", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("treeitem", { name: /a\.rs/, current: true })));
 
-    fireEvent.click(screen.getByRole("button", { name: "Pop out" }));
+    // Since CT19 there is no file view and no "Pop out": the row opens it again.
+    await clickRow(row);
     await screen.findByRole("dialog");
     fireEvent.click(screen.getByTestId("overlay-backdrop"));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

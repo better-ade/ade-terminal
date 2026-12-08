@@ -1,5 +1,7 @@
 # Saved servers (SSH), slice S1: UX
 
+> **Superseded** by ADR 0048 and `.ade/context/saved-connections.md` (owner, 2026-12-08). Kept as history; never built.
+
 What the user sees and does for F7 slice S1 (`docs/prd.md`, F7, **revision
 9**: SV-1 to SV-9). The PRD owns every rule about what is run, stored and
 sent; this spec says only how it looks, reads and is operated.
