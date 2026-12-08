@@ -38,6 +38,12 @@ describe("the release builds Linux arm64", () => {
     expect(gated("AppImage must carry a .DirIcon")).toBe("startsWith(matrix.platform, 'ubuntu')");
   });
 
+  it("ct15b_xdg_utils: the Linux dependencies include xdg-utils (Tauri's AppImage bundles /usr/bin/xdg-open)", () => {
+    const at = release.indexOf("- name: Install Linux dependencies");
+    const step = release.slice(at, release.indexOf("\n      - name:", at + 1));
+    expect(step).toMatch(/apt-get install -y[^\n]*\\\n(?:\s+[\w.-]+ \\\n)*\s+xdg-utils\n/);
+  });
+
   it("the release notes list Linux arm64", () => {
     expect(release).toMatch(/\| \*\*Linux\*\* \| `\.deb` \/ `\.AppImage` \| x64, arm64 \|/);
   });
