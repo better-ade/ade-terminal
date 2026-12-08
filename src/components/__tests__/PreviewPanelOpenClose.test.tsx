@@ -13,7 +13,7 @@ import { stub } from "../editor/__tests__/monacoStub";
 import PreviewPanel from "../PreviewPanel";
 import { useTabStore } from "../../stores/tabStore";
 import { usePreviewPanel } from "../../lib/previewFocus";
-import { useRightPanelStore } from "../../lib/rightPanel";
+import { useRightPanelStore, openExclusive } from "../../lib/rightPanel";
 
 /** What App does with the hook: the panel is mounted only while open. */
 let api: ReturnType<typeof usePreviewPanel>;
@@ -53,7 +53,9 @@ describe("opening and closing the panel", () => {
     expect(screen.queryByRole("complementary")).toBeNull();
     expect(document.activeElement).toBe(term);
 
-    // A terminal click opens it on a code file: no request, focus stays put.
+    // A terminal click on a code file, with the panel open (story PO1: with
+    // it closed, the click pops out): no request, focus stays put.
+    act(() => openExclusive("preview"));
     act(() => {
       const { activeTabId, setPreviewPath } = useTabStore.getState();
       setPreviewPath(activeTabId, "/r/src/App.tsx");

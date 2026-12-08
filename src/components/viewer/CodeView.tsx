@@ -40,6 +40,7 @@ export default function CodeView({
   foldTo,
   links,
   overlay,
+  onEditor,
 }: {
   path: string;
   head: TextHead;
@@ -65,6 +66,8 @@ export default function CodeView({
   links?: (editor: monacoEditor.IStandaloneCodeEditor) => () => void;
   /** Story CT10: drawn over the editor (beside its DOM, not in it), once it has mounted. */
   overlay?: (editor: monacoEditor.IStandaloneCodeEditor) => ReactNode;
+  /** Story PO1: the editor once mounted, so the Preview can carry its line to Dock or Pop out. */
+  onEditor?: (editor: monacoEditor.IStandaloneCodeEditor) => void;
 }) {
   const name = path.split("/").pop() || path;
   const mine = reveal && reveal.path === path ? reveal : undefined;
@@ -78,6 +81,7 @@ export default function CodeView({
 
   // Story CT1: marks and folding, applied to the editor once it has mounted.
   const [editor, setEditor] = useState<monacoEditor.IStandaloneCodeEditor | null>(null);
+  const needsEditor = !!(marks || foldTo !== undefined || links || overlay);
   const text = head.text;
   useEffect(() => {
     if (!editor || !marks || typeof editor.createDecorationsCollection !== "function") return;
@@ -157,7 +161,7 @@ export default function CodeView({
           onRevealed={onRevealed}
           ariaLabel={`${name}, read-only`}
           onTrace={onTrace}
-          onEditor={marks || foldTo !== undefined || links || overlay ? setEditor : undefined}
+          onEditor={needsEditor || onEditor ? (e) => { if (needsEditor) setEditor(e); onEditor?.(e); } : undefined}
         />
         {editor && overlay?.(editor)}
       </div>

@@ -59,6 +59,7 @@ Element.prototype.scrollIntoView = vi.fn();
 import App from "../App";
 import { useTabStore } from "../stores/tabStore";
 import { useRightPanelStore, openExclusive, __resetTrailResolves } from "../lib/rightPanel";
+import { usePreviewPopOut } from "../lib/previewPopOut";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const active = () => useTabStore.getState().tabs.find((t) => t.id === useTabStore.getState().activeTabId)!;
@@ -86,6 +87,7 @@ beforeEach(() => {
   h.cwd = "/p/app";
   __resetTrailResolves();
   useRightPanelStore.setState({ changes: false, preview: false, artifact: false, focusRequest: 0 });
+  usePreviewPopOut.setState({ open: false, carriedLive: null });
   useTabStore.setState({ tabs: [], activeTabId: "", closedTabs: [] });
 });
 
@@ -136,13 +138,14 @@ describe("ct7_toggle_replaces_tab (App)", () => {
 });
 
 describe("ct7_one_panel_at_a_time (App)", () => {
-  it("ct7_one_panel_at_a_time: a file link (the open-preview event) opens Preview and closes Changes", async () => {
+  it("ct7_one_panel_at_a_time: a file link (the open-preview event) with Preview closed pops out over Changes, which stays (story PO1)", async () => {
     await mountApp();
     act(() => openExclusive("changes"));
     expect(panels().changes).toBe(true);
     act(() => { window.dispatchEvent(new CustomEvent("open-preview", { detail: { path: "/p/app/a.ts" } })); });
-    expect(panels().changes).toBe(false);
-    expect(panels().preview).toBe(true);
+    expect(panels().changes).toBe(true);
+    expect(panels().preview).toBe(false);
+    expect(usePreviewPopOut.getState().open).toBe(true);
     expect(panels().focusRequest).toBe(0);
     expect(trailFrame()).toBeNull();
   });

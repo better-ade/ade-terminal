@@ -40,6 +40,8 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
   message, `"closed"`/`"dismissed"` show nothing. Other tab types show no trail frame.
 - **Store:** `useRightPanelStore` holds `changes`, `preview`, `artifact` and Preview's `focusRequest`.
   `openExclusive(panel)` opens one and closes the other two; it only hides the trail and never writes `trailPanel`.
+  Story PO1: a clicked file opens the docked Preview only while it is open; otherwise it pops out over the window
+  (`src/lib/previewPopOut.ts`), which is not a side panel, so Changes, Artifact and the trail stay as they are.
 - **Toggle** `toggleCodeTrail()`: the palette's "Toggle Code trail", `⌘⇧E` (`SHORTCUTS.toggleCodeTrail`,
   Ctrl+Alt+Shift+E off macOS), and the Changes header's button (through `requestCodeTrail()` /
   `OPEN_CODE_TRAIL_EVENT`). Trail showing: `"closed"`. Otherwise: every panel closes and the tab's trail is `"open"`.

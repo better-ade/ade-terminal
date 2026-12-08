@@ -82,6 +82,8 @@ export default function App() {
     toggle: togglePreview,
     close: closePreview,
     openForFile: openPreviewForFile,
+    poppedOut: previewPoppedOut,
+    closePopOut: closePreviewPopOut,
   } = usePreviewPanel();
   // Story CT7: an agent starting in a terminal tab opens its Code trail.
   useAutoOpenTrail();
@@ -422,6 +424,12 @@ export default function App() {
               onClose={closePreview}
               focusRequest={previewFocusRequest}
             />
+          </Suspense>
+        )}
+        {/* Story PO1: a clicked file, over the window while the side panel is closed. */}
+        {previewPoppedOut && (
+          <Suspense fallback={null}>
+            <PreviewPanel popOut onClose={closePreviewPopOut} />
           </Suspense>
         )}
         {changesOpen && (

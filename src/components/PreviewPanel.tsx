@@ -9,6 +9,9 @@ import { Status } from "./viewer/shared";
 import { isBinaryKind, viewerKind, type ViewerKind } from "../lib/viewerKind";
 import { PANEL_TEXT_MAX_BYTES, type TextHead } from "../lib/textHead";
 import { useTabStore } from "../stores/tabStore";
+import type { editor as monacoEditor } from "monaco-editor";
+import PopupDialog from "./ui/PopupDialog";
+import { carriedLive, clearCarriedLive, dockPreview, popOutPreview, registerShownPreview, type Handover } from "../lib/previewPopOut";
 
 // Monaco is heavy and throws on import under jsdom: keep it out of this
 // module's static graph (and chunk), loaded only when a text file is shown.
@@ -41,9 +44,14 @@ interface PreviewPanelProps {
    * panel's body. Opening a file never moves focus.
    */
   focusRequest?: number;
+  /**
+   * Story PO1: show in a PopupDialog over the window, not as the side column.
+   * The same body, follow, LIVE and viewers; no path field or resize handle.
+   */
+  popOut?: boolean;
 }
 
-export default function PreviewPanel({ onClose, focusRequest = 0 }: PreviewPanelProps) {
+export default function PreviewPanel({ onClose, focusRequest = 0, popOut = false }: PreviewPanelProps) {
   /**
    * The document belongs to the tab, not to this component. That is what makes
    * it survive both a tab switch and the panel being closed, and it is why the
@@ -64,7 +72,9 @@ export default function PreviewPanel({ onClose, focusRequest = 0 }: PreviewPanel
   /** Bumped to make BinaryView read its file again. */
   const [reloadKey, setReloadKey] = useState(0);
   const { width, onDragStart } = useDragWidth(280, 900, 480);
-  const [autoRefresh, setAutoRefresh] = useState(true);
+  // LIVE unless Dock or Pop out carried STATIC over (story PO1).
+  const [autoRefresh, setAutoRefresh] = useState(() => carriedLive() ?? true);
+  useEffect(() => clearCarriedLive(), []);
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const [watch, setWatch] = useState<WatchState | null>(null);
   /** The path whose last read said it is gone; its last content stays. */
@@ -207,8 +217,28 @@ export default function PreviewPanel({ onClose, focusRequest = 0 }: PreviewPanel
   const focusServed = useCallback(() => setFocusFor(null), []);
 
   const openInTab = useCallback(() => {
-    if (filePath) useTabStore.getState().addEditorTab(filePath);
-  }, [filePath]);
+    if (!filePath) return;
+    useTabStore.getState().addEditorTab(filePath);
+    if (popOut) onClose();
+  }, [filePath, popOut, onClose]);
+
+  // Story PO1: what Dock and Pop out carry over: the file, LIVE, and the line
+  // the code file's editor is on.
+  const editorRef = useRef<monacoEditor.IStandaloneCodeEditor | null>(null);
+  const onEditor = useCallback((e: monacoEditor.IStandaloneCodeEditor) => { editorRef.current = e; }, []);
+  useEffect(() => { editorRef.current = null; }, [filePath]);
+  const handover = useRef<() => Handover>(() => ({ live: true, tabId: "", path: "" }));
+  handover.current = () => {
+    const pos = kind === "text" && current?.head ? editorRef.current?.getPosition() : null;
+    const away = !!pos && (pos.lineNumber > 1 || pos.column > 1);
+    return {
+      live: autoRefresh,
+      tabId: activeTabId,
+      path: filePath,
+      at: pos && away ? { line: pos.lineNumber, col: pos.column } : undefined,
+    };
+  };
+  useEffect(() => registerShownPreview(() => handover.current()), []);
 
   // Follow the file live with watch_file while LIVE is on. A new path, the
   // toggle going off or the panel closing stops it: timers cleared, watch
@@ -235,6 +265,218 @@ export default function PreviewPanel({ onClose, focusRequest = 0 }: PreviewPanel
   const handleOpen = () => {
     openFile(inputPath);
   };
+
+  // One set of header controls, body and footer for both the side column and
+  // the pop-out (story PO1).
+  const badge = kind && (
+    <span style={{
+      fontSize: "9px",
+      fontWeight: 700,
+      fontFamily: "monospace",
+      padding: "2px 6px",
+      borderRadius: "4px",
+      backgroundColor: BADGE[kind][1],
+      color: BADGE[kind][2],
+    }}>
+      {BADGE[kind][0]}
+    </span>
+  );
+  const liveButton = (
+    <button
+      onClick={() => setAutoRefresh(!autoRefresh)}
+      style={{
+        background: "none",
+        border: "1px solid var(--border)",
+        borderRadius: "var(--radius-sm)",
+        padding: "2px 6px",
+        fontSize: "10px",
+        cursor: "pointer",
+        color: autoRefresh ? "var(--accent)" : "var(--text-muted)",
+        fontFamily: "monospace",
+      }}
+      title={autoRefresh ? "Auto-refresh ON" : "Auto-refresh OFF"}
+    >
+      {autoRefresh ? "LIVE" : "STATIC"}
+    </button>
+  );
+  const refreshButton = (
+    <button
+      onClick={() => loadContent(filePath)}
+      style={{
+        background: "none",
+        border: "none",
+        color: "var(--text-muted)",
+        cursor: "pointer",
+        padding: "2px",
+        borderRadius: "var(--radius-sm)",
+      }}
+      title="Refresh"
+    >
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+        <path d="M2 8C2 4.68629 4.68629 2 8 2C10.0503 2 11.8567 3.0054 12.9282 4.5M14 8C14 11.3137 11.3137 14 8 14C5.9497 14 4.14329 12.9946 3.07178 11.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+        <path d="M13 2V5H10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+        <path d="M3 14V11H6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+      </svg>
+    </button>
+  );
+  const body = (
+    <div ref={bodyRef} tabIndex={-1} style={{ flex: 1, overflow: "auto", position: "relative", outline: "none" }}>
+      {!filePath && (
+        <div style={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          height: "100%",
+          gap: "16px",
+          padding: "24px",
+          color: "var(--text-muted)",
+        }}>
+          <svg width="48" height="48" viewBox="0 0 16 16" fill="none" style={{ opacity: 0.3 }}>
+            <rect x="1" y="2" width="14" height="12" rx="2" stroke="currentColor" strokeWidth="1"/>
+            <path d="M1 5H15" stroke="currentColor" strokeWidth="1"/>
+          </svg>
+          <div style={{ textAlign: "center", fontSize: "13px" }}>
+            <p style={{ fontWeight: 600, color: "var(--text-secondary)", marginBottom: "8px" }}>Preview</p>
+            <p style={{ fontSize: "12px", lineHeight: 1.6 }}>
+              Enter a file path above or click<br/>
+              a file path in the terminal.
+            </p>
+            <div style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: "6px",
+              justifyContent: "center",
+              marginTop: "12px",
+            }}>
+              {["Code", "Markdown", "HTML", "PDF", "Word", "Images"].map((t) => (
+                <span key={t} style={{
+                  fontSize: "10px",
+                  fontWeight: 600,
+                  fontFamily: "monospace",
+                  padding: "2px 8px",
+                  borderRadius: "4px",
+                  border: "1px solid var(--border)",
+                  color: "var(--text-muted)",
+                }}>
+                  {t}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleted && <Status>Deleted on disk</Status>}
+
+      {kind && current?.error && (
+        <Status>Can't open {filePath.split("/").pop() || filePath}: {current.error}</Status>
+      )}
+
+      {kind === "html" && current?.text !== undefined && (
+        <iframe
+          srcDoc={current.text}
+          style={{
+            width: "100%",
+            height: "100%",
+            border: "none",
+            backgroundColor: "#fff",
+          }}
+          // Scripts run, but in an opaque origin: with allow-same-origin a
+          // srcdoc page shares the app's origin and can reach Tauri IPC.
+          sandbox="allow-scripts"
+          title="HTML Preview"
+        />
+      )}
+
+      {kind && isBinaryKind(kind) && (
+        // PDF, Word and images, with the file tab's viewers. PDFs go to
+        // pdf.js: frame-src is 'self', so a framed data: URL is blocked, and
+        // WebKitGTK ships no built-in PDF viewer.
+        <BinaryView path={filePath} reloadKey={reloadKey} />
+      )}
+
+      {kind === "markdown" && current?.text !== undefined && (
+        // The same sanitized renderer as file tabs: raw HTML in a README
+        // must not run with access to the app.
+        <MarkdownView content={current.text} filePath={filePath} />
+      )}
+
+      {kind === "text" && current?.head && (
+        <Suspense fallback={<div style={{ padding: "20px", color: "var(--text-muted)", fontSize: "12px" }}>Loading editor…</div>}>
+          <CodeView
+            path={filePath}
+            head={current.head}
+            reveal={reveal && reveal.nonce === heldReveal ? null : reveal}
+            onRevealed={revealApplied}
+            focusOnMount={wantsFocus}
+            onFocused={focusServed}
+            onOpenInTab={popOut ? undefined : openInTab}
+            onEditor={onEditor}
+          />
+        </Suspense>
+      )}
+    </div>
+  );
+  const footer = filePath && (
+    <div style={{
+      padding: "4px 12px",
+      borderTop: "1px solid var(--border)",
+      fontSize: "10px",
+      color: "var(--text-muted)",
+      fontFamily: "monospace",
+      display: "flex",
+      alignItems: "center",
+      gap: "8px",
+      flexShrink: 0,
+    }}>
+      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
+        {filePath.split("/").pop()}
+      </span>
+      {showsLive && (
+        <span style={{ color: "var(--accent)", flexShrink: 0 }}>
+          ● LIVE
+        </span>
+      )}
+      {notLive !== null && <Status inline>Not live: {notLive}</Status>}
+      {lastUpdate && (
+        <span style={{ flexShrink: 0 }}>
+          {lastUpdate.toLocaleTimeString()}
+        </span>
+      )}
+    </div>
+  );
+
+  if (popOut) {
+    const name = filePath.split("/").pop() || filePath;
+    // A code file a tab can edit (as CodeView's own action offers), or any other kind.
+    const head = current?.head;
+    const opensInTab = !!filePath && (kind !== "text" || (!!head && !head.truncated && !head.lossy && !head.binary));
+    return (
+      <PopupDialog
+        title={filePath ? <span title={filePath}>{name}</span> : "Preview"}
+        onClose={onClose}
+        actions={
+          <>
+            {badge}
+            {liveButton}
+            {refreshButton}
+            {opensInTab && (
+              <button type="button" className="ui-popup__btn" onClick={openInTab} title="Open in a tab, where it can be edited">
+                Open in a tab
+              </button>
+            )}
+            <button type="button" className="ui-popup__btn" onClick={dockPreview} title="Dock in the side panel">
+              Dock
+            </button>
+          </>
+        }
+      >
+        {body}
+        {footer}
+      </PopupDialog>
+    );
+  }
 
   return (
     <div
@@ -288,54 +530,28 @@ export default function PreviewPanel({ onClose, focusRequest = 0 }: PreviewPanel
         <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-primary)" }}>
           Preview
         </span>
-        {kind && (
-          <span style={{
-            fontSize: "9px",
-            fontWeight: 700,
-            fontFamily: "monospace",
-            padding: "2px 6px",
-            borderRadius: "4px",
-            backgroundColor: BADGE[kind][1],
-            color: BADGE[kind][2],
-          }}>
-            {BADGE[kind][0]}
-          </span>
-        )}
+        {badge}
         <div style={{ flex: 1 }} />
-        <button
-          onClick={() => setAutoRefresh(!autoRefresh)}
-          style={{
-            background: "none",
-            border: "1px solid var(--border)",
-            borderRadius: "var(--radius-sm)",
-            padding: "2px 6px",
-            fontSize: "10px",
-            cursor: "pointer",
-            color: autoRefresh ? "var(--accent)" : "var(--text-muted)",
-            fontFamily: "monospace",
-          }}
-          title={autoRefresh ? "Auto-refresh ON" : "Auto-refresh OFF"}
-        >
-          {autoRefresh ? "LIVE" : "STATIC"}
-        </button>
-        <button
-          onClick={() => loadContent(filePath)}
-          style={{
-            background: "none",
-            border: "none",
-            color: "var(--text-muted)",
-            cursor: "pointer",
-            padding: "2px",
-            borderRadius: "var(--radius-sm)",
-          }}
-          title="Refresh"
-        >
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
-            <path d="M2 8C2 4.68629 4.68629 2 8 2C10.0503 2 11.8567 3.0054 12.9282 4.5M14 8C14 11.3137 11.3137 14 8 14C5.9497 14 4.14329 12.9946 3.07178 11.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-            <path d="M13 2V5H10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-            <path d="M3 14V11H6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
-        </button>
+        {liveButton}
+        {refreshButton}
+        {filePath && (
+          <button
+            onClick={popOutPreview}
+            title="Pop out"
+            aria-label="Pop out"
+            style={{
+              background: "none",
+              border: "1px solid var(--border)",
+              borderRadius: "var(--radius-sm)",
+              padding: "2px 6px",
+              fontSize: "10px",
+              cursor: "pointer",
+              color: "var(--text-muted)",
+            }}
+          >
+            Pop out
+          </button>
+        )}
         <button
           onClick={onClose}
           title={`Close preview (${shortcutLabel("preview")})`}
@@ -409,132 +625,10 @@ export default function PreviewPanel({ onClose, focusRequest = 0 }: PreviewPanel
       </div>
 
       {/* Preview content */}
-      <div ref={bodyRef} tabIndex={-1} style={{ flex: 1, overflow: "auto", position: "relative", outline: "none" }}>
-        {!filePath && (
-          <div style={{
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            height: "100%",
-            gap: "16px",
-            padding: "24px",
-            color: "var(--text-muted)",
-          }}>
-            <svg width="48" height="48" viewBox="0 0 16 16" fill="none" style={{ opacity: 0.3 }}>
-              <rect x="1" y="2" width="14" height="12" rx="2" stroke="currentColor" strokeWidth="1"/>
-              <path d="M1 5H15" stroke="currentColor" strokeWidth="1"/>
-            </svg>
-            <div style={{ textAlign: "center", fontSize: "13px" }}>
-              <p style={{ fontWeight: 600, color: "var(--text-secondary)", marginBottom: "8px" }}>Preview</p>
-              <p style={{ fontSize: "12px", lineHeight: 1.6 }}>
-                Enter a file path above or click<br/>
-                a file path in the terminal.
-              </p>
-              <div style={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: "6px",
-                justifyContent: "center",
-                marginTop: "12px",
-              }}>
-                {["Code", "Markdown", "HTML", "PDF", "Word", "Images"].map((t) => (
-                  <span key={t} style={{
-                    fontSize: "10px",
-                    fontWeight: 600,
-                    fontFamily: "monospace",
-                    padding: "2px 8px",
-                    borderRadius: "4px",
-                    border: "1px solid var(--border)",
-                    color: "var(--text-muted)",
-                  }}>
-                    {t}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {deleted && <Status>Deleted on disk</Status>}
-
-        {kind && current?.error && (
-          <Status>Can't open {filePath.split("/").pop() || filePath}: {current.error}</Status>
-        )}
-
-        {kind === "html" && current?.text !== undefined && (
-          <iframe
-            srcDoc={current.text}
-            style={{
-              width: "100%",
-              height: "100%",
-              border: "none",
-              backgroundColor: "#fff",
-            }}
-            // Scripts run, but in an opaque origin: with allow-same-origin a
-            // srcdoc page shares the app's origin and can reach Tauri IPC.
-            sandbox="allow-scripts"
-            title="HTML Preview"
-          />
-        )}
-
-        {kind && isBinaryKind(kind) && (
-          // PDF, Word and images, with the file tab's viewers. PDFs go to
-          // pdf.js: frame-src is 'self', so a framed data: URL is blocked, and
-          // WebKitGTK ships no built-in PDF viewer.
-          <BinaryView path={filePath} reloadKey={reloadKey} />
-        )}
-
-        {kind === "markdown" && current?.text !== undefined && (
-          // The same sanitized renderer as file tabs: raw HTML in a README
-          // must not run with access to the app.
-          <MarkdownView content={current.text} filePath={filePath} />
-        )}
-
-        {kind === "text" && current?.head && (
-          <Suspense fallback={<div style={{ padding: "20px", color: "var(--text-muted)", fontSize: "12px" }}>Loading editor…</div>}>
-            <CodeView
-              path={filePath}
-              head={current.head}
-              reveal={reveal && reveal.nonce === heldReveal ? null : reveal}
-              onRevealed={revealApplied}
-              focusOnMount={wantsFocus}
-              onFocused={focusServed}
-              onOpenInTab={openInTab}
-            />
-          </Suspense>
-        )}
-      </div>
+      {body}
 
       {/* Footer */}
-      {filePath && (
-        <div style={{
-          padding: "4px 12px",
-          borderTop: "1px solid var(--border)",
-          fontSize: "10px",
-          color: "var(--text-muted)",
-          fontFamily: "monospace",
-          display: "flex",
-          alignItems: "center",
-          gap: "8px",
-          flexShrink: 0,
-        }}>
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
-            {filePath.split("/").pop()}
-          </span>
-          {showsLive && (
-            <span style={{ color: "var(--accent)", flexShrink: 0 }}>
-              ● LIVE
-            </span>
-          )}
-          {notLive !== null && <Status inline>Not live: {notLive}</Status>}
-          {lastUpdate && (
-            <span style={{ flexShrink: 0 }}>
-              {lastUpdate.toLocaleTimeString()}
-            </span>
-          )}
-        </div>
-      )}
+      {footer}
     </div>
   );
 }

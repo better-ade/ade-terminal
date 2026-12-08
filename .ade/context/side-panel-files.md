@@ -34,7 +34,7 @@ type TextHead = { text: string; size: number; truncated: boolean; binary: boolea
 
 ## The panel (Story 2)
 
-- **Every file clicked in the terminal opens in the active tab's panel** (`openFileFromTerminal` dispatches `open-preview` for all kinds; `opensInPreview` is gone). Focus stays where it was. The file browser does the same since Story 5 (below).
+- **Every file clicked in the terminal opens in the active tab's panel** (`openFileFromTerminal` dispatches `open-preview` for all kinds; `opensInPreview` is gone). Focus stays where it was. The file browser does the same since Story 5 (below). Since story PO1 the click shows in the docked panel only while it is open; with it closed, the file pops out (below), and the pop-out, a modal, takes focus and gives it back when it closes.
 - **One kind dispatch:** `PreviewPanel` picks its view with `viewerKind()`: `pdf`/`docx`/`image` → `BinaryView`; `markdown` → `MarkdownView` and `html` → the `sandbox="allow-scripts"` iframe, both via `read_file`; `text` → `read_text_head(path, PANEL_TEXT_MAX_BYTES)` then `viewer/CodeView`, loaded with `React.lazy` (Monaco is never in `PreviewPanel`'s static imports).
 - **Read-only editor:** `MonacoWrapper` with `readOnly` is uncontrolled: `defaultValue`, never `value`; a later `content` is applied with `saveViewState` → `setValue` → `restoreViewState`; options add `readOnly`, `domReadOnly`, no minimap, `renderValidationDecorations: "off"`; no save action. `autoFocus` (default true) and `ariaLabel` (`"<file name>, read-only"` in the panel). The file tab's props and behavior are unchanged.
 - **Open in tab** (`addEditorTab(path)`) shows only for a plain text head. Truncated: "Showing the first 2.0 MB of N MB." and "Too large to open in a tab". Lossy: "Not UTF-8 text, can't be edited in a tab". Binary: "Binary file (N MB), not shown." and no editor. A failed read: "Can't open <name>: <reason>". Every such message is `role="status"` `aria-live="polite"` (`Status` in `viewer/shared.tsx`).
@@ -42,13 +42,13 @@ type TextHead = { text: string; size: number; truncated: boolean; binary: boolea
 - **Focus:** the panel root is `role="complementary"` `aria-label="Preview"`; its body region has `tabIndex={-1}`. `App` passes `focusRequest`, bumped only when ⌘⇧B or the palette opens the panel and reset to 0 on close; the panel serves a new value once, to the code editor after it mounts (else the body), and drops it when the file changes. Closing goes through `closePreviewFocus(panelEl)` (`src/lib/rightPanel.ts`, re-exported by `src/lib/previewFocus.ts`), which focuses `.xterm-helper-textarea` when focus is inside the panel.
 - Live follow: see Story 3 below (the `watch_directory` effect is gone).
 - Tab-only views: a terminal click on a `.mmd` or a contract ABI/IDL `.json` now shows it as code in the panel; the diagram and ABI views are reached with *Open in tab*.
-- **Focus rules in code:** `usePreviewPanel()` in `src/lib/previewFocus.ts` reads `open` and `focusRequest` from `useRightPanelStore` (`src/lib/rightPanel.ts`, story CT7, ADR 0033: one right panel at a time, so opening Preview closes Changes and Artifact and hides the Code trail) for App: `toggle` (⌘⇧B, palette) bumps the request when opening, `openForFile` (the `open-preview` event) opens without one, `close` runs `closePreviewFocus` and resets the request to 0. In the panel a served request is spent: `MonacoWrapper`'s `onFocused` (through `CodeView`) or focusing the body clears it, so a later reload or remount of the same file never takes focus.
+- **Focus rules in code:** `usePreviewPanel()` in `src/lib/previewFocus.ts` reads `open` and `focusRequest` from `useRightPanelStore` (`src/lib/rightPanel.ts`, story CT7, ADR 0033: one right panel at a time, so opening Preview closes Changes and Artifact and hides the Code trail) for App: `toggle` (⌘⇧B, palette) bumps the request when opening (with the pop-out showing, it docks it instead), `openForFile` (the `open-preview` event) shows the file in the panel without a request while the panel is open and otherwise pops it out (story PO1), `close` runs `closePreviewFocus` and resets the request to 0; `poppedOut` and `closePopOut` are the pop-out's. In the panel a served request is spent: `MonacoWrapper`'s `onFocused` (through `CodeView`) or focusing the body clears it, so a later reload or remount of the same file never takes focus.
 
 ## Go to line (Story 4)
 
 - **Links:** `findPathCandidates` returns `line` and `col` (1-based) for a `path:line` or `path:line:col` suffix, only the keys that are set; a number that isn't a safe integer is dropped (the path is kept). Paths joined across rows keep theirs too. `registerFileLinks`' `open` is `(path, opts: OpenFileOptions)`; a link's `activate` passes `{ line?, col? }`. tsc's `file(line,col)` form is not recognised.
 - **`OpenFileOptions`** (`src/lib/openFile.ts`): `{ line?, col?, inTab? }` (`inTab`: Story 5, below). `openFileFromTerminal(path, opts?)` dispatches `open-preview` with `{ path, line?, col? }`; a detached window emits `open-file` to `main` with the same payload, and `listenForFileOpens` passes it on. Keys that aren't set are left out.
-- **App:** the `open-preview` handler calls `handlePreviewOpen(detail, { activeTabId, setPreviewPath, openPanel })` (`openFile.ts`), which calls `setPreviewPath(activeTabId, path, revealTargetOf(detail))` when there is a path, then opens the panel. `revealTargetOf` accepts only safe integers from 1 (a bad `col` is dropped, a bad `line` means no reveal).
+- **App:** the `open-preview` handler calls `handlePreviewOpen(detail, { activeTabId, setPreviewPath, openPanel })` (`openFile.ts`), which calls `setPreviewPath(activeTabId, path, revealTargetOf(detail))` when there is a path, then calls `openPanel` (App passes `openForFile`: the docked panel if open, else the pop-out, story PO1). `revealTargetOf` accepts only safe integers from 1 (a bad `col` is dropped, a bad `line` means no reveal).
 - **Store:** `Tab.previewReveal?: PreviewReveal | null`, `PreviewReveal = { path, line, col?, nonce }` (exported from `tabStore.ts`). `setPreviewPath(id, path, at?)`: with `at` (and a path) sets a reveal with a fresh nonce, every call; without it clears the reveal. `clearPreviewReveal(id, nonce)` clears it only if the nonce still matches. **Never saved** in the session.
 - **Applying:** `CodeView` passes the tab's reveal to `MonacoWrapper` only when `reveal.path` is its file; `MonacoWrapper` (`reveal`, `onRevealed`) applies a nonce once, after mount and after its content effect (so the model holds the latest content): `editor.layout()` first (@monaco-editor/react creates the editor in a `display:none` container, so a fresh mount's layout is a few pixels tall and centering would put the line on the top row), line clamped to `1..lineCount`, column at least 1, `setPosition`, `revealLineInCenter`, then `onRevealed(nonce)`, which the panel turns into `clearPreviewReveal(activeTabId, nonce)`. So a reload never re-reveals or undoes a reveal (it goes through `saveViewState`/`restoreViewState`), and a remount (tab switch, panel closed and reopened) finds nothing to apply. A reveal never takes focus.
 - **Truncated files:** a reveal past the shown text of a truncated head shows "Line N is past the part shown (first 2.0 MB)" (`role="status"`) until the next reveal for that file; the cursor goes to the last shown line. Past the end of a whole file: last line, no message.
@@ -70,5 +70,29 @@ type TextHead = { text: string; size: number; truncated: boolean; binary: boolea
 - **`OpenFileOptions.inTab?: boolean`.** `openFileFromTerminal(path, { inTab: true })` calls `addEditorTab(path)` (which focuses an existing tab for that file) and dispatches **no** `open-preview`; `line`/`col` are not applied to the tab. Without `inTab`, or with `inTab: false`, it dispatches `open-preview` as before, and the detail never has an `inTab` key.
 - **Detached windows:** the `open-file` payload to `main` carries `inTab: true` (the key is left out when false, like `line` and `col`), and `listenForFileOpens` adds the tab in the main window.
 - **Terminal links:** a link's `activate(event)` takes the `MouseEvent` xterm passes and adds `inTab: true` to the options when `opensInTab(event)`; a plain click passes no `inTab` key.
-- **File browser:** `FileBrowser`'s `handleClick(e)` opens a file with `openFileFromTerminal(path, { inTab: opensInTab(e) })`: a plain click lands in the active tab's panel (any tab type), a modifier-click opens a tab. A folder click expands or collapses, modifier or not.
+- **File browser:** `FileBrowser`'s `handleClick(e)` opens a file with `openFileFromTerminal(path, { inTab: opensInTab(e) })`: a plain click lands in the active tab's panel, or its pop-out (story PO1) (any tab type), a modifier-click opens a tab. A folder click expands or collapses, modifier or not.
 - `openFile.ts` now imports `tabStore` and `shortcuts`; `terminalFileLinks.ts` imports `opensInTab` from it as a value.
+
+## The pop-out (story PO1)
+
+`_bmad-output/backlog/story-the-preview-pops-out.md`. The docked panel above is unchanged; a clicked file pops out
+over the window when it is closed.
+
+- **Where it shows** (`src/lib/previewPopOut.ts`, `usePreviewPopOut { open, carriedLive }`): `showClickedFile()`
+  (`openForFile`) calls `openExclusive("preview")` when `useRightPanelStore.preview` is true, else sets `open`. The
+  pop-out is not a side panel: opening it closes nothing and `rightSideView` never returns it.
+- **What it is:** App renders `<PreviewPanel popOut onClose={closePopOut} />` while `open`. The same component, state,
+  reads, follow, reveal and viewers; the body, LIVE button, refresh button, badge and footer are shared consts, so
+  both modes render the same elements. It sits in `PopupDialog` (role `dialog`, named by its title): the title is
+  the file name in a `<span title={fullPath}>`; the actions are the badge, LIVE/STATIC, refresh, **Open in a tab**
+  (shown for any non-text kind and for a text head a tab can edit; `addEditorTab`, then the pop-out closes) and
+  **Dock**. No path field, resize handle or `CodeView` header action (`onOpenInTab` is left out).
+- **Dock / Pop out:** `dockPreview()` (the Dock button, and ⌘⇧B while the pop-out shows) closes the pop-out and
+  `openExclusive("preview", { focus: true })`; `popOutPreview()` (the side panel's **Pop out**, shown with a file)
+  runs `closePanel("preview")` (focus inside goes to the terminal) and opens the pop-out. Both carry the file (the
+  tab's `previewPath`), LIVE, and the code editor's cursor: the Preview on screen registers a getter
+  (`registerShownPreview`) giving `{ live, tabId, path, at? }`; `carriedLive` holds LIVE for the next Preview's
+  first state (it clears it on mount; a fresh open is LIVE), and an `at` away from 1:1 is set again with
+  `setPreviewPath(tabId, path, at)`, a fresh reveal the next editor lands on. `CodeView` takes `onEditor` for this.
+- **Close:** Esc or ✕ (`closePopOut`) sets `open` false; Overlay gives focus back to what had it; the tab keeps
+  `previewPath`.
