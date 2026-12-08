@@ -622,6 +622,18 @@ export default function SettingsPanel() {
               <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}>
                 <input
                   type="checkbox"
+                  checked={store.startAdeWeb}
+                  onChange={(e) => store.setStartAdeWeb(e.target.checked)}
+                  style={{ accentColor: "var(--accent)" }}
+                />
+                <span style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
+                  Start ade web when Better Terminal opens
+                </span>
+              </label>
+
+              <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
                   checked={store.gpuRendering}
                   onChange={(e) => store.setGpuRendering(e.target.checked)}
                   style={{ accentColor: "var(--accent)" }}

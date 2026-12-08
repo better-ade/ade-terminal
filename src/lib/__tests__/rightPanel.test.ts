@@ -30,6 +30,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getPtyCwd } from "../../hooks/useTerminal";
 import { useTabStore, saveSession, loadSession, allTabPanes, type Tab } from "../../stores/tabStore";
 import { useAgentStatusStore } from "../../stores/agentStatusStore";
+import { usePaneCwd } from "../../stores/paneMetaStore";
 import {
   rightSideView,
   useRightPanelStore,
@@ -207,6 +208,40 @@ describe("ct7_auto_open", () => {
     expect(ra.trailPanel).toBe("open");
     expect(ra.trailFolder).toBe("/p/a");
     expect(rb.trailPanel).toBeUndefined();
+  });
+});
+
+/** Story MT1: an agent start marks its tab, so the tab bar shows the mascot. */
+describe("mt1_marks_agent_tab", () => {
+  const agentTabs = () => usePaneCwd.getState().agentTabs;
+  beforeEach(() => usePaneCwd.setState({ agentTabs: {} }));
+
+  it("mt1_picker_launch_marks_tab: noteAgentLaunch(<pane>) marks that pane's tab and no other", () => {
+    const a = terminal("/p/a", 1);
+    const b = terminal("/p/b", 2);
+    store().splitPane(b, paneOf(b).id, "horizontal", "/p/b/sub");
+    const split = allTabPanes(tab(b))[1];
+    noteAgentLaunch(split.id);
+    expect(agentTabs()).toEqual({ [b]: true });
+
+    // Marked whatever its trail panel is: a closed trail stays closed.
+    store().setTrailPanel(a, "closed");
+    noteAgentLaunch(paneOf(a).id);
+    expect(tab(a).trailPanel).toBe("closed");
+    expect(agentTabs()).toEqual({ [a]: true, [b]: true });
+  });
+
+  it("mt1_hook_start_marks_tab: a PTY joining byPty marks its tab; a non-terminal tab is never marked", () => {
+    const a = terminal("/p/a", 7);
+    terminal("/p/b", 8);
+    const w = store().addBrowserTab("http://x");
+    store().setPtyId(paneOf(w).id, 9);
+    stop = watchTrailAutoOpen();
+    setByPty({ 7: "working", 9: "working" });
+    expect(agentTabs()).toEqual({ [a]: true });
+
+    noteAgentLaunch(paneOf(w).id);
+    expect(agentTabs()).toEqual({ [a]: true });
   });
 });
 
