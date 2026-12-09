@@ -13,11 +13,19 @@ const h = vi.hoisted(() => {
   /** Every invoke, in order. create_pty answers with the next PTY id. */
   const calls: Array<[string, Record<string, unknown> | undefined]> = [];
   let next = 40;
+  /** Story DT1b: create_pty waits for this, when set, before it answers. */
+  const gate: { wait: Promise<void> | null } = { wait: null };
   const invoke = vi.fn((cmd: string, args?: Record<string, unknown>) => {
     calls.push([cmd, args]);
-    if (cmd === "create_pty") return Promise.resolve(next++);
+    if (cmd === "create_pty") {
+      const id = next++;
+      return gate.wait ? gate.wait.then(() => id) : Promise.resolve(id);
+    }
+    if (cmd === "get_pty_cwd") return Promise.resolve("/code/shop");
     return Promise.resolve(null as unknown);
   });
+  /** What each terminal registered its file links with, in order (story DT1b). */
+  const fileLinks: Array<{ enabled?: () => boolean }> = [];
 
   class FakeTerminal {
     options: Record<string, unknown>;
@@ -57,7 +65,7 @@ const h = vi.hoisted(() => {
     fit() {}
   }
 
-  return { calls, invoke, FakeTerminal, Addon };
+  return { calls, gate, invoke, fileLinks, FakeTerminal, Addon };
 });
 
 vi.mock("@xterm/xterm", () => ({ Terminal: h.FakeTerminal }));
@@ -67,12 +75,15 @@ vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: h.Addon }));
 vi.mock("@xterm/addon-search", () => ({ SearchAddon: h.Addon }));
 vi.mock("@xterm/addon-image", () => ({ ImageAddon: h.Addon }));
 vi.mock("@xterm/addon-serialize", () => ({ SerializeAddon: h.Addon }));
-vi.mock("../../lib/terminalFileLinks", () => ({ registerFileLinks: () => {} }));
+vi.mock("../../lib/terminalFileLinks", () => ({
+  registerFileLinks: (_term: unknown, _getCwd: unknown, _open: unknown, enabled?: () => boolean) => { h.fileLinks.push({ enabled }); },
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke, Channel: class { onmessage: unknown = null; } }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.0.0" }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: async () => {} }));
 
-import { useTerminal, destroyInstance, restartInstance, stopIdlePolling } from "../useTerminal";
+import { useTerminal, destroyInstance, getPtyCwd, restartInstance, stopIdlePolling } from "../useTerminal";
+import { isConnectionPty } from "../../lib/terminalCommands";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useTabStore, allTabPanes } from "../../stores/tabStore";
 
@@ -119,6 +130,8 @@ afterEach(async () => {
   await settle();
   for (const t of useTabStore.getState().tabs) for (const p of allTabPanes(t)) destroyInstance(p.id);
   h.calls.length = 0;
+  h.fileLinks.length = 0;
+  h.gate.wait = null;
   frames = [];
 });
 
@@ -158,5 +171,100 @@ describe("dt1_connect_reachable", () => {
       expect.objectContaining({ connection: "ssh-config:web1" }),
       expect.objectContaining({ connection: null, cwd: "/code/shop" }),
     ]);
+  });
+});
+
+describe("story DT1b: a connection tab is the user's alone", () => {
+  const paneOf = (tabId: string) => allTabPanes(useTabStore.getState().tabs.find((t) => t.id === tabId)!)[0];
+  /** Deliver PTY event `event` on the channel create_pty call `n` was given. */
+  const send = (n: number, event: { type: string }) =>
+    (createPtyCalls()[n]!.onEvent as { onmessage: (e: unknown) => void }).onmessage(event);
+
+  it("dt1b_no_folder_in_a_connection", async () => {
+    const conn = useTabStore.getState().addTab("web1", undefined, { connection: "ssh-config:web1" });
+    render(<Pane id={firstPane(conn)} />);
+    await settle();
+    const plain = useTabStore.getState().addTab("shell", "/code/shop");
+    render(<Pane id={firstPane(plain)} />);
+    await settle();
+    h.calls.length = 0;
+
+    expect(await getPtyCwd(firstPane(conn))).toBeNull();
+    expect(h.calls.filter(([c]) => c === "get_pty_cwd")).toEqual([]);
+
+    // A local pane, as today.
+    expect(await getPtyCwd(firstPane(plain))).toBe("/code/shop");
+    expect(h.calls.filter(([c]) => c === "get_pty_cwd")).toEqual([["get_pty_cwd", { id: paneOf(plain).ptyId }]]);
+  });
+
+  it("dt1b_no_file_links_in_a_connection: a connection's terminal registers its file links off; a plain one's on", async () => {
+    const conn = useTabStore.getState().addTab("web1", undefined, { connection: "ssh-config:web1" });
+    render(<Pane id={firstPane(conn)} />);
+    await settle();
+    const plain = useTabStore.getState().addTab("shell", "/code/shop");
+    render(<Pane id={firstPane(plain)} />);
+    await settle();
+    expect(h.fileLinks).toHaveLength(2);
+    expect(h.fileLinks[0].enabled?.()).toBe(false);
+    expect(h.fileLinks[1].enabled?.()).toBe(true);
+  });
+
+  it("dt1b_mark_follows_the_pty", async () => {
+    const setPtyId = useTabStore.getState().setPtyId;
+
+    // Starting a connection's pane marks its PTY; a plain pane's is never marked.
+    const conn = useTabStore.getState().addTab("web1", undefined, { connection: "ssh-config:web1" });
+    const connPane = firstPane(conn);
+    render(<Pane id={connPane} />);
+    await settle();
+    const plain = useTabStore.getState().addTab("shell", "/code/shop");
+    const plainPane = firstPane(plain);
+    render(<Pane id={plainPane} />);
+    await settle();
+    const first = paneOf(conn).ptyId!;
+    const local = paneOf(plain).ptyId!;
+    expect(first).not.toBeNull();
+    expect(isConnectionPty(first)).toBe(true);
+    expect(isConnectionPty(local)).toBe(false);
+
+    // Restarting it: the new PTY marked, the old one cleared. A plain pane's
+    // restart marks nothing.
+    let second: number | null = null;
+    await act(async () => { second = await restartInstance(connPane, null, setPtyId); });
+    expect(second).not.toBeNull();
+    expect(isConnectionPty(second!)).toBe(true);
+    expect(isConnectionPty(first)).toBe(false);
+    let localAgain: number | null = null;
+    await act(async () => { localAgain = await restartInstance(plainPane, "/code/shop", setPtyId); });
+    expect(isConnectionPty(localAgain!)).toBe(false);
+
+    // Its exit clears the mark.
+    const restartCall = createPtyCalls().length - 2; // the connection's restart, before the plain one's
+    act(() => send(restartCall, { type: "exit" }));
+    expect(isConnectionPty(second!)).toBe(false);
+
+    // Restarted again, then destroyed: destroying clears the mark.
+    let third: number | null = null;
+    await act(async () => { third = await restartInstance(connPane, null, setPtyId); });
+    expect(isConnectionPty(third!)).toBe(true);
+    act(() => destroyInstance(connPane));
+    await settle();
+    expect(isConnectionPty(third!)).toBe(false);
+    expect(h.calls.filter(([c]) => c === "kill_pty").map(([, a]) => a?.id)).toContain(third);
+  });
+
+  it("dt1b_mark_follows_the_pty: a client that exits before create_pty answers leaves no mark", async () => {
+    let open!: () => void;
+    h.gate.wait = new Promise<void>((r) => { open = r; });
+    const conn = useTabStore.getState().addTab("web1", undefined, { connection: "ssh-config:web1" });
+    render(<Pane id={firstPane(conn)} />);
+    await settle();
+    expect(createPtyCalls()).toHaveLength(1);
+    act(() => send(0, { type: "exit" }));
+    await act(async () => { open(); });
+    await settle();
+    const id = paneOf(conn).ptyId!;
+    expect(id).not.toBeNull();
+    expect(isConnectionPty(id)).toBe(false);
   });
 });

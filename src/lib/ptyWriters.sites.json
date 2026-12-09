@@ -1,0 +1,15 @@
+{
+  "about": "Story DT1b: every place in src/ (outside tests) that writes to a PTY, with its file, enclosing function and class. A connection tab takes only 'user send' writes, which pass { userSend: true }, and the terminal's own input. src/lib/__tests__/ptyWriters.test.ts checks this list against the code.",
+  "sites": [
+    { "file": "src/lib/terminalCommands.ts", "function": "writePtyInput", "class": "terminal input" },
+    { "file": "src/lib/terminalCommands.ts", "function": "writePty", "class": "terminal input" },
+    { "file": "src/hooks/useTerminal.ts", "function": "wireInput", "class": "terminal input" },
+    { "file": "src/App.tsx", "function": "sendEnterToTerminal", "class": "user send" },
+    { "file": "src/components/Scratchpad.tsx", "function": "sendEnter", "class": "user send" },
+    { "file": "src/components/Scratchpad.tsx", "function": "send", "class": "user send" },
+    { "file": "src/components/Scratchpad.tsx", "function": "sendChain", "class": "user send" },
+    { "file": "src/lib/terminalCommands.ts", "function": "sendToActiveTerminal", "class": "refused in a connection" },
+    { "file": "src/lib/terminalCommands.ts", "function": "typeWhenReady", "class": "refused in a connection" },
+    { "file": "src/components/SubTerminalNotice.tsx", "function": "insert", "class": "refused in a connection" }
+  ]
+}

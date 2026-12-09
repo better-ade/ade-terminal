@@ -60,7 +60,7 @@ impl Ade {
             for request in requests {
                 let window = Window::new();
                 let shell = (sub_shell[0].to_string(), sub_shell[1..].iter().map(|a| a.to_string()).collect());
-                let new = NewPty { rows: 24, cols: 80, cwd: Some(request.cwd.clone()), request_id: Some(request.request_id), owner: "main", shell, vault: vec![] };
+                let new = NewPty { rows: 24, cols: 80, cwd: Some(request.cwd.clone()), request_id: Some(request.request_id), owner: "main", shell, vault: vec![], connection: false };
                 let made = create_pty_core(&table, &agent2, new, window.out());
                 kept.lock().unwrap().push(window);
                 let done = match made {
@@ -77,7 +77,7 @@ impl Ade {
     fn caller(&self, dir: &Path) -> u32 {
         let window = Window::new();
         let shell = (BASH[0].to_string(), BASH[1..].iter().map(|a| a.to_string()).collect());
-        let new = NewPty { rows: 24, cols: 80, cwd: Some(dir.to_string_lossy().into_owned()), request_id: None, owner: "main", shell, vault: vec![] };
+        let new = NewPty { rows: 24, cols: 80, cwd: Some(dir.to_string_lossy().into_owned()), request_id: None, owner: "main", shell, vault: vec![], connection: false };
         let id = create_pty_core(&self.ptys, &self.agent, new, window.out()).unwrap();
         self.windows.lock().unwrap().push(window);
         let deadline = Instant::now() + Duration::from_secs(10);

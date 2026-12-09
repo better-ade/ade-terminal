@@ -1663,7 +1663,7 @@ mod typing_pty_tests {
         let agent = crate::agent_status::AgentStatus::start(Err("helper missing".into()));
         let window = Window::new();
         let shell = (argv[0].to_string(), argv[1..].iter().map(|a| a.to_string()).collect());
-        let new = NewPty { rows: 24, cols: 80, cwd: None, request_id: Some(1), owner: "main", shell, vault: vec![] };
+        let new = NewPty { rows: 24, cols: 80, cwd: None, request_id: Some(1), owner: "main", shell, vault: vec![], connection: false };
         (create_pty_core(manager, &agent, new, window.out()).unwrap(), window)
     }
 
