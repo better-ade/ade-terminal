@@ -388,7 +388,8 @@ describe("ct5b_saved_state", () => {
     const f = { path: "src/main.rs", first: "2026-12-03T01:00:00Z", last: "2026-12-03T01:00:00Z" };
     act(() => ledgers[tabId].onmessage?.({ sessions: 1, outside: 0, repos: [{ root: API, name: "api", branch: "dev", files: [f] }] }));
     await waitFor(() => expect(screen.queryByRole("treeitem", { name: "app" })).toBeNull());
-    fireEvent.click(item("Changes", item("api")));
+    // api's section; at this hub its Projects row (story HP1) comes after it.
+    fireEvent.click(item("Changes", screen.getAllByRole("treeitem", { name: "api" })[0]));
     expect(saved()).toEqual({ [`repo\t${API}`]: true, [`changes\t${API}`]: false });
     // And back: the folder view seeds from the current map.
     act(() => ledgers[tabId].onmessage?.({ sessions: 0, repos: [], outside: 0 }));

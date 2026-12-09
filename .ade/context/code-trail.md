@@ -84,6 +84,15 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
   the rest of the linked and added repositories' changes behind a collapsed "Other changes in these repos (n)" (region
   "Other changes"; none from a repository only the ledger brings in). Opened and Open path work as before (Open path
   also searches the ledger repositories).
+- At a hub (`trail_open`'s `hub`), ledger mode ends in a "Projects" group (story HP1; `RepoSections`' `projects`:
+  CT5a's `repos` and `overflow`, front end only, no new root or command). One row per linked repository, collapsed by
+  default: name, branch, `via <file>`, change count. Touched rows (a ledger repository: the session edited it) come
+  first, marked "touched", then the rest, each part in CT5a's order. A touched row counts and lists only its changes the
+  session didn't make ("N other changes"; its section above has the session's files) and takes them from that section,
+  so it adds no watch; such a repository's changes are not repeated under "Other changes in these repos". An untouched
+  row runs its own `changes_status` and watch, as a section does, and feeds `onStatus`. Expanded, a row lists its
+  changed files; a click opens one as in ledger mode's sections. `overflow` is "N more not shown" in the group (its
+  paths in the title), never a row and never read. No group off a hub or in the folder view.
 - Registry: `TabRoots.ledger: LedgerRoots` (root -> the ledger's repo-relative files there), set by
   `TrailRegistry::set_ledger(tabId, roots)` (each root is the canonical top level of a repository whose edited folder
   passed `check_added(dir, home, false)`), searched by `access()` after the linked and added roots, kept by
@@ -241,11 +250,12 @@ type TrailFile = { text: string; marks: Marks; truncated: boolean };
   without touching the saved state, so clearing it restores the expansion.
 - **Saved state** `Tab.trailTree` / `SavedTab.trailTree` (`setTrailTree(id, map)`; saved in `trailFields` and in the
   non-terminal save; sanitised on load to boolean values): a map node id -> expanded, holding only what the user set.
-  Node ids: `repo\t<root>`, `changes\t<root>`, `opened\t<root>`, `files\t<root>`, `dir\t<root>\t<path>`. A node
+  Node ids: `repo\t<root>`, `changes\t<root>`, `opened\t<root>`, `files\t<root>`, `dir\t<root>\t<path>`, and
+  story HP1's `projects` (the group, open by default) and `project\t<root>` (a row, closed by default). A node
   not in it takes its default: a repository is open when it is the own one or holds, or has held in this view, the
   open file (every one in CT9's ledger list only; a folder with no own repository keeps its linked ones closed);
   Changes and Opened open; Files and folders closed. In the ledger list, files opened in a repository with no node
-  there sit in a top-level "Opened" group (id `opened`).
+  there sit in a top-level "Opened" group (id `opened`). "Collapse all" also closes each Projects row.
 
 ## Open path and Add repository (story CT2)
 
