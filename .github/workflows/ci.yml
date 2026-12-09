@@ -224,6 +224,9 @@ jobs:
   installer-linux:
     name: Linux installer (shellcheck, real install)
     runs-on: ubuntu-latest
+    env:
+      # Signs install.sh's GitHub API calls; unsigned, a shared runner hits the rate limit (CI1).
+      ADE_INSTALL_GITHUB_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
