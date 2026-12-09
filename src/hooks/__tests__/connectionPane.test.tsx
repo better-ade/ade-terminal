@@ -13,14 +13,18 @@ const h = vi.hoisted(() => {
   /** Every invoke, in order. create_pty answers with the next PTY id. */
   const calls: Array<[string, Record<string, unknown> | undefined]> = [];
   let next = 40;
-  /** Story DT1b: create_pty waits for this, when set, before it answers. */
-  const gate: { wait: Promise<void> | null } = { wait: null };
+  /**
+   * Story DT1b: create_pty waits for `wait`, when set, before it answers.
+   * Story DT1c: reattach_pty waits for `reattach`, when set.
+   */
+  const gate: { wait: Promise<void> | null; reattach: Promise<void> | null } = { wait: null, reattach: null };
   const invoke = vi.fn((cmd: string, args?: Record<string, unknown>) => {
     calls.push([cmd, args]);
     if (cmd === "create_pty") {
       const id = next++;
       return gate.wait ? gate.wait.then(() => id) : Promise.resolve(id);
     }
+    if (cmd === "reattach_pty" && gate.reattach) return gate.reattach.then(() => null);
     if (cmd === "get_pty_cwd") return Promise.resolve("/code/shop");
     return Promise.resolve(null as unknown);
   });
@@ -81,11 +85,20 @@ vi.mock("../../lib/terminalFileLinks", () => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke, Channel: class { onmessage: unknown = null; } }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.0.0" }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: async () => {} }));
+/** Story DT1c: the windows detachTabToWindow opens, with the URL each is given. */
+const windows = vi.hoisted(() => [] as string[]);
+vi.mock("@tauri-apps/api/webviewWindow", () => ({
+  WebviewWindow: class {
+    constructor(_label: string, opts: { url: string }) { windows.push(opts.url); }
+    once() {}
+  },
+}));
 
 import { useTerminal, destroyInstance, getPtyCwd, restartInstance, stopIdlePolling } from "../useTerminal";
-import { isConnectionPty } from "../../lib/terminalCommands";
+import { isConnectionPty, writePty, ConnectionPaneError } from "../../lib/terminalCommands";
+import { detachTabToWindow, tabFromDetached, type SerializedTab } from "../../lib/detachWindow";
 import { useSettingsStore } from "../../stores/settingsStore";
-import { useTabStore, allTabPanes } from "../../stores/tabStore";
+import { useTabStore, allTabPanes, ownViewOnly, type Tab } from "../../stores/tabStore";
 
 function Pane({ id }: { id: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -132,6 +145,8 @@ afterEach(async () => {
   h.calls.length = 0;
   h.fileLinks.length = 0;
   h.gate.wait = null;
+  h.gate.reattach = null;
+  windows.length = 0;
   frames = [];
 });
 
@@ -266,5 +281,87 @@ describe("story DT1b: a connection tab is the user's alone", () => {
     const id = paneOf(conn).ptyId!;
     expect(id).not.toBeNull();
     expect(isConnectionPty(id)).toBe(false);
+  });
+});
+
+/**
+ * Story DT1c: a connection's tab moved to its own window keeps its connection
+ * and all three DT1b guards there. The PTY ids are ones this window never
+ * started, as for a tab the main window moved here: this window's own marks
+ * start empty.
+ */
+describe("dt1c_reattach_keeps_connection", () => {
+  const leafTab = (id: string, paneId: string, ptyId: number, connection?: string): Tab =>
+    ({ id, name: id, ...ownViewOnly({ type: "pane", pane: { id: paneId, ptyId, ...(connection ? { connection } : {}) } }, paneId) });
+  const reattachCalls = () => h.calls.filter(([c]) => c === "reattach_pty").map(([, args]) => args!);
+
+  /** Moves tab `tabId` from the "main window" as the app does; returns what the new window is given. */
+  async function moveToNewWindow(tabId: string): Promise<SerializedTab> {
+    await detachTabToWindow(tabId);
+    // The main window disposes its terminals for the tab a moment later. It is
+    // another window in the app; here it shares the module, so let it finish.
+    await settle();
+    const url = windows[windows.length - 1];
+    return JSON.parse(decodeURIComponent(url.replace("index.html?detached=", ""))) as SerializedTab;
+  }
+
+  /** The detached window: its store holds the moved tab (as DetachedApp seeds it) and its pane mounts. */
+  async function openInDetachedWindow(serialized: SerializedTab) {
+    const tab = tabFromDetached(serialized);
+    useTabStore.setState({ tabs: [tab], activeTabId: tab.id, closedTabs: [] });
+    render(<Pane id={allTabPanes(tab)[0].id} />);
+    await settle();
+  }
+
+  it("dt1c_reattach_keeps_connection: the moved pane keeps its connection and every DT1b guard; its exit clears the mark", async () => {
+    useTabStore.setState({ tabs: [leafTab("keep", "k1", 69), leafTab("web1", "w1", 70, "ssh-config:web1")], activeTabId: "web1", closedTabs: [] });
+    const sent = await moveToNewWindow("web1");
+    expect(sent.root).toEqual({ type: "pane", pane: expect.objectContaining({ id: "w1", ptyId: 70, connection: "ssh-config:web1" }) });
+    expect(isConnectionPty(70)).toBe(false);
+
+    // Marked while reattach_pty is still on its way: an app write in that gap is refused too.
+    let attached!: () => void;
+    h.gate.reattach = new Promise<void>((r) => { attached = r; });
+    await openInDetachedWindow(sent);
+    expect(reattachCalls()).toEqual([expect.objectContaining({ id: 70 })]);
+    expect(createPtyCalls()).toEqual([]);
+    expect(isConnectionPty(70)).toBe(true);
+    await act(async () => { attached(); });
+    await settle();
+    expect(isConnectionPty(70)).toBe(true);
+
+    // Guard 1: app writes are refused, and nothing is written.
+    await expect(writePty(70, "ls\r")).rejects.toBeInstanceOf(ConnectionPaneError);
+    expect(h.calls.filter(([c]) => c === "write_pty")).toEqual([]);
+    // Guard 2: its file links are off.
+    expect(h.fileLinks[h.fileLinks.length - 1].enabled?.()).toBe(false);
+    // Guard 3: no local folder, and the backend is not asked.
+    expect(await getPtyCwd("w1")).toBeNull();
+    expect(h.calls.filter(([c]) => c === "get_pty_cwd")).toEqual([]);
+
+    // Its exit clears the mark.
+    act(() => (reattachCalls()[0].onEvent as { onmessage: (e: unknown) => void }).onmessage({ type: "exit" }));
+    expect(isConnectionPty(70)).toBe(false);
+
+    // Restart terminals there reconnects the same connection, marked.
+    let restarted: number | null = null;
+    await act(async () => { restarted = await restartInstance("w1", null, useTabStore.getState().setPtyId); });
+    expect(createPtyCalls()).toEqual([expect.objectContaining({ connection: "ssh-config:web1" })]);
+    expect(isConnectionPty(restarted!)).toBe(true);
+  });
+
+  it("dt1c_reattach_keeps_connection: a moved plain pane gets none of the guards, as before", async () => {
+    useTabStore.setState({ tabs: [leafTab("keep", "k1", 69), leafTab("shell", "p1", 71)], activeTabId: "shell", closedTabs: [] });
+    const sent = await moveToNewWindow("shell");
+    expect(sent.root).toEqual({ type: "pane", pane: { id: "p1", ptyId: 71 } });
+    await openInDetachedWindow(sent);
+    expect(reattachCalls()).toEqual([expect.objectContaining({ id: 71 })]);
+    expect(isConnectionPty(71)).toBe(false);
+    await writePty(71, "ls\r");
+    expect(h.calls.filter(([c]) => c === "write_pty").map(([, a]) => a?.id)).toEqual([71]);
+    expect(h.fileLinks[h.fileLinks.length - 1].enabled?.()).toBe(true);
+    expect(await getPtyCwd("p1")).toBe("/code/shop");
+    await act(async () => { await restartInstance("p1", "/code/shop", useTabStore.getState().setPtyId); });
+    expect(createPtyCalls()).toEqual([expect.objectContaining({ connection: null, cwd: "/code/shop" })]);
   });
 });

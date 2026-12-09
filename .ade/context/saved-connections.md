@@ -3,7 +3,8 @@
 Status: **approved by the owner on 2026-12-08** with stories DT1, DT1b, DT2 and DT3 (ADR 0048). Replaces
 `saved-servers.md` and `server-panes.md`. Each part lands with its story: DT1's and DT1b's parts are built; parts
 marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/story-saved-ssh-sessions-open-ssh-in-a-tab.md` (DT1),
-`_bmad-output/backlog/story-a-connection-tab-is-the-users-alone.md` (DT1b).
+`_bmad-output/backlog/story-a-connection-tab-is-the-users-alone.md` (DT1b), `_bmad-output/backlog/story-dt1s-loose-ends.md`
+(DT1c).
 
 ## The store (`src-tauri/src/devtools.rs`)
 
@@ -12,7 +13,7 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
 - It never holds a secret. (DT2) A saved password shows there only as `hasPassword: true`.
 - A file that does not parse lists nothing, and a save refuses to overwrite it, naming the file.
 - `~/.ssh/config` is read, never written. Its `Host` names are listed; patterns (`*`, `?`, `!`) and `Match` blocks are
-  skipped, `Include` is not followed. Each has the id `ssh-config:<name>` and opens as `ssh -- <name>`. `launch` reads
+  skipped, `Include` is not followed. A word that starts with `#` ends the line (DT1c). Each has the id `ssh-config:<name>` and opens as `ssh -- <name>`. `launch` reads
   the config again and refuses a name that is gone or breaks the host rule.
 
 ## The record (`devtools::Conn`, camelCase in JSON)
@@ -33,7 +34,8 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
 
 - Nothing is option-like. A value that starts with `-`, or holds whitespace, a quote or a control character, is
   refused. The error names the field; the file is not changed.
-- Hosts and users: `[A-Za-z0-9._:%@\[\]-]`. Forwards: `[A-Za-z0-9._:\[\]]`. Identity: absolute; only control
+- Hosts and users: `[A-Za-z0-9._:%@\[\]-]`. (DT1c) The jump host's host part (after its last `@`, less a leading
+  `[`) can't start with `-` either: OpenSSH puts it last in its ProxyCommand. Forwards: `[A-Za-z0-9._:\[\]]`. Identity: absolute; only control
   characters are refused.
 - (DT2) Database names: `[A-Za-z0-9._$-]`, not starting with `-` (so `host=…` and `postgresql://…` are refused).
   SQLite path: absolute, no control character, an existing file.
@@ -57,7 +59,10 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
 
 - `create_pty` with `connection: null` is today's terminal: the user's shell with the vault. With an id,
   `devtools::launch(app, id)` gives `((program, args), env)` and the vault is not applied. The choice is
-  `pty::program_and_env(app, connection)`. The tab keeps every other
+  `pty::program_and_env(app, connection)`, called by `pty::pty_request` (DT1c), which builds `create_pty`'s
+  `NewPty`. (DT1c) For a connection, `NewPty.unset` is every name in the vault index (`vault::names`, never the
+  keychain): `create_pty_core` removes each from what the PTY inherits of ADE's own environment, before the vault
+  loop. A plain terminal's `unset` is empty. The tab keeps every other
   variable a plain terminal gets; this narrows `terminal-open.md`'s "Environment of a new terminal" for that tab.
 - `launch` loads the connection, runs `check`, builds `argv` and wraps it with `through_login_shell`. DT1: `env` is
   empty.
@@ -67,7 +72,8 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
   - (DT2) Mysql: `mysql [-h host] [-P port] [-u user] [--ssl-mode=REQUIRED|VERIFY_IDENTITY] [-D database]`
   - (DT2) Sqlite: `sqlite3 [-readonly] <path>`
   - (DT3) Redis: `redis-cli [-h host] [-p port, not 6379] [--user user] [--tls] [-n database]`
-- macOS and Linux: `[$SHELL, -l, -c, EXEC, <program>, <args>...]`. The user's `PATH` applies and the arguments arrive
+- macOS and Linux: `[$SHELL, -l, -c, EXEC, <program>, <args>...]`. (DT1c) `$SHELL` is used only when its file name
+  is `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh` or `ash`; any other (fish, csh, tcsh, nu) gives `/bin/sh`. The user's `PATH` applies and the arguments arrive
   as `"$@"`, never parsed by a shell. `EXEC` is:
   ```sh
   command -v "$0" >/dev/null 2>&1 || { printf '%s is not installed on this computer.\n' "$0"; exit 127; }; exec "$0" "$@"
@@ -93,7 +99,10 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
 - `Pane.connection?: string`: the saved connection the pane runs. Only a new tab's first pane carries it
   (`addTab(name, undefined, { connection })`); a split is a plain pane.
 - A tab with any pane holding `connection` is left out of the saved session. It reopens from Connect.
+- (DT1c) Reopen closed tab and Duplicate keep it: `ClosedTab.connection?: string` is the closed tab's connection
+  (from any of its panes), and the reopened tab's first pane gets it; Duplicate passes `{ connection }` to `addTab`.
 - The terminal instance keeps `connection`, so Restart terminals reconnects that pane rather than giving it a shell.
+- (DT1c) In Connect's New or Edit form, Escape is Cancel (back to the list, the error cleared); in the list it closes.
 - Connect opens from New tab ("Connect…", key D) and the palette; `requestConnect()` (`src/lib/connect.ts`) sends
   the window event `request-connect`.
 
@@ -118,8 +127,12 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
   keeps today's close.
 - As built: `NewPty.connection: bool` carries the flag to `create_pty_core`. Destroy and restart clear the mark once
   `kill_pty` has answered, so app writes stay refused until the PTY is gone. A client that exits before `create_pty`
-  answers is never marked. The mark lives in the window's webview: a tab moved to its own window is not marked there
-  (reported with DT1b, not built).
+  answers is never marked. The mark lives in the window's webview.
+- (DT1c) A tab moved to its own window keeps `Pane.connection` (the detached URL carries the pane whole), and
+  `createReattachedInstance(paneId, ptyId, setPtyId, connection?)` gives the reattached instance its `connection`
+  and marks the PTY in that window before `reattach_pty` answers. All three guards hold there; its exit clears the
+  mark; a failed reattach keeps it. The new window's store holds the pane before its Pane mounts, and its PTY is
+  unmarked until then.
 
 ## Done with DT1
 

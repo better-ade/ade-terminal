@@ -502,17 +502,26 @@ export function wireInput(inst: TerminalInstance) {
   });
 }
 
-// A terminal for a PTY that already runs (a tab moved to a detached window).
+/**
+ * A terminal for a PTY that already runs (a tab moved to a detached window).
+ * Story DT1c: a saved connection's pane keeps its connection and its DT1b
+ * guards here. Its PTY is marked at once, as the id is known before
+ * reattach_pty answers; the mark stays if reattaching fails (ids are never
+ * reused), and its exit clears it.
+ */
 async function createReattachedInstance(
   paneId: string,
   ptyId: number,
   setPtyId: (paneId: string, ptyId: number) => void,
+  connection?: string,
 ): Promise<TerminalInstance> {
-  const inst: TerminalInstance = { ...openTerminal(paneId), ptyId };
+  const inst: TerminalInstance = { ...openTerminal(paneId), ptyId, connection };
   instances.set(paneId, inst);
 
   try {
-    inst.channel = ptyChannel(paneId, inst.term);
+    const mark = connectionMark(paneId, inst.term, connection);
+    inst.channel = mark.channel;
+    mark.started(ptyId);
     await invoke("reattach_pty", { id: ptyId, onEvent: inst.channel });
     setPtyId(paneId, ptyId);
   } catch (err) {
@@ -790,7 +799,7 @@ export function useTerminal(paneId: string, containerRef: React.RefObject<HTMLDi
         // reattach to it instead of starting a new one.
         const pane = useTabStore.getState().tabs.flatMap((t) => allTabPanes(t)).find((p) => p.id === paneId);
         if (pane?.ptyId) {
-          inst = await createReattachedInstance(paneId, pane.ptyId, setPtyId);
+          inst = await createReattachedInstance(paneId, pane.ptyId, setPtyId, pane.connection);
         } else {
           // While this effect is still mounted, the terminal is seated here
           // first so the banner and the shell get the pane's real size.
