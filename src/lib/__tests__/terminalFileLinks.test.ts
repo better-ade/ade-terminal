@@ -114,6 +114,29 @@ describe("registerFileLinks", () => {
     expect(open.mock.calls[3][1]).not.toHaveProperty("inTab");
   });
 
+  it("dt1b_no_file_links_in_a_connection", async () => {
+    // Story DT1b: a connection's paths are on the other machine. With
+    // `enabled()` false the provider gives no links, and asks nothing.
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) =>
+      cmd === "resolve_file_paths" ? (args as { paths: string[] }).paths.map((p) => `/r/${p}`) : null);
+    const open = vi.fn();
+    const getCwd = vi.fn(async () => "/r");
+    let enabled = false;
+    const { term, links } = fakeTerminal("error in src/App.tsx:42:7");
+    registerFileLinks(term, getCwd, open, () => enabled);
+    expect(await links()).toBeUndefined();
+    expect(getCwd).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+
+    // With it true, the link as today.
+    enabled = true;
+    const found = await links();
+    expect(found?.map((l) => l.text)).toEqual(["src/App.tsx"]);
+    found![0].activate(new MouseEvent("click"), found![0].text);
+    expect(open.mock.calls).toEqual([["/r/src/App.tsx", { line: 42, col: 7 }]]);
+  });
+
   it("a path Claude Code broke across rows keeps its line and column", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) =>
       cmd === "resolve_file_paths" ? (args as { paths: string[] }).paths.map((p) => (p.startsWith("/") ? p : `/r/${p}`)) : null);

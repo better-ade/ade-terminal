@@ -6,6 +6,7 @@ import { useAgentTrackerStore } from "../../stores/agentTrackerStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { PROVIDERS } from "../../data/providers";
 import { decideBusy, type Fg } from "../../lib/paneBusy";
+import { clearConnectionPty, markConnectionPty } from "../../lib/terminalCommands";
 
 // AgentPicker's mount effect calls invoke("check_command_exists", ...) for
 // each provider to detect installed CLIs. Outside a real Tauri runtime there
@@ -350,6 +351,29 @@ describe("AgentPicker typing into This terminal", () => {
       expect(screen.getByRole("alert").textContent).toBe("This terminal is running tmux. Choose New tab.");
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("dt1b_agent_picker_says_why", async () => {
+    // Story DT1b: a tab that runs a saved connection is signed in to another
+    // machine, so the agent is not typed there.
+    const start = vi.spyOn(useAgentTrackerStore.getState(), "startSession");
+    start.mockClear();
+    const onClose = vi.fn();
+    act(() => { useTabStore.getState().addTab("prod-db", undefined, { connection: "c1" }); });
+    attachPty(43);
+    markConnectionPty(43);
+    try {
+      await renderPicker(onClose);
+      await clickRow("Claude");
+      await waitFor(() =>
+        expect(screen.getByRole("alert").textContent).toBe("This tab is signed in to another machine. Choose New tab."),
+      );
+      expect(tauri.ptyWrites).toEqual([]);
+      expect(start).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      clearConnectionPty(43);
     }
   });
 

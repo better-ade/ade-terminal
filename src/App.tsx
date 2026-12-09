@@ -334,7 +334,7 @@ export default function App() {
   const sendEnterToTerminal = useCallback(() => {
     const ptyId = getActivePtyId();
     if (ptyId === null) return;
-    writePty(ptyId, "\r").catch(() => {});
+    writePty(ptyId, "\r", { userSend: true }).catch(() => {});
   }, [getActivePtyId]);
 
   // Guarded close: confirm before discarding unsaved edits or killing a live

@@ -175,14 +175,21 @@ function overlaps(a: CellRange, b: CellRange): boolean {
  * paths resolve against; `open` receives the absolute path of a clicked file
  * and the line and column of its `:line:col` suffix, when it had one, with
  * `inTab` when the click held the platform's modifier (⌘, or Ctrl on Linux).
+ * While `enabled()` is false it gives no links (story DT1b: a terminal signed
+ * in to another machine, whose paths are not on this one).
  */
 export function registerFileLinks(
   term: Terminal,
   getCwd: () => Promise<string | null>,
   open: (path: string, opts: OpenFileOptions) => void,
+  enabled: () => boolean = () => true,
 ): void {
   const provider: ILinkProvider = {
     provideLinks(lineNumber, callback) {
+      if (!enabled()) {
+        callback(undefined);
+        return;
+      }
       type Found = { path: string; line?: number; col?: number; start: { x: number; y: number }; end: { x: number; y: number } };
       // Each found path, as 1-based cells, kept only when it covers this row.
       const covering = (c: PathCandidate, start: Found["start"], end: Found["end"]): Found[] =>

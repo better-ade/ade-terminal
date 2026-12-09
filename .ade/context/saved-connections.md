@@ -1,8 +1,8 @@
 # Saved connections: the store, the record, the commands, the start, the guards
 
 Status: **approved by the owner on 2026-12-08** with stories DT1, DT1b, DT2 and DT3 (ADR 0048). Replaces
-`saved-servers.md` and `server-panes.md`. Each part lands with its story: DT1's parts are built; parts marked (DT1b),
-(DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/story-saved-ssh-sessions-open-ssh-in-a-tab.md` (DT1),
+`saved-servers.md` and `server-panes.md`. Each part lands with its story: DT1's and DT1b's parts are built; parts
+marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/story-saved-ssh-sessions-open-ssh-in-a-tab.md` (DT1),
 `_bmad-output/backlog/story-a-connection-tab-is-the-users-alone.md` (DT1b).
 
 ## The store (`src-tauri/src/devtools.rs`)
@@ -116,6 +116,10 @@ Status: **approved by the owner on 2026-12-08** with stories DT1, DT1b, DT2 and 
   PTY, `pty.rs` `remove` ends the client by signal (SIGHUP to its process group, up to 1 s, then SIGKILL; on Windows,
   kill) and reaps it before the writer drops, so the writer's newline and end-of-file reach no one. A local terminal
   keeps today's close.
+- As built: `NewPty.connection: bool` carries the flag to `create_pty_core`. Destroy and restart clear the mark once
+  `kill_pty` has answered, so app writes stay refused until the PTY is gone. A client that exits before `create_pty`
+  answers is never marked. The mark lives in the window's webview: a tab moved to its own window is not marked there
+  (reported with DT1b, not built).
 
 ## Done with DT1
 

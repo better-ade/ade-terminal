@@ -6,7 +6,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { registerFileLinks } from "../lib/terminalFileLinks";
 import { isAppShortcut } from "../lib/shortcuts";
 import { openFileFromTerminal } from "../lib/openFile";
-import { writePtyInput } from "../lib/terminalCommands";
+import { clearConnectionPty, markConnectionPty, writePtyInput } from "../lib/terminalCommands";
 import { bannerLines, shouldShowBanner } from "../lib/banner";
 import { SearchAddon } from "@xterm/addon-search";
 import { SerializeAddon } from "@xterm/addon-serialize";
@@ -145,11 +145,15 @@ function isPaneActive(paneId: string): boolean {
 /**
  * Dispose a pane's terminal and kill its shell. `storePtyId` is the store's
  * id for the pane: it kills a pane that has a shell but no instance yet.
+ * A saved connection's mark (story DT1b) is cleared once the kill is done,
+ * so app writes stay refused until the PTY is gone.
  */
 function destroyInstance(paneId: string, storePtyId?: number | null) {
   const inst = instances.get(paneId);
   const ptyId = inst ? inst.ptyId : storePtyId;
-  if (ptyId != null) invoke("kill_pty", { id: ptyId });
+  if (ptyId != null) {
+    void Promise.resolve(invoke("kill_pty", { id: ptyId })).catch(() => {}).then(() => clearConnectionPty(ptyId));
+  }
   detachInstance(paneId);
 }
 
@@ -392,7 +396,8 @@ function openTerminal(paneId: string) {
   }));
 
   term.open(wrapper);
-  registerFileLinks(term, () => getPtyCwd(paneId), openFileFromTerminal);
+  // Story DT1b: a saved connection's paths are on the other machine.
+  registerFileLinks(term, () => getPtyCwd(paneId), openFileFromTerminal, () => !instances.get(paneId)?.connection);
 
   // WebGL comes later, when the terminal is seated (seatTerminal). Images
   // (sixel, iTerm) come once their chunk loads: the first prompt does not
@@ -409,8 +414,8 @@ function openTerminal(paneId: string) {
   return { term, fitAddon, searchAddon, serializeAddon, wrapper };
 }
 
-/** Channel that streams a PTY's output into `term`. */
-function ptyChannel(paneId: string, term: Terminal): Channel<PtyEvent> {
+/** Channel that streams a PTY's output into `term`. `onExit` runs when its program ends. */
+function ptyChannel(paneId: string, term: Terminal, onExit?: () => void): Channel<PtyEvent> {
   const onEvent = new Channel<PtyEvent>();
   onEvent.onmessage = (event) => {
     if (event.type === "output" && event.data) {
@@ -419,12 +424,33 @@ function ptyChannel(paneId: string, term: Terminal): Channel<PtyEvent> {
       markActivity(paneId);
       recordingTap?.(paneId, bytes);
     } else if (event.type === "exit") {
+      onExit?.();
       term.writeln("\r\n\x1b[38;5;241m[Process exited]\x1b[0m");
     } else if (event.type === "error") {
       term.writeln(`\r\n\x1b[31m[Error: ${event.message}]\x1b[0m`);
     }
   };
   return onEvent;
+}
+
+/**
+ * Story DT1b: the mark on a saved connection's PTY, which refuses app writes
+ * to it (`writePty`). `channel` goes to create_pty; once it answers, `started`
+ * marks the PTY, unless the connection's program already exited. Its exit
+ * clears the mark.
+ */
+function connectionMark(paneId: string, term: Terminal, connection: string | undefined) {
+  let id: number | null = null;
+  let exited = false;
+  const channel = ptyChannel(paneId, term, () => {
+    exited = true;
+    if (id !== null) clearConnectionPty(id);
+  });
+  const started = (ptyId: number) => {
+    id = ptyId;
+    if (connection && !exited) markConnectionPty(ptyId);
+  };
+  return { channel, started };
 }
 
 /** How a bracketed paste starts: ESC, but the user's text, not xterm's reply. */
@@ -618,7 +644,8 @@ async function createInstance(paneId: string, setPtyId: (paneId: string, ptyId: 
 
   try {
     const made = { rows: term.rows || 24, cols: term.cols || 80 };
-    inst.channel = ptyChannel(paneId, term);
+    const mark = connectionMark(paneId, term, connection);
+    inst.channel = mark.channel;
     const ptyId = await invoke<number>("create_pty", {
       rows: made.rows,
       cols: made.cols,
@@ -635,6 +662,7 @@ async function createInstance(paneId: string, setPtyId: (paneId: string, ptyId: 
       return inst;
     }
     inst.ptyId = ptyId;
+    mark.started(ptyId);
     setPtyId(paneId, ptyId);
     // A --focus mount, or showing a tab opened behind, can fit the terminal
     // while create_pty awaits, with no PTY to resize yet: the PTY gets the
@@ -667,10 +695,12 @@ async function restartInstance(paneId: string, cwd: string | null, setPtyId: (pa
   if (inst.channel) inst.channel.onmessage = () => {};
   inst.ptyId = null; // typing meanwhile goes nowhere
   await invoke("kill_pty", { id: old }).catch(() => {});
+  clearConnectionPty(old); // story DT1b: cleared once the old PTY is gone
   if (instances.get(paneId) !== inst) return null; // closed meanwhile
   inst.term.reset();
   try {
-    inst.channel = ptyChannel(paneId, inst.term);
+    const mark = connectionMark(paneId, inst.term, inst.connection);
+    inst.channel = mark.channel;
     const ptyId = await invoke<number>("create_pty", {
       rows: inst.term.rows || 24,
       cols: inst.term.cols || 80,
@@ -685,6 +715,7 @@ async function restartInstance(paneId: string, cwd: string | null, setPtyId: (pa
       return null;
     }
     inst.ptyId = ptyId;
+    mark.started(ptyId);
     setPtyId(paneId, ptyId);
     return ptyId;
   } catch (err) {
@@ -839,7 +870,7 @@ function getSearchAddon(paneId: string): SearchAddon | null {
 
 async function getPtyCwd(paneId: string): Promise<string | null> {
   const inst = instances.get(paneId);
-  if (!inst || inst.ptyId === null) return null;
+  if (!inst || inst.ptyId === null || inst.connection) return null; // DT1b: a connection has no local folder
   try {
     return await invoke<string>("get_pty_cwd", { id: inst.ptyId });
   } catch {

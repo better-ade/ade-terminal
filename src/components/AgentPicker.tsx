@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useTabStore } from "../stores/tabStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useAgentTrackerStore } from "../stores/agentTrackerStore";
-import { runInNewTabPane, typeWhenReady } from "../lib/terminalCommands";
+import { ConnectionPaneError, runInNewTabPane, typeWhenReady } from "../lib/terminalCommands";
 import { paneBusy } from "../hooks/useTerminal";
 import { usePaneCwd } from "../stores/paneMetaStore";
 import { buildLaunchCommand, type Provider } from "../lib/agentCommand";
@@ -167,8 +167,11 @@ export default function AgentPicker({ onClose }: AgentPickerProps) {
       let typed: boolean;
       try {
         typed = await typeWhenReady(ptyId, cmd, () => getActivePtyId() === ptyId, free);
-      } catch {
-        setLaunchError("The agent could not be typed into this terminal; nothing was started.");
+      } catch (err) {
+        // Story DT1b: a connection's tab takes only what the user types or sends.
+        setLaunchError(err instanceof ConnectionPaneError
+          ? "This tab is signed in to another machine. Choose New tab."
+          : "The agent could not be typed into this terminal; nothing was started.");
         return;
       }
       if (!typed) {
