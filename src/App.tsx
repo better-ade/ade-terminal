@@ -2,7 +2,7 @@ import { useRef, useCallback, useEffect, useState, lazy, Suspense } from "react"
 import TabBar from "./components/TabBar";
 import PaneContainer from "./components/PaneContainer";
 import TerminalPane from "./components/TerminalPane";
-import SubTerminalStrip, { SubTerminalAnnouncer, SUB_TERMINAL_CONTENT_ID } from "./components/SubTerminalStrip";
+import SubTerminalStrip, { SubTerminalAnnouncer, SubTerminalTypedNotice, SUB_TERMINAL_CONTENT_ID } from "./components/SubTerminalStrip";
 import type { ScratchpadHandle } from "./components/Scratchpad";
 import ShortcutsBar from "./components/ShortcutsBar";
 import ConfirmDialog from "./components/ConfirmDialog";
@@ -402,8 +402,8 @@ export default function App() {
                         <CodeTrailTab key={activeTab.id} tabId={activeTab.id} folder={activeTab.trailFolder} />
                       </Suspense>
                     : <div className="flex flex-col h-full">
-                        {/* Shows only while the tab has a sub-terminal. */}
-                        <SubTerminalStrip key={activeTab.id} tabId={activeTab.id} />
+                        {/* The shown sub-terminal's not-typed notice, just above its terminal (story 9). */}
+                        <SubTerminalTypedNotice tabId={activeTab.id} />
                         <div
                           id={SUB_TERMINAL_CONTENT_ID}
                           className="flex-1 min-h-0"
@@ -442,6 +442,8 @@ export default function App() {
             <ArtifactPanel request={artifactRequest} onClose={() => closePanel("artifact")} />
           </Suspense>
         )}
+        {/* Story FS1: the tab's views, at the far right edge; shows only while it has a sub-terminal. */}
+        {activeTab && <SubTerminalStrip key={activeTab.id} tabId={activeTab.id} />}
       </div>
       <Suspense fallback={null}>
         <Scratchpad ref={scratchpadRef} />
