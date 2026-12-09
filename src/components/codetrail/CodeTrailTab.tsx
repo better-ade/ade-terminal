@@ -720,6 +720,7 @@ export default function CodeTrailTab({
               onTree={onTree}
               edited={edited}
               othersFrom={[...linked, ...added].map((r) => r.root)}
+              projects={related.hub ? { repos: related.repos, overflow: related.overflow } : undefined}
               outside={byLedger.outside}
               skipped={[]}
               overflow={[]}

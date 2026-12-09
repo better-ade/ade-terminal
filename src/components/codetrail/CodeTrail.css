@@ -60,6 +60,8 @@
 .ct-repo__sub { font-size: 10px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }
 .ct-live { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: var(--green); }
 .ct-live--off { background: var(--yellow); }
+/* Story HP1: a project this session edited. */
+.ct-proj__touched { flex-shrink: 0; padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 10px; color: var(--text-secondary); }
 .ct-tree .ct-file__name { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ct-tree .ct-st-D { text-decoration: line-through; }
 .ct-file__note { font-size: 10px; color: var(--text-muted); font-style: italic; }
