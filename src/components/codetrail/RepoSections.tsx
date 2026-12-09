@@ -35,7 +35,20 @@ export const nodeId = {
   opened: (root: string) => `opened\t${root}`,
   files: (root: string) => `files\t${root}`,
   dir: (root: string, path: string) => `dir\t${root}\t${path}`,
+  /** Story HP1: a row of the hub's Projects group (the group itself is "projects"). */
+  project: (root: string) => `project\t${root}`,
 };
+
+/** Story HP1: the hub's projects, listed under the session's sections. */
+export interface Projects {
+  /** CT5a's linked repositories, in order. */
+  repos: TreeRepo[];
+  /** CT5a's overflow: counted, never listed. */
+  overflow: string[];
+}
+
+/** CT9: a repository's changes the session didn't make, or why they can't be listed. */
+type Others = ChangedFile[] | { error: string };
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
@@ -242,7 +255,7 @@ function RepoNode({ repo, where, edited, opened, defaultOpen, retry, listFiles, 
   retry: number;
   listFiles?: ListFiles;
   onStatus: (root: string, files: ChangedFile[]) => void;
-  onOthers?: (root: string, files: ChangedFile[]) => void;
+  onOthers?: (root: string, others: Others) => void;
   /** Only an added repository can be removed (story CT2). */
   onRemove?: (repo: Repo) => void;
 }) {
@@ -318,9 +331,11 @@ function RepoNode({ repo, where, edited, opened, defaultOpen, retry, listFiles, 
   const others = mine ? all.filter((f) => !mine.has(f.path)) : [];
   const othersKey = others.map((f) => f.path).join("\0");
   useEffect(() => {
-    if (files && onOthers) onOthers(root, others);
+    if (!onOthers) return;
+    if (files) onOthers(root, others);
+    else if (error) onOthers(root, { error });
     // `others` is new each render; its paths say when it changed.
-  }, [files, othersKey, root, onOthers]);
+  }, [files, othersKey, error, root, onOthers]);
   const byPath = new Map(all.map((f) => [f.path, f]));
   const status = useMemo(() => new Map((files ?? []).map((f) => [f.path, f.status])), [files]);
   const counted: ChangedFile[] = mine ? all.filter((f) => mine.has(f.path)) : all;
@@ -394,6 +409,95 @@ function RepoNode({ repo, where, edited, opened, defaultOpen, retry, listFiles, 
 }
 
 /**
+ * Story HP1: a row of the hub's Projects group, collapsed by default: the
+ * repository's name, branch, `via` and change count; expanded, its changed
+ * files. A touched one (the session edited it, so it has a section above)
+ * counts and lists only the changes that section doesn't.
+ */
+function ProjectNode({ repo, touched, others, live }: {
+  repo: TreeRepo;
+  touched: boolean;
+  /** Undefined until known. */
+  others: Others | undefined;
+  live?: boolean | null;
+}) {
+  const tree = useTree();
+  const id = nodeId.project(repo.root);
+  const files = Array.isArray(others) ? others : null;
+  const error = others && !Array.isArray(others) ? others.error : null;
+  const what = touched ? "other change" : "change";
+  const none = `no ${what}s`;
+  const shown = (files ?? []).filter((f) => matches(f.path, tree.filter));
+  return (
+    <Node id={id} label={repo.name} level={1} open={tree.isOpen(id, false)} className="ct-repo ct-proj" title={repo.root}
+      row={<>
+        <Badge name={repo.name} />
+        <span className="ct-repo__name">
+          <span className="ct-repo__title">{repo.name}</span>
+          <span className="ct-repo__sub">{repo.branch || "no branch"}{repo.via ? ` · via ${repo.via}` : ""}</span>
+        </span>
+        {touched && <span className="ct-proj__touched" title="This session edited it">touched</span>}
+        {live === false && <span className="ct-live ct-live--off" role="img" aria-label="not live, ↻ to retry" title="not live, ↻ to retry" />}
+        {files && <span className="ct-row__meta">{files.length ? `${fmt(files.length)} ${what}${files.length === 1 ? "" : "s"}` : none}</span>}
+      </>}>
+      {error && <Note>Can't list changes: {error}</Note>}
+      {!others && <Note>Listing…</Note>}
+      {files?.length === 0 && <Note>{none}</Note>}
+      {files && files.length > 0 && shown.length === 0 && <Note>no file matches</Note>}
+      {shown.map((f) => (
+        <FileRow key={f.path} root={repo.root} path={f.path} group={id} level={2} withDir status={f.status} added={f.added} removed={f.removed} />
+      ))}
+    </Node>
+  );
+}
+
+/**
+ * Story HP1: an untouched project, which no section watches: its own
+ * `changes_status` and watch, as a repository node's. A refresh re-watches a
+ * failed watch.
+ */
+function WatchedProjectNode({ repo, retry, onStatus }: {
+  repo: TreeRepo;
+  retry: number;
+  onStatus: (root: string, files: ChangedFile[]) => void;
+}) {
+  const { root } = repo;
+  const [others, setOthers] = useState<Others | undefined>(undefined);
+  const [live, setLive] = useState<boolean | null>(null);
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  const [watchGen, setWatchGen] = useState(0);
+  useEffect(() => {
+    let closed = false;
+    setLive(null);
+    const refresh = () => {
+      invoke<Changes | null>("changes_status", { dir: root }).then(
+        (data) => {
+          if (closed) return;
+          const next = data?.files ?? [];
+          setOthers(next);
+          onStatus(root, next);
+        },
+        (err) => { if (!closed) setOthers((o) => (Array.isArray(o) ? o : { error: String(err) })); },
+      );
+    };
+    refresh();
+    const stop = watchRepo(root, refresh, (on) => { if (!closed) setLive(on); });
+    return () => {
+      closed = true;
+      stop();
+    };
+  }, [root, onStatus, watchGen]);
+  const seenRetry = useRef(retry);
+  useEffect(() => {
+    if (retry === seenRetry.current) return;
+    seenRetry.current = retry;
+    if (liveRef.current === false) setWatchGen((g) => g + 1);
+  }, [retry]);
+  return <ProjectNode repo={repo} touched={false} others={others} live={live} />;
+}
+
+/**
  * The Code trail explorer (story CT5b; CT1's sections, `.ade/context/code-trail.md`):
  * one tree (WAI-ARIA tree pattern) of the repositories in order: the folder's own
  * ("this folder", or "this folder (hub)"), the "Linked repositories" heading and
@@ -404,10 +508,10 @@ function RepoNode({ repo, where, edited, opened, defaultOpen, retry, listFiles, 
  * repository (`onAdd`), refresh, the filter and Collapse all.
  *
  * `own` undefined is CT9's ledger list: no heading, every repository open by
- * default.
+ * default. At a hub it ends in story HP1's Projects group (`projects`).
  */
 export default function RepoSections({
-  own, repos, hub = false, edited, othersFrom, outside = 0, added = [], skipped, missing = [], overflow, opened, selected,
+  own, repos, hub = false, edited, othersFrom, projects, outside = 0, added = [], skipped, missing = [], overflow, opened, selected,
   onOpen, onStatus, onAdd, onRemove, onForget, listFiles, onRefresh, retry = 0, tree: saved, onTree,
 }: {
   /** The folder's own repository; null: the folder has none; undefined: the ledger list. */
@@ -427,6 +531,12 @@ export default function RepoSections({
    * repository only the ledger brings in is readable only for its files.
    */
   othersFrom?: string[];
+  /**
+   * Story HP1 (the ledger list at a hub): the hub's projects, a row each in a
+   * Projects group, touched ones (in `repos`) first; their other changes are
+   * listed there, not under "Other changes in these repos".
+   */
+  projects?: Projects;
   /** Story CT9: edited files in no repository the trail can read. */
   outside?: number;
   added?: Repo[];
@@ -449,12 +559,23 @@ export default function RepoSections({
   tree?: TreeState;
   onTree?: (tree: TreeState) => void;
 }) {
-  const [others, setOthers] = useState<Record<string, ChangedFile[]>>({});
+  const [others, setOthers] = useState<Record<string, Others>>({});
   const [othersOpen, setOthersOpen] = useState(false);
-  const onOthers = useCallback((root: string, files: ChangedFile[]) => {
-    setOthers((m) => ({ ...m, [root]: files }));
+  const onOthers = useCallback((root: string, o: Others) => {
+    setOthers((m) => ({ ...m, [root]: o }));
   }, []);
-  const otherRows = edited ? repos.flatMap((r) => (others[r.root] ?? []).map((f) => ({ root: r.root, name: r.name, file: f }))) : [];
+  // Story HP1: touched projects first, each part in CT5a's order.
+  const touched = new Set(repos.map((r) => r.root));
+  const projectRepos = projects
+    ? [...projects.repos.filter((r) => touched.has(r.root)), ...projects.repos.filter((r) => !touched.has(r.root))]
+    : [];
+  const inProjects = new Set(projectRepos.map((r) => r.root));
+  const otherRows = edited
+    ? repos.flatMap((r) => {
+      const o = others[r.root];
+      return inProjects.has(r.root) || !Array.isArray(o) ? [] : o.map((f) => ({ root: r.root, name: r.name, file: f }));
+    })
+    : [];
 
   // The expansion: the tab's saved map, kept here too (a tab not in the store still works).
   const [state, setState] = useState<TreeState>(saved ?? {});
@@ -507,6 +628,7 @@ export default function RepoSections({
   const collapseAll = () => {
     const next = { ...stateRef.current };
     for (const r of allRepos) next[nodeId.repo(r.root)] = false;
+    for (const r of projectRepos) next[nodeId.project(r.root)] = false;
     write(next);
   };
 
@@ -592,6 +714,17 @@ export default function RepoSections({
             edited: edited[r.root] ?? [],
             onOthers: !othersFrom || othersFrom.includes(r.root) ? onOthers : undefined,
           } : {}))}
+          {projects && (projectRepos.length > 0 || projects.overflow.length > 0) && (
+            <Node id="projects" label="Projects" level={0} open={isOpen("projects", true)} className="ct-grp"
+              row={<><span className="ct-row__icon ct-row__icon--dir" aria-hidden="true" /><span className="ct-row__name">Projects<small>{fmt(projectRepos.length)}</small></span></>}>
+              {projectRepos.map((r) => (touched.has(r.root)
+                ? <ProjectNode key={r.root} repo={r} touched others={others[r.root]} />
+                : <WatchedProjectNode key={r.root} repo={r} retry={retry} onStatus={onStatus} />))}
+              {projects.overflow.length > 0 && (
+                <Note><span title={projects.overflow.join("\n")}>{fmt(projects.overflow.length)} more not shown</span></Note>
+              )}
+            </Node>
+          )}
           {skipped.map((p) => <Note key={p}><span title={p}>not found: {p}</span></Note>)}
           {overflow.length > 0 && <Note><span title={overflow.join("\n")}>+{overflow.length} more</span></Note>}
           {added.map((r) => repoNode(r, undefined, dflt(r.root), { onRemove }))}

@@ -1896,4 +1896,55 @@ mod tests {
             std::fs::remove_dir_all(d).ok();
         }
     }
+
+    /// Story HP1, AC8: the Projects group adds no root. After `trail_open` on
+    /// a hub and `set_ledger`, the tab holds CT5a's linked roots, no added
+    /// ones, and the ledger's, as before the story; a repository no ACCESS.md
+    /// names, an overflowed one and a project's folder still read as
+    /// unregistered.
+    #[test]
+    fn hp1_no_new_roots() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let hub = temp("hp1-hub");
+        let (top, a, b, led, never) = (repo("hp1-top"), repo("hp1-a"), repo("hp1-b"), repo("hp1-led"), repo("hp1-never"));
+        let ops: Vec<PathBuf> = (0..10).map(|i| bare(&format!("hp1-ops-{i:02}"))).collect();
+        write(&hub, "ACCESS.md", &access(&[s(&top)]));
+        write(&hub, "projects/a/ACCESS.md", &access(&[s(&a)]));
+        write(&hub, "projects/b/ACCESS.md", &access(&[s(&b)]));
+        write(&hub, "ops/z/ACCESS.md", &access(&ops.iter().map(|p| s(p)).collect::<Vec<_>>()));
+        let reg = TrailRegistry::default();
+        let got = reg.open("t", &hub, &[], Some(&fh())).unwrap();
+        assert!(got.hub);
+        let mut linked = vec![s(&top), s(&a), s(&b)];
+        linked.extend(ops[..9].iter().map(|p| s(p)));
+        assert_eq!(roots_of(&got), linked);
+        assert_eq!(got.overflow, vec![s(&ops[9])]);
+        let ledger: LedgerRoots = [(a.clone(), ["a.txt".to_string()].into()), (led.clone(), ["a.txt".to_string()].into())].into();
+        assert!(reg.set_ledger("t", ledger));
+        {
+            let roots = reg.roots.lock().unwrap();
+            assert_eq!(roots.keys().collect::<Vec<_>>(), vec!["t"], "no other tab");
+            let tab = &roots["t"];
+            assert_eq!(tab.linked.iter().map(|p| s(p)).collect::<Vec<_>>(), linked, "CT5a's linked roots, no more");
+            assert!(tab.added.is_empty(), "nothing added");
+            assert_eq!(tab.ledger.keys().cloned().collect::<Vec<_>>(), vec![a.clone(), led.clone()], "the ledger's roots");
+        }
+        // A linked project reads any file; a root only the ledger brings, its files only.
+        assert!(reg.read("t", &s(&b), "gone.txt").is_ok());
+        assert!(reg.read("t", &s(&led), "a.txt").is_ok());
+        assert!(reg.read("t", &s(&led), "gone.txt").is_err());
+        for root in [&never, &ops[9], &hub.join("projects/a"), &hub] {
+            not_registered(&reg, "t", root);
+        }
+        reg.close("t");
+        for d in [hub, top, a, b, led, never] {
+            std::fs::remove_dir_all(d).ok();
+        }
+        for d in ops {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
 }
