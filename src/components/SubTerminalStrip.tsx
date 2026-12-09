@@ -1,14 +1,21 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent } from "react";
 import { useTabStore, findAllPanes, OWN_VIEW, type View } from "../stores/tabStore";
 import { usePaneCwd } from "../stores/paneMetaStore";
+import { useAgentStatusStore, mostUrgent, type AgentState } from "../stores/agentStatusStore";
 import { tabCwd, tabLabel } from "../lib/tabDisplay";
 import { focusActiveTerminal } from "../hooks/useTerminal";
 import { useOpenStatus, openStatusOf, clearOpenStatus } from "../lib/terminalOpen";
 import SubTerminalNotice from "./SubTerminalNotice";
+import AgentMascot from "./AgentMascot";
 import "./SubTerminalStrip.css";
 
 /** The id of the content area the strip's entries control (App sets it). */
 export const SUB_TERMINAL_CONTENT_ID = "tab-content";
+/**
+ * Story FS1: the strip's fixed width in px, at the tab's right edge. The
+ * terminal area gives way, not the docked panel (sidePanelLayout.test sums it).
+ */
+export const SUB_TERMINAL_STRIP_WIDTH = 64;
 /** Background adds this close together are announced as one. */
 const MERGE_MS = 1000;
 
@@ -20,12 +27,61 @@ const VISUALLY_HIDDEN: CSSProperties = {
   position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap",
 };
 
+const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+
 function prefersReducedMotion(): boolean {
   try {
-    return !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    return !!window.matchMedia?.(REDUCED_MOTION).matches;
   } catch {
     return false;
   }
+}
+
+function onReducedMotionChange(notify: () => void): () => void {
+  try {
+    const query = window.matchMedia?.(REDUCED_MOTION);
+    query?.addEventListener?.("change", notify);
+    return () => query?.removeEventListener?.("change", notify);
+  } catch {
+    return () => {};
+  }
+}
+
+/** Whether the person asked for less motion, following the setting as it changes. */
+const useReducedMotion = () => useSyncExternalStore(onReducedMotionChange, prefersReducedMotion);
+
+/** A view's agent state: the most urgent of its panes' (story FS1). */
+function viewAgentState(view: View, byPty: Record<number, AgentState>): AgentState | null {
+  return mostUrgent(findAllPanes(view.root).map((p) => (p.ptyId === null ? null : byPty[p.ptyId])));
+}
+
+/** What an entry's label says of its agent: only working and needs you stand out. */
+const AGENT_WORDS: Record<AgentState, string> = {
+  needsYou: "waiting for you",
+  working: "working",
+  waiting: "idle",
+  ready: "idle",
+  finished: "idle",
+};
+/** What it says of a typed command (story 9), as its mark's label does. */
+const TYPED_WORDS = { starting: "starting", "not-typed": "command not typed" } as const;
+
+/**
+ * Story FS1: the agent mascot over the entry's name. It animates while the
+ * view's agent is working (never under reduced motion), and is dim with no
+ * agent. The mark shows working or waiting for you without motion.
+ */
+function agentIcon(state: AgentState | null, still: boolean) {
+  const animate = state === "working" && !still;
+  return (
+    <span className={animate ? "subterm-agent subterm-agent--animate" : "subterm-agent"} data-agent-state={state ?? "none"}>
+      <AgentMascot dim={state === null} />
+      {state === "needsYou" && (
+        <span className="subterm-agent-mark" data-state="needsYou" role="img" aria-label="waiting for you" title="Waiting for you" />
+      )}
+      {state === "working" && <span className="subterm-agent-mark" data-state="working" role="img" aria-label="working" title="Working" />}
+    </span>
+  );
 }
 
 /** The folder of a view's active pane, if known. */
@@ -53,15 +109,18 @@ const requestCloseView = (tabId: string, viewId: string) =>
 
 /**
  * The views of a terminal tab: its own terminal, pinned first, then each
- * sub-terminal in order. Rendered only while the tab has a sub-terminal.
- * Mounted for the tab in sight whether or not it shows, so an entry added in
- * the background while it is mounted flashes once.
+ * sub-terminal in order, as a vertical strip at the tab's right edge (story
+ * FS1). Rendered only while the tab has a sub-terminal. Mounted for the tab
+ * in sight whether or not it shows, so an entry added in the background
+ * while it is mounted flashes once.
  */
 export default function SubTerminalStrip({ tabId }: { tabId: string }) {
   const tab = useTabStore((s) => s.tabs.find((t) => t.id === tabId));
   const showView = useTabStore((s) => s.showView);
   const cwds = usePaneCwd((s) => s.cwds);
   const openStatus = useOpenStatus();
+  const byPty = useAgentStatusStore((s) => s.byPty);
+  const reducedMotion = useReducedMotion();
   const [focusId, setFocusId] = useState<string | null>(null);
   const [flashing, setFlashing] = useState<ReadonlySet<string>>(new Set());
   const seen = useRef<Set<string> | null>(null);
@@ -70,8 +129,8 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
 
   const viewOrder = tab?.viewOrder;
   const shown = tab?.shownView;
-  // An entry closed with Delete takes the keyboard focus with it: the entry on
-  // its left gets it, once the close (after any confirm) removes it.
+  // An entry closed with Delete takes the keyboard focus with it: the entry
+  // above it gets it, once the close (after any confirm) removes it.
   const refocusAfter = useRef<{ viewId: string; order: string[] } | null>(null);
   useEffect(() => {
     const pending = refocusAfter.current;
@@ -120,10 +179,6 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
   const ownCwd = tabCwd(tab, cwds);
   const label = tabLabel(tab, ownCwd);
   const rovingId = focusId && viewOrder.includes(focusId) ? focusId : shown;
-  // The view in sight's not-typed notice, just above its terminal.
-  const notTyped = openStatusOf(openStatus, tabId, shown);
-  const shownRoot = tab.views[shown]?.root;
-  const noticePane = notTyped && shownRoot ? findAllPanes(shownRoot).find((p) => p.id === notTyped.paneId) : undefined;
 
   const show = (viewId: string) => {
     showView(tabId, viewId);
@@ -135,13 +190,14 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
   };
   const onKeyDown = (e: KeyboardEvent, viewId: string) => {
     const idx = viewOrder.indexOf(viewId);
+    // A vertical list: up and down move; left and right still do, as on the old strip.
     const target =
-      e.key === "ArrowRight" ? viewOrder[idx + 1]
-      : e.key === "ArrowLeft" ? viewOrder[idx - 1]
+      e.key === "ArrowDown" || e.key === "ArrowRight" ? viewOrder[idx + 1]
+      : e.key === "ArrowUp" || e.key === "ArrowLeft" ? viewOrder[idx - 1]
       : e.key === "Home" ? viewOrder[0]
       : e.key === "End" ? viewOrder[viewOrder.length - 1]
       : undefined;
-    if (["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) {
+    if (["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) {
       e.preventDefault();
       if (target) moveFocus(target);
       return;
@@ -162,6 +218,11 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
   const entry = (viewId: string, name: string, title: string, own: boolean) => {
     const selected = viewId === shown;
     const flash = flashing.has(viewId);
+    const view = tab.views[viewId];
+    const agent = view ? viewAgentState(view, byPty) : null;
+    const typed = own ? undefined : openStatusOf(openStatus, tabId, viewId)?.status;
+    // The label names the view and its state; the tooltip keeps the folder.
+    const spoken = [name, agent && AGENT_WORDS[agent], typed && TYPED_WORDS[typed]].filter(Boolean).join(", ");
     return (
       <div
         key={viewId}
@@ -170,6 +231,7 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
         className="subterm-entry"
         aria-selected={selected}
         aria-controls={SUB_TERMINAL_CONTENT_ID}
+        aria-label={spoken}
         tabIndex={viewId === rovingId ? 0 : -1}
         title={title}
         data-flash={flash || undefined}
@@ -179,13 +241,9 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
         onClick={() => show(viewId)}
         onKeyDown={(e) => onKeyDown(e, viewId)}
       >
-        {own && (
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" style={{ flexShrink: 0, opacity: selected ? 0.9 : 0.4 }}>
-            <path d="M5.5 4L9.5 8L5.5 12" stroke={selected ? "var(--accent)" : "currentColor"} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        )}
+        {agentIcon(agent, reducedMotion)}
         <span className="subterm-name">{name}</span>
-        {!own && statusMark(openStatusOf(openStatus, tabId, viewId)?.status)}
+        {!own && statusMark(typed)}
         {!own && (
           // A span with role "button", not a <button>. It is still a control
           // nested in a tab for assistive tech; it is kept out of the tab
@@ -207,39 +265,54 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
   };
 
   return (
-    <>
-      <div
+    <div
       className="subterm-strip"
       role="tablist"
       aria-label={`Terminals in ${label}`}
+      aria-orientation="vertical"
+      style={{ width: SUB_TERMINAL_STRIP_WIDTH, flexShrink: 0, flexGrow: 0 }}
       // Focus leaving the strip: the selected entry is the way back in.
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusId(null); }}
     >
-        {entry(viewOrder[0], label, tooltip(label, ownCwd), true)}
-        <div className="subterm-divider" aria-hidden="true" />
-        <div className="subterm-scroller" data-sub-scroller>
-          {viewOrder.slice(1).map((id) => {
-            const view = tab.views[id];
-            if (!view) return null;
-            const name = view.name ?? "Terminal";
-            const by = view.spawnedBy;
-            const spawner = by === OWN_VIEW ? label : by && tab.views[by] ? tab.views[by].name ?? "Terminal" : null;
-            return entry(id, name, tooltip(name, viewCwd(view, cwds)) + openedFrom(spawner), false);
-          })}
-        </div>
+      {entry(viewOrder[0], label, tooltip(label, ownCwd), true)}
+      <div className="subterm-divider" aria-hidden="true" />
+      <div className="subterm-scroller" data-sub-scroller>
+        {viewOrder.slice(1).map((id) => {
+          const view = tab.views[id];
+          if (!view) return null;
+          const name = view.name ?? "Terminal";
+          const by = view.spawnedBy;
+          const spawner = by === OWN_VIEW ? label : by && tab.views[by] ? tab.views[by].name ?? "Terminal" : null;
+          return entry(id, name, tooltip(name, viewCwd(view, cwds)) + openedFrom(spawner), false);
+        })}
       </div>
-      {notTyped?.status === "not-typed" && (
-        <SubTerminalNotice
-          key={shown}
-          firstWord={notTyped.firstWord}
-          line={notTyped.line}
-          why={notTyped.why}
-          paneId={notTyped.paneId}
-          ptyId={noticePane ? noticePane.ptyId : null}
-          onDismiss={() => clearOpenStatus(tabId, shown)}
-        />
-      )}
-    </>
+    </div>
+  );
+}
+
+/**
+ * The view in sight's not-typed notice (story 9). App mounts it just above
+ * the terminal, since the strip sits at the tab's right edge (story FS1).
+ */
+export function SubTerminalTypedNotice({ tabId }: { tabId: string }) {
+  const tab = useTabStore((s) => s.tabs.find((t) => t.id === tabId));
+  const openStatus = useOpenStatus();
+  const shown = tab?.shownView;
+  if (!tab || tab.viewOrder.length < 2 || !shown) return null;
+  const notTyped = openStatusOf(openStatus, tabId, shown);
+  if (notTyped?.status !== "not-typed") return null;
+  const shownRoot = tab.views[shown]?.root;
+  const noticePane = shownRoot ? findAllPanes(shownRoot).find((p) => p.id === notTyped.paneId) : undefined;
+  return (
+    <SubTerminalNotice
+      key={shown}
+      firstWord={notTyped.firstWord}
+      line={notTyped.line}
+      why={notTyped.why}
+      paneId={notTyped.paneId}
+      ptyId={noticePane ? noticePane.ptyId : null}
+      onDismiss={() => clearOpenStatus(tabId, shown)}
+    />
   );
 }
 
