@@ -323,6 +323,74 @@ fn save_temp_image(base64_data: String, extension: String) -> Result<String, Str
     Ok(path)
 }
 
+/// Story AT1: what attaches from disk, and the most a file can be (the Claude
+/// API's request limit).
+const ATTACH_EXTS: [&str; 6] = ["pdf", "png", "jpg", "jpeg", "gif", "webp"];
+const ATTACH_MAX: u64 = 128 * 1024 * 1024;
+
+/// Story AT1: copies a PDF or image the user dropped or picked into
+/// `~/.ade/attachments/`. The Scratchpad types the copy's path, never the
+/// file's own name, into the terminal.
+#[tauri::command(async)]
+fn attach_file(path: String) -> Result<String, String> {
+    let home = env_home().ok_or_else(|| "No home folder".to_string())?;
+    attach_file_in(&home.join(".ade").join("attachments"), std::path::Path::new(&expand_home(&path)))
+}
+
+/// Copies `src` into `dir` as `<ms>-<name>.<ext>`: `<name>` keeps only ASCII
+/// letters, digits, `.`, `_` and `-` (a run of anything else becomes one `-`),
+/// at most 60 of them; `<ext>` is lower case. A refusal writes nothing.
+fn attach_file_in(dir: &std::path::Path, src: &std::path::Path) -> Result<String, String> {
+    let shown = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = src.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if !ATTACH_EXTS.contains(&ext.as_str()) {
+        return Err(format!("Only a PDF or an image attaches ({}): {shown}", ATTACH_EXTS.join(", ")));
+    }
+    // From metadata, before anything is opened or read.
+    let meta = std::fs::metadata(src).map_err(|e| format!("Cannot attach {shown}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("Not a file: {shown}"));
+    }
+    if meta.len() > ATTACH_MAX {
+        return Err(format!("{shown} is over 128 MB, the most a file can be"));
+    }
+    let mut from = std::fs::File::open(src).map_err(|e| format!("Cannot attach {shown}: {e}"))?;
+
+    let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut name = String::new();
+    for c in stem.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+            name.push(c);
+        } else if !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    let mut name: String = name.trim_matches('-').chars().take(60).collect();
+    if name.is_empty() {
+        name = "file".into();
+    }
+
+    std::fs::create_dir_all(dir).map_err(|e| format!("Failed to create dir: {e}"))?;
+    let mut ms = state::now_ms();
+    // create_new: two files with the same name in the same millisecond never overwrite each other.
+    for _ in 0..100 {
+        let dest = dir.join(format!("{ms}-{name}.{ext}"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&dest) {
+            Ok(mut to) => {
+                if let Err(e) = std::io::copy(&mut from, &mut to) {
+                    drop(to);
+                    let _ = std::fs::remove_file(&dest);
+                    return Err(format!("Cannot attach {shown}: {e}"));
+                }
+                return Ok(dest.to_string_lossy().into_owned());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => ms += 1,
+            Err(e) => return Err(format!("Cannot attach {shown}: {e}")),
+        }
+    }
+    Err(format!("Cannot attach {shown}: no free name"))
+}
+
 const BASE64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
@@ -569,6 +637,7 @@ pub fn run() {
             create_directory,
             write_text_file,
             save_temp_image,
+            attach_file,
             read_file,
             read_text_head,
             path_exists,
@@ -989,5 +1058,89 @@ mod tests {
         assert!(file_size(d.join("missing.mp4").to_string_lossy().into()).is_err());
         assert!(file_size(d.to_string_lossy().into()).is_err(), "a directory has no file size");
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// Story AT1: each test's own folder under the system temp folder, never the real home.
+    fn at1_dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("ade-at1-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// `^[0-9]+-[A-Za-z0-9._-]{1,60}\.(pdf|png|jpg|jpeg|gif|webp)$`, without a regex crate.
+    fn at1_name_ok(name: &str) -> bool {
+        let Some((ms, rest)) = name.split_once('-') else { return false };
+        let Some((stem, ext)) = rest.rsplit_once('.') else { return false };
+        !ms.is_empty()
+            && ms.chars().all(|c| c.is_ascii_digit())
+            && (1..=60).contains(&stem.len())
+            && stem.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            && ["pdf", "png", "jpg", "jpeg", "gif", "webp"].contains(&ext)
+    }
+
+    #[test]
+    fn at1_copy_safe_name() {
+        let d = at1_dir("copy");
+        let (src, out) = (d.join("src"), d.join("out"));
+        std::fs::create_dir_all(&src).unwrap();
+        let long = format!("{}.pdf", "a".repeat(196));
+        let mut names = vec!["Report Q3.pdf", "ü.PDF", long.as_str()];
+        // Windows allows neither a quote nor a line break in a file name.
+        if cfg!(unix) {
+            names.extend(["a\nb.pdf", "x\";rm -rf ~.pdf"]);
+        }
+        for (i, name) in names.iter().enumerate() {
+            let bytes: Vec<u8> = (0..=255u8).cycle().take(1000 + i).collect();
+            let from = src.join(name);
+            std::fs::write(&from, &bytes).unwrap();
+            let got = std::path::PathBuf::from(attach_file_in(&out, &from).expect(name));
+            assert_eq!(got.parent(), Some(out.as_path()), "{name:?}: inside the given folder");
+            let file = got.file_name().unwrap().to_str().unwrap();
+            assert!(at1_name_ok(file), "{name:?} became {file:?}");
+            assert!(file.ends_with(".pdf"), "{name:?}: a lower-case extension, got {file:?}");
+            assert_eq!(std::fs::read(&got).unwrap(), bytes, "{name:?}: the bytes unchanged");
+        }
+        let copies: Vec<String> =
+            std::fs::read_dir(&out).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert!(copies.iter().any(|f| f.ends_with("-Report-Q3.pdf")), "the agent still sees the name: {copies:?}");
+        assert_eq!(copies.len(), names.len(), "one copy a file");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn at1_refuses() {
+        let d = at1_dir("refuse");
+        let (src, out) = (d.join("src"), d.join("out"));
+        std::fs::create_dir_all(src.join("folder.pdf")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(src.join("notes.txt"), "x").unwrap();
+        // Sparse: set_len reserves no disk.
+        std::fs::File::create(src.join("big.pdf")).unwrap().set_len(128 * 1024 * 1024 + 1).unwrap();
+        for name in ["notes.txt", "folder.pdf", "missing.pdf", "big.pdf"] {
+            let err = attach_file_in(&out, &src.join(name)).expect_err(name);
+            if name == "big.pdf" {
+                assert!(err.contains("128 MB"), "the limit is in the message: {err}");
+            }
+            assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "{name}: a refusal writes nothing");
+        }
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn at1_registered() {
+        let src = include_str!("lib.rs");
+        let start = src.find("generate_handler![").expect("the handler list");
+        let list = &src[start..start + src[start..].find("])").expect("its end")];
+        assert!(list.lines().any(|l| l.trim() == "attach_file,"), "attach_file is registered");
+        // attach_file copies into the real home: tests go through attach_file_in and a temp folder.
+        let tests = &src[src.find("mod tests {").expect("the tests")..];
+        let direct = format!("{}(", "attach_file");
+        assert_eq!(tests.matches(direct.as_str()).count(), 0, "a test calls attach_file");
+        let tmp = at1_dir("home");
+        if let Some(home) = env_home() {
+            assert!(!tmp.starts_with(&home), "{tmp:?} is under the real home");
+        }
+        std::fs::remove_dir_all(&tmp).ok();
     }
 }
