@@ -283,6 +283,30 @@ describe("dt2_form_password", () => {
     expect(calls("devtools_save")[2]).toEqual({ conn, password: { op: "forget" } });
   });
 
+  // Review M17: the kind select keeps the typed text in the draft; a kind with no password never sends it.
+  it("dt2_form_password: a password typed for Postgres is never sent once the kind is SSH or SQLite", async () => {
+    render(<ConnectDialog onClose={vi.fn()} />);
+    const typed = "typed for postgres";
+    const sent = (i: number) => calls("devtools_save")[i] as { conn: { kind: string }; password?: { op: string } };
+    await editPg();
+    type("Password", typed);
+    kind("Ssh");
+    save();
+    await waitFor(() => expect(calls("devtools_save")).toHaveLength(1));
+    expect(sent(0).conn.kind).toBe("Ssh");
+    expect(sent(0).password ?? { op: "keep" }).toEqual({ op: "keep" });
+
+    await editPg();
+    type("Password", typed);
+    kind("Sqlite");
+    type("Database file", "/data/orders.db");
+    save();
+    await waitFor(() => expect(calls("devtools_save")).toHaveLength(2));
+    expect(sent(1).conn.kind).toBe("Sqlite");
+    expect(sent(1).password ?? { op: "keep" }).toEqual({ op: "keep" });
+    expect(JSON.stringify(calls("devtools_save"))).not.toContain(typed);
+  });
+
   it("dt2_form_password: the field is empty again once save returns, saved or refused", async () => {
     render(<ConnectDialog onClose={vi.fn()} />);
     backend.saveError = "Password: the keychain could not save it, so nothing was saved: locked";

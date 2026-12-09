@@ -1250,8 +1250,10 @@ pub(crate) mod tests {
         // A failing store leaves the file unchanged, and returns its error.
         let a = save_in(&dir, &store, d, set(PW)).unwrap();
         let before = file();
-        for (conn, password) in [(a.clone(), set("new-pw")), (a.clone(), Password::Forget), (pg(), set(PW))] {
+        for (conn, password, typed) in [(a.clone(), set("new-pw"), "new-pw"), (a.clone(), Password::Forget, PW), (pg(), set(PW), PW)] {
             let err = save_in(&dir, &Refusing, conn, password).unwrap_err();
+            // Review M2: the error never repeats the password (checked before it is shown).
+            assert!(!err.contains(typed), "the error holds the typed password");
             assert!(err.starts_with("Password:") && err.contains(REFUSED), "{err:?}");
             assert_eq!(file(), before, "the file is unchanged");
         }
@@ -1259,9 +1261,10 @@ pub(crate) mod tests {
         // Only PostgreSQL and MySQL keep a password, and a blank one is not set.
         let db = dir.join("app.db");
         std::fs::write(&db, b"").unwrap();
-        for (conn, password) in [(ssh("web1"), set(PW)), (sqlite(&db), set(PW)), (pg(), set(""))] {
+        // Review M4: nor one holding a NUL, which no environment can carry.
+        for (conn, password) in [(ssh("web1"), set(PW)), (sqlite(&db), set(PW)), (pg(), set("")), (pg(), set("a\0b"))] {
             let err = save_in(&dir, &store, conn, password).unwrap_err();
-            assert!(err.starts_with("Password:"), "{err:?}");
+            assert!(err.starts_with("Password:") && !err.contains(PW), "a Password: error");
             assert_eq!(file(), before);
         }
         // Edited into a kind with no password, it forgets the saved one.
@@ -1269,6 +1272,39 @@ pub(crate) mod tests {
         assert!(!e.has_password);
         assert_eq!(stored(&store, &a.id), None);
         assert!(!any_file_holds(&dir, PW));
+    }
+
+    /// Review M3: when the file can't be written after a new password was set,
+    /// the new keychain entry is taken out again, so no password is left that
+    /// no saved connection names.
+    #[cfg(unix)]
+    #[test]
+    fn dt2_failed_write_takes_a_new_password_out() {
+        use std::os::unix::fs::PermissionsExt;
+        /// Gives the folder its mode back, even when an assert fails.
+        struct Restore<'a>(&'a Path);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+        let dir = scratch("dt2-failed-write");
+        let store = Memory::default();
+        let saved = save_in(&dir, &store, pg(), Password::Keep).unwrap();
+        assert!(!saved.has_password);
+        let before = std::fs::read(dir.join(STORE)).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let _restore = Restore(&dir);
+        let result = save_in(&dir, &store, saved.clone(), set(PW));
+        if result.is_ok() {
+            // Root writes through 0o500, so there is nothing to see here.
+            println!("dt2_failed_write_takes_a_new_password_out: skipped, the folder stayed writable (root?)");
+            return;
+        }
+        let err = result.unwrap_err();
+        assert!(err.contains("could not be written") && !err.contains(PW), "the write's error");
+        assert_eq!(stored(&store, &saved.id), None, "the new entry is taken out again");
+        assert_eq!(std::fs::read(dir.join(STORE)).unwrap(), before, "the file is unchanged");
     }
 
     #[test]
@@ -1330,7 +1366,7 @@ pub(crate) mod tests {
         // In a PTY, as the app starts one. The connection goes through
         // pty_request: the vault index names PGPASSWORD and MYSQL_PWD, so both
         // are unset, and the password must still reach psql. A plain terminal
-        // next to it, with the test's vault, has neither.
+        // next to it, with the test's vault, never has the connection's password.
         #[cfg(unix)]
         {
             use crate::pty::{create_pty_core, pty_request, NewPty, PtyManager};
@@ -1360,7 +1396,11 @@ pub(crate) mod tests {
             let mut plain = pty_request(app.handle(), None, 24, 200, None, None, "main").unwrap();
             assert!(plain.vault.contains(&(PROBE.0.into(), PROBE.1.into())), "the test's vault");
             plain.shell = ("/bin/sh".into(), vec!["-c".into(), probe.into()]);
-            assert!(started(plain).contains("<unset|unset>"), "a plain terminal has neither password");
+            // Review finding 2: the developer's own shell may have a PGPASSWORD,
+            // which a plain terminal inherits. Only the connection's must not be there.
+            let plain = started(plain);
+            assert!(plain.contains('<') && plain.contains('|'), "the plain terminal's probe ran");
+            assert!(!plain.contains(PW), "a plain terminal never has the connection's password");
         }
     }
 

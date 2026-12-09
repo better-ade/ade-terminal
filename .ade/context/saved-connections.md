@@ -78,9 +78,11 @@ marked (DT2) or (DT3) land with those stories. DT2's parts are built (2026-12-09
 - `launch` loads the connection, runs `check`, builds `argv` and wraps it with `through_login_shell`. (DT2) Then
   `env`: `PGSSLMODE` for Postgres with TLS Require or Verify, and the password variable when `hasPassword` is set.
   The check comes first, so a record edited by hand into a bad one reads no password. Ssh and Sqlite get no `env`.
-- (DT2) The order in `create_pty_core`: the `unset` names are removed first, then `launch`'s `env` is set. So a vault
-  name (or an outer ADE's variable) `PGPASSWORD` or `MYSQL_PWD` never removes or replaces the connection's own
-  password (test `pty::dt1c_tests::dt2_password_survives_the_vault_unset`).
+- (DT2) The order in `create_pty_core`: the `unset` names are removed first, then `PGPASSWORD` and `MYSQL_PWD`
+  (every connection, named in the vault or not; `pty::CONNECTION_PASSWORD_VARS`), then `launch`'s `env` is set. So
+  no `PGPASSWORD` or `MYSQL_PWD` from ADE's own environment reaches a connection (one with no saved password gets
+  none), and a vault name that matches never removes or replaces the connection's own password. A plain terminal
+  still inherits them (test `pty::dt1c_tests::dt2_password_survives_the_vault_unset`).
 - `argv`, per kind (an empty field adds no flag):
   - Ssh: `ssh [-p P, not 22] [-J jump] [-L f]... [-i identity] -- [user@]host`
   - (DT2) Postgres: `psql [-h host] [-p port] [-U user] [-d database]` (any port, 5432 too); TLS through

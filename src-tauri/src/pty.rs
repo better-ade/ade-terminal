@@ -387,6 +387,10 @@ pub(crate) struct NewPty<'a> {
     pub connection: bool,
 }
 
+/// The variables psql and mysql read a password from (story DT2). A
+/// connection never inherits them from ADE's own environment.
+const CONNECTION_PASSWORD_VARS: [&str; 2] = ["PGPASSWORD", "MYSQL_PWD"];
+
 /// `create_pty`'s body: everything but the window, so `/open`'s end-to-end
 /// test can make terminals as the app does.
 pub(crate) fn create_pty_core(
@@ -433,6 +437,13 @@ pub(crate) fn create_pty_core(
     // variables): story DT2's password survives a vault name that matches it.
     for name in &unset {
         cmd.env_remove(name);
+    }
+    // Story DT2 (review finding 1): a connection gets no database password
+    // from ADE's own environment, only its own, set next.
+    if connection {
+        for name in CONNECTION_PASSWORD_VARS {
+            cmd.env_remove(name);
+        }
     }
     for (name, value) in vault {
         cmd.env(name, value);
@@ -1733,9 +1744,15 @@ mod dt1c_tests {
         assert!(new.vault.len() == 1 && new.vault[0].0 == OUTER[0].0, "the connection's own variable, and no vault value");
         assert!(seen(new).contains(&format!("<{PW}|unset>")), "its own password, and no outer MYSQL_PWD");
         assert!(seen(request(&without.id)).contains("<unset|unset>"), "no outer password reaches a connection");
-        // Without the unset list the outer values would reach it: the test sees a real inheritance.
-        let inherited = NewPty { unset: vec![], ..request(&without.id) };
-        assert!(seen(inherited).contains("<outer-pg-dt2|outer-mysql-dt2>"), "the outer values are inherited");
+        // Review finding 1: with no vault name for them (an empty unset list),
+        // a connection still gets no outer PGPASSWORD or MYSQL_PWD, and keeps its own.
+        let no_vault_names = NewPty { unset: vec![], ..request(&without.id) };
+        assert!(seen(no_vault_names).contains("<unset|unset>"), "no outer password reaches a connection the vault does not name");
+        let own_only = NewPty { unset: vec![], ..request(&with.id) };
+        assert!(seen(own_only).contains(&format!("<{PW}|unset>")), "its own password, with no vault names");
+        // A plain terminal inherits them: the test sees a real inheritance.
+        let plain = NewPty { unset: vec![], connection: false, ..request(&without.id) };
+        assert!(seen(plain).contains("<outer-pg-dt2|outer-mysql-dt2>"), "the outer values are inherited");
         println!("{CHILD_RAN}");
     }
 }
