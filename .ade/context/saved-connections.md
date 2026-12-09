@@ -2,9 +2,10 @@
 
 Status: **approved by the owner on 2026-12-08** with stories DT1, DT1b, DT2 and DT3 (ADR 0048). Replaces
 `saved-servers.md` and `server-panes.md`. Each part lands with its story: DT1's and DT1b's parts are built; parts
-marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/story-saved-ssh-sessions-open-ssh-in-a-tab.md` (DT1),
+marked (DT2) or (DT3) land with those stories. DT2's and DT3's parts are built (2026-12-09). Stories: `_bmad-output/backlog/story-saved-ssh-sessions-open-ssh-in-a-tab.md` (DT1),
 `_bmad-output/backlog/story-a-connection-tab-is-the-users-alone.md` (DT1b), `_bmad-output/backlog/story-dt1s-loose-ends.md`
-(DT1c).
+(DT1c), `_bmad-output/backlog/story-dt2-database-connections.md` (DT2), `_bmad-output/backlog/story-dt3-redis-connections.md`
+(DT3).
 
 ## The store (`src-tauri/src/devtools.rs`)
 
@@ -26,7 +27,7 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
 | `host`, `port`, `user` | all but Sqlite | `port` is optional |
 | `jump`, `forwards`, `identity` | Ssh | `-J`, one `-L` each, `-i` (an absolute path) |
 | `database` | (DT2) Postgres, Mysql; (DT3) Redis | `-d`, `-D`, `-n` |
-| `tls` | (DT2) Postgres, Mysql; (DT3) Redis | `Default`, `Require`, `Verify` |
+| `tls` | (DT2) Postgres, Mysql; (DT3) Redis | `Default`, `Require`, `Verify`; for Redis, `Default` is off and the form's on is `Verify` |
 | `path`, `readonly` | (DT2) Sqlite | an absolute path to a file that exists; `-readonly` |
 | `hasPassword` | (DT2) Postgres, Mysql; (DT3) Redis | a flag only; the value is in the keychain |
 
@@ -38,8 +39,12 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
   `[`) can't start with `-` either: OpenSSH puts it last in its ProxyCommand. Forwards: `[A-Za-z0-9._:\[\]]`. Identity: absolute; only control
   characters are refused.
 - (DT2) Database names: `[A-Za-z0-9._$-]`, not starting with `-` (so `host=…` and `postgresql://…` are refused).
-  SQLite path: absolute, no control character, an existing file.
-- (DT3) Redis database: digits only, 0 to 9999.
+  SQLite path (field "Database file"): required, no control character, absolute, an existing file, checked in that
+  order; the last error names the path. A database's host is optional, Redis's too (Ssh's is required).
+- (DT2) A blank name is the host for Ssh; the database, else the host, else `PostgreSQL`/`MySQL` for those kinds; the
+  file's name for Sqlite; (DT3) the host, else `Redis`, for Redis.
+- (DT3, as built) Redis database, in place of the name rule: empty (redis-cli's 0), or ASCII digits only with a value
+  from 0 to 9999 (`0015` is 15). Anything else: `Database: must be a whole number from 0 to 9999.`
 
 ## The commands
 
@@ -53,6 +58,14 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
 - (DT2) `password` is `{ op: "keep" }`, `{ op: "set", value }` or `{ op: "forget" }`; a blank field is `keep`. Save
   sets or forgets the keychain entry first, then writes `hasPassword`; if the keychain fails, the file is not
   changed. Delete removes the keychain entry first; if that fails, the connection stays and the error says so.
+- (DT2, as built) Save runs `check` first, then the password rules: `set` only for Postgres, Mysql and (DT3) Redis, not empty, no
+  NUL. `hasPassword` is the backend's, never the form's: `set` makes it true, `keep` keeps the saved record's (false for
+  a new one), `forget` (or a kind with no password) deletes a saved entry and makes it false. If the file write fails
+  after a new entry was set, the entry is deleted again. Delete touches the keychain only when the record has
+  `hasPassword`, so an SSH connection deletes on a machine with no keychain.
+- (DT2, as built) `save_in(dir, store, conn, password)`, `delete_in(dir, store, id)` and `launch_in(places, store, id)`
+  take a `&dyn SecretStore`; `devtools::with_store` gives the app's `Keychain`. A test build never reaches the
+  keychain: it uses the `devtools::Memory` the test's mock app manages, else a store that refuses every call.
 - No command returns a password.
 
 ## How a connection tab starts
@@ -64,14 +77,27 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
   keychain): `create_pty_core` removes each from what the PTY inherits of ADE's own environment, before the vault
   loop. A plain terminal's `unset` is empty. The tab keeps every other
   variable a plain terminal gets; this narrows `terminal-open.md`'s "Environment of a new terminal" for that tab.
-- `launch` loads the connection, runs `check`, builds `argv` and wraps it with `through_login_shell`. DT1: `env` is
-  empty.
+- `launch` loads the connection, runs `check`, builds `argv` and wraps it with `through_login_shell`. (DT2) Then
+  `env`: `PGSSLMODE` for Postgres with TLS Require or Verify, and the password variable when `hasPassword` is set
+  ((DT3) Redis: the password variable only).
+  The check comes first, so a record edited by hand into a bad one reads no password. Ssh and Sqlite get no `env`.
+- (DT2) The order in `create_pty_core`: the `unset` names are removed first, then `PGPASSWORD`, `MYSQL_PWD` and
+  (DT3) `REDISCLI_AUTH` (every connection, named in the vault or not; `pty::CONNECTION_PASSWORD_VARS`), then
+  `launch`'s `env` is set. So none of them from ADE's own environment reaches a connection (one with no saved password
+  gets none), and a vault name that matches never removes or replaces the connection's own password. A plain terminal
+  still inherits them (tests `pty::dt1c_tests::dt2_password_survives_the_vault_unset` and
+  `dt3_outer_redis_password_reaches_no_connection`).
 - `argv`, per kind (an empty field adds no flag):
   - Ssh: `ssh [-p P, not 22] [-J jump] [-L f]... [-i identity] -- [user@]host`
-  - (DT2) Postgres: `psql [-h host] [-p port] [-U user] [-d database]`; TLS through `PGSSLMODE=require|verify-full`
+  - (DT2) Postgres: `psql [-h host] [-p port] [-U user] [-d database]` (any port, 5432 too); TLS through
+    `PGSSLMODE=require|verify-full`
   - (DT2) Mysql: `mysql [-h host] [-P port] [-u user] [--ssl-mode=REQUIRED|VERIFY_IDENTITY] [-D database]`
   - (DT2) Sqlite: `sqlite3 [-readonly] <path>`
-  - (DT3) Redis: `redis-cli [-h host] [-p port, not 6379] [--user user] [--tls] [-n database]`
+  - (DT3) Redis: `redis-cli [-h host] [-p port, not 6379] [--user user] [--tls] [-n database]`; `--tls` for
+    `Require` or `Verify` (no `--insecure`, no `--sni`). It checks the certificate chain against the system's
+    certificates and is believed not to check the host name (unconfirmed offline; DT3's by-hand check settles it),
+    so the form's box says "checks the certificate chain, not the host name". Not covered: unix sockets, cluster,
+    `redis://` URLs, Sentinel.
 - macOS and Linux: `[$SHELL, -l, -c, EXEC, <program>, <args>...]`. (DT1c) `$SHELL` is used only when its file name
   is `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh` or `ash`; any other (fish, csh, tcsh, nu) gives `/bin/sh`. The user's `PATH` applies and the arguments arrive
   as `"$@"`, never parsed by a shell. `EXEC` is:
@@ -88,11 +114,19 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
 - Delivered only to the connection's own process, in its environment: `PGPASSWORD` (psql), `MYSQL_PWD` (mysql),
   (DT3) `REDISCLI_AUTH` (redis-cli). None for ssh or sqlite3.
 - With `hasPassword` and an entry that can't be read, the tab does not start:
-  `The saved password for "<name>" could not be read from the keychain.` With no saved password it starts and the
-  program asks.
-- **Open, not settled:** the service is one name for every profile and every build. ADR 0015 (deleting an engagement
-  removes its secret store entries), PRD PE-7 AC1 (entries separated per profile) and ADR 0030 (a test build moves
-  every derived secret name) expect a name per profile and per build. Settle before DT2 builds.
+  `The saved password for "<name>" could not be read from the keychain.` With no saved password it starts; psql asks
+  for one (mysql, redis-cli: see the next lines).
+- MySQL with no saved password: mysql reads ~/.my.cnf as it would in any terminal; it never prompts without -p, so
+  with no option file it fails with Access denied and the user saves a password.
+- (DT3) Redis with no saved password: redis-cli connects without AUTH; commands then fail with NOAUTH if the server
+  needs one; it never prompts.
+- **Per profile and per build, like the vault (ADR 0049).** The default profile in a normal build uses
+  `com.betterterminal.devtools` (DT2, as built). F1's vault story (PE-7) derives the rest from the same place that
+  gives the vault's service and `devtools.json`'s folder:
+  - an engagement: `com.betterterminal.devtools.p.<profile id>` (on Windows, target `<service>/<connection id>`);
+  - an `isotest-driver` build: the base `com.betterterminal.isotest.devtools`, with every derived name moving too.
+  Deleting an engagement (PE-12 AC3) removes its service's entries. Until PE-7 is Done, an engagement keeps no
+  connection password: its store refuses every call.
 
 ## In the webview
 
@@ -103,6 +137,14 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
   (from any of its panes), and the reopened tab's first pane gets it; Duplicate passes `{ connection }` to `addTab`.
 - The terminal instance keeps `connection`, so Restart terminals reconnects that pane rather than giving it a shell.
 - (DT1c) In Connect's New or Edit form, Escape is Cancel (back to the list, the error cleared); in the list it closes.
+- (DT2) The form has a Kind choice (SSH, PostgreSQL, MySQL, SQLite, (DT3) Redis) and shows only that kind's fields; it sends only
+  those, the others blank. The Password field (`type="password"`, `autoComplete="off"`) is never filled in; with a
+  saved one it says "Saved; type to replace", next to a "Forget password" box, which empties and disables it. It is
+  emptied once save returns. SQLite has "Database file" with Browse (the dialog plugin) and "Read-only". The list
+  shows an icon per kind and `user@host[:port]/db` (the port only when not 5432 or 3306) or the file's name.
+- (DT3) Redis: Host, Port (hint 6379), User, Password (as DT2), a "TLS" box (on sends `Verify`, off `Default`) and
+  Database (hint 0), refused before save unless a number from 0 to 9999. The list shows `app@cache.local:6380/2`
+  (the port only when not 6379).
 - Connect opens from New tab ("Connect…", key D) and the palette; `requestConnect()` (`src/lib/connect.ts`) sends
   the window event `request-connect`.
 
