@@ -442,5 +442,7 @@ Exactly what `create_pty` gives any terminal:
 Nothing comes from the caller's environment.
 
 A saved connection's tab (story DT1, `create_pty` with a `connection`) gets all of the above but the vault's
-variables: it runs `devtools::launch`'s program with `launch`'s variables (none in DT1). (DT1c) A variable named in
-the vault is also removed from what it inherits of ADE's own environment. See `saved-connections.md`.
+variables: it runs `devtools::launch`'s program with `launch`'s variables (none in DT1; (DT2) `PGSSLMODE` and the
+password variable, `PGPASSWORD` or `MYSQL_PWD`, for a database). (DT1c) A variable named in the vault is also removed
+from what it inherits of ADE's own environment; (DT2) that comes first, then `launch`'s variables are set, so the
+connection's own password survives a vault name that matches it. See `saved-connections.md`.

@@ -2,9 +2,9 @@
 
 Status: **approved by the owner on 2026-12-08** with stories DT1, DT1b, DT2 and DT3 (ADR 0048). Replaces
 `saved-servers.md` and `server-panes.md`. Each part lands with its story: DT1's and DT1b's parts are built; parts
-marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/story-saved-ssh-sessions-open-ssh-in-a-tab.md` (DT1),
+marked (DT2) or (DT3) land with those stories. DT2's parts are built (2026-12-09). Stories: `_bmad-output/backlog/story-saved-ssh-sessions-open-ssh-in-a-tab.md` (DT1),
 `_bmad-output/backlog/story-a-connection-tab-is-the-users-alone.md` (DT1b), `_bmad-output/backlog/story-dt1s-loose-ends.md`
-(DT1c).
+(DT1c), `_bmad-output/backlog/story-dt2-database-connections.md` (DT2).
 
 ## The store (`src-tauri/src/devtools.rs`)
 
@@ -38,7 +38,10 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
   `[`) can't start with `-` either: OpenSSH puts it last in its ProxyCommand. Forwards: `[A-Za-z0-9._:\[\]]`. Identity: absolute; only control
   characters are refused.
 - (DT2) Database names: `[A-Za-z0-9._$-]`, not starting with `-` (so `host=…` and `postgresql://…` are refused).
-  SQLite path: absolute, no control character, an existing file.
+  SQLite path (field "Database file"): required, no control character, absolute, an existing file, checked in that
+  order; the last error names the path. A database's host is optional (Ssh's is required).
+- (DT2) A blank name is the host for Ssh; the database, else the host, else `PostgreSQL`/`MySQL` for those kinds; the
+  file's name for Sqlite.
 - (DT3) Redis database: digits only, 0 to 9999.
 
 ## The commands
@@ -53,6 +56,14 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
 - (DT2) `password` is `{ op: "keep" }`, `{ op: "set", value }` or `{ op: "forget" }`; a blank field is `keep`. Save
   sets or forgets the keychain entry first, then writes `hasPassword`; if the keychain fails, the file is not
   changed. Delete removes the keychain entry first; if that fails, the connection stays and the error says so.
+- (DT2, as built) Save runs `check` first, then the password rules: `set` only for Postgres and Mysql, not empty, no
+  NUL. `hasPassword` is the backend's, never the form's: `set` makes it true, `keep` keeps the saved record's (false for
+  a new one), `forget` (or a kind with no password) deletes a saved entry and makes it false. If the file write fails
+  after a new entry was set, the entry is deleted again. Delete touches the keychain only when the record has
+  `hasPassword`, so an SSH connection deletes on a machine with no keychain.
+- (DT2, as built) `save_in(dir, store, conn, password)`, `delete_in(dir, store, id)` and `launch_in(places, store, id)`
+  take a `&dyn SecretStore`; `devtools::with_store` gives the app's `Keychain`. A test build never reaches the
+  keychain: it uses the `devtools::Memory` the test's mock app manages, else a store that refuses every call.
 - No command returns a password.
 
 ## How a connection tab starts
@@ -64,11 +75,16 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
   keychain): `create_pty_core` removes each from what the PTY inherits of ADE's own environment, before the vault
   loop. A plain terminal's `unset` is empty. The tab keeps every other
   variable a plain terminal gets; this narrows `terminal-open.md`'s "Environment of a new terminal" for that tab.
-- `launch` loads the connection, runs `check`, builds `argv` and wraps it with `through_login_shell`. DT1: `env` is
-  empty.
+- `launch` loads the connection, runs `check`, builds `argv` and wraps it with `through_login_shell`. (DT2) Then
+  `env`: `PGSSLMODE` for Postgres with TLS Require or Verify, and the password variable when `hasPassword` is set.
+  The check comes first, so a record edited by hand into a bad one reads no password. Ssh and Sqlite get no `env`.
+- (DT2) The order in `create_pty_core`: the `unset` names are removed first, then `launch`'s `env` is set. So a vault
+  name (or an outer ADE's variable) `PGPASSWORD` or `MYSQL_PWD` never removes or replaces the connection's own
+  password (test `pty::dt1c_tests::dt2_password_survives_the_vault_unset`).
 - `argv`, per kind (an empty field adds no flag):
   - Ssh: `ssh [-p P, not 22] [-J jump] [-L f]... [-i identity] -- [user@]host`
-  - (DT2) Postgres: `psql [-h host] [-p port] [-U user] [-d database]`; TLS through `PGSSLMODE=require|verify-full`
+  - (DT2) Postgres: `psql [-h host] [-p port] [-U user] [-d database]` (any port, 5432 too); TLS through
+    `PGSSLMODE=require|verify-full`
   - (DT2) Mysql: `mysql [-h host] [-P port] [-u user] [--ssl-mode=REQUIRED|VERIFY_IDENTITY] [-D database]`
   - (DT2) Sqlite: `sqlite3 [-readonly] <path>`
   - (DT3) Redis: `redis-cli [-h host] [-p port, not 6379] [--user user] [--tls] [-n database]`
@@ -93,6 +109,9 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
 - **Open, not settled:** the service is one name for every profile and every build. ADR 0015 (deleting an engagement
   removes its secret store entries), PRD PE-7 AC1 (entries separated per profile) and ADR 0030 (a test build moves
   every derived secret name) expect a name per profile and per build. Settle before DT2 builds.
+  - (DT2, as built) Still open: DT2 was built to its approved story, with the one constant
+    `SERVICE = "com.betterterminal.devtools"`. The architect settles it; a change there moves no saved connection,
+    only where its password is looked up.
 
 ## In the webview
 
@@ -103,6 +122,11 @@ marked (DT2) or (DT3) land with those stories. Stories: `_bmad-output/backlog/st
   (from any of its panes), and the reopened tab's first pane gets it; Duplicate passes `{ connection }` to `addTab`.
 - The terminal instance keeps `connection`, so Restart terminals reconnects that pane rather than giving it a shell.
 - (DT1c) In Connect's New or Edit form, Escape is Cancel (back to the list, the error cleared); in the list it closes.
+- (DT2) The form has a Kind choice (SSH, PostgreSQL, MySQL, SQLite) and shows only that kind's fields; it sends only
+  those, the others blank. The Password field (`type="password"`, `autoComplete="off"`) is never filled in; with a
+  saved one it says "Saved; type to replace", next to a "Forget password" box, which empties and disables it. It is
+  emptied once save returns. SQLite has "Database file" with Browse (the dialog plugin) and "Read-only". The list
+  shows an icon per kind and `user@host[:port]/db` (the port only when not 5432 or 3306) or the file's name.
 - Connect opens from New tab ("Connect…", key D) and the palette; `requestConnect()` (`src/lib/connect.ts`) sends
   the window event `request-connect`.
 

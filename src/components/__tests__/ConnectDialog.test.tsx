@@ -12,6 +12,7 @@ const backend = vi.hoisted(() => ({
   calls: [] as Array<[string, Record<string, unknown>]>,
   list: [] as unknown[],
   saveError: null as string | null,
+  picked: null as string | null,
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -30,6 +31,8 @@ vi.mock("@tauri-apps/api/core", () => ({
     }
   }),
 }));
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => backend.picked) }));
 
 vi.mock("../../hooks/useTerminal", () => ({ getPtyCwd: vi.fn(async () => null), destroyInstance: vi.fn(), detachInstance: vi.fn() }));
 
@@ -57,6 +60,7 @@ beforeEach(() => {
   backend.calls.length = 0;
   backend.list = [SAVED, FROM_CONFIG];
   backend.saveError = null;
+  backend.picked = null;
   useTabStore.setState({ tabs: [], activeTabId: "", closedTabs: [] });
 });
 
@@ -132,8 +136,13 @@ describe("dt1_form_checks", () => {
     type("Port forwards", "5432:db:5432\n\n6379:cache:6379\n");
     save();
     await waitFor(() => expect(calls("devtools_save")).toHaveLength(1));
+    // Story DT2: every field is sent, blank where SSH has none, and a password op (keep).
     expect(calls("devtools_save")[0]).toEqual({
-      conn: { id: "", name: "staging", kind: "Ssh", host: "web2", port: 2200, user: "deploy", jump: "", forwards: ["5432:db:5432", "6379:cache:6379"], identity: "" },
+      conn: {
+        id: "", name: "staging", kind: "Ssh", host: "web2", port: 2200, user: "deploy", jump: "", forwards: ["5432:db:5432", "6379:cache:6379"], identity: "",
+        database: "", tls: "Default", path: "", readonly: false, hasPassword: false,
+      },
+      password: { op: "keep" },
     });
   });
 
@@ -185,6 +194,161 @@ describe("dt1c_escape_leaves_the_form", () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(inForm()).toBe(false);
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(calls("devtools_save")).toEqual([]);
+  });
+});
+
+/**
+ * Story DT2: PostgreSQL, MySQL and SQLite connections. Each kind shows only its
+ * fields. The password field is never filled in; save sends keep, set or
+ * forget, and the field is empty again once save returns.
+ */
+describe("dt2_form_password", () => {
+  const PG = {
+    id: "c-00000000000000b1", name: "Orders", kind: "Postgres", host: "db.local", port: 5432, user: "app", jump: "", forwards: [], identity: "",
+    database: "orders", tls: "Require", path: "", readonly: false, hasPassword: true,
+  };
+  const MY = { ...PG, id: "c-00000000000000b2", name: "Shop", kind: "Mysql", port: 3307, database: "shop", tls: "Default", hasPassword: false };
+  const LITE = { ...PG, id: "c-00000000000000b3", name: "Local app", kind: "Sqlite", host: "", port: null, user: "", database: "", tls: "Default", path: "/data/app.db", readonly: true, hasPassword: false };
+  const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const has = (label: string) => screen.queryByLabelText(label) !== null;
+  const kind = (value: string) => fireEvent.change(screen.getByLabelText("Kind"), { target: { value } });
+  const editPg = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Orders" }));
+  };
+
+  beforeEach(() => {
+    backend.list = [SAVED, PG, MY, LITE];
+  });
+
+  it("dt2_form_password: each kind shows only its own fields", async () => {
+    render(<ConnectDialog onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "New connection" }));
+    const ssh = ["Host", "Port", "User", "Jump host", "Port forwards", "Identity file"];
+    const db = ["Host", "Port", "User", "Database", "TLS", "Password"];
+    const lite = ["Database file", "Read-only"];
+    const all = [...new Set([...ssh, ...db, ...lite])];
+    const shows = (wanted: string[]) => all.forEach((label) => expect([label, has(label)]).toEqual([label, wanted.includes(label)]));
+    expect((screen.getByLabelText("Kind") as HTMLSelectElement).value).toBe("Ssh");
+    shows(ssh);
+    kind("Postgres");
+    shows(db);
+    expect(field("Port").placeholder).toBe("5432");
+    kind("Mysql");
+    shows(db);
+    expect(field("Port").placeholder).toBe("3306");
+    kind("Sqlite");
+    shows(lite);
+    expect(screen.getByRole("button", { name: "Browse" })).toBeTruthy();
+    // A new connection has no saved password, so nothing to forget.
+    kind("Postgres");
+    expect(has("Forget password")).toBe(false);
+  });
+
+  it("dt2_form_password: the password field is a password field, empty even with a saved one", async () => {
+    render(<ConnectDialog onClose={vi.fn()} />);
+    await editPg();
+    const pw = field("Password");
+    expect(pw.type).toBe("password");
+    expect(pw.getAttribute("autocomplete")).toBe("off");
+    expect(pw.value).toBe("");
+    expect(pw.placeholder).toBe("Saved; type to replace");
+    expect(has("Forget password")).toBe(true);
+    expect((screen.getByLabelText("Kind") as HTMLSelectElement).value).toBe("Postgres");
+    expect((screen.getByLabelText("TLS") as HTMLSelectElement).value).toBe("Require");
+    expect(field("Database").value).toBe("orders");
+  });
+
+  it("dt2_form_password: save sends keep for a blank field, set with the typed value, forget when ticked", async () => {
+    render(<ConnectDialog onClose={vi.fn()} />);
+    const conn = { ...PG };
+    await editPg();
+    save();
+    await waitFor(() => expect(calls("devtools_save")).toHaveLength(1));
+    expect(calls("devtools_save")[0]).toEqual({ conn, password: { op: "keep" } });
+
+    await editPg();
+    type("Password", " s3cret pw ");
+    save();
+    await waitFor(() => expect(calls("devtools_save")).toHaveLength(2));
+    expect(calls("devtools_save")[1]).toEqual({ conn, password: { op: "set", value: " s3cret pw " } });
+
+    await editPg();
+    type("Password", "typed then forgotten");
+    fireEvent.click(screen.getByLabelText("Forget password"));
+    expect(field("Password").disabled).toBe(true);
+    expect(field("Password").value).toBe("");
+    save();
+    await waitFor(() => expect(calls("devtools_save")).toHaveLength(3));
+    expect(calls("devtools_save")[2]).toEqual({ conn, password: { op: "forget" } });
+  });
+
+  it("dt2_form_password: the field is empty again once save returns, saved or refused", async () => {
+    render(<ConnectDialog onClose={vi.fn()} />);
+    backend.saveError = "Password: the keychain could not save it, so nothing was saved: locked";
+    await editPg();
+    type("Password", "first try");
+    save();
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(backend.saveError));
+    expect(field("Password").value).toBe("");
+    backend.saveError = null;
+    type("Password", "second try");
+    save();
+    await waitFor(() => expect(calls("devtools_save")).toHaveLength(2));
+    expect(calls("devtools_save")[1].password).toEqual({ op: "set", value: "second try" });
+    await editPg();
+    expect(field("Password").value).toBe("");
+  });
+
+  it("dt2_form_password: the list shows each kind's icon and user@host/db, or the file name", async () => {
+    render(<ConnectDialog onClose={vi.fn()} />);
+    const row = (name: RegExp) => screen.findByRole("option", { name });
+    const pg = await row(/Orders/);
+    expect(pg.querySelector("small")!.textContent).toBe("app@db.local/orders");
+    expect((await row(/Shop/)).querySelector("small")!.textContent).toBe("app@db.local:3307/shop");
+    expect((await row(/Local app/)).querySelector("small")!.textContent).toBe("app.db");
+    const icons = ["Prod web", "Orders", "Shop", "Local app"].map((n) => screen.getByRole("option", { name: new RegExp(n) }).querySelector(".new-tab-icon")!.textContent);
+    expect(new Set(icons).size).toBe(4);
+  });
+
+  it("dt2_form_password: SQLite gets a file from Browse and Read-only, with no password", async () => {
+    backend.picked = "/Users/me/data/app.db";
+    render(<ConnectDialog onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "New connection" }));
+    kind("Sqlite");
+    fireEvent.click(screen.getByRole("button", { name: "Browse" }));
+    await waitFor(() => expect(field("Database file").value).toBe("/Users/me/data/app.db"));
+    fireEvent.click(screen.getByLabelText("Read-only"));
+    save();
+    await waitFor(() => expect(calls("devtools_save")).toHaveLength(1));
+    expect(calls("devtools_save")[0]).toEqual({
+      conn: {
+        id: "", name: "", kind: "Sqlite", host: "", port: null, user: "", jump: "", forwards: [], identity: "",
+        database: "", tls: "Default", path: "/Users/me/data/app.db", readonly: true, hasPassword: false,
+      },
+      password: { op: "keep" },
+    });
+  });
+
+  it("dt2_form_password: refuses what the backend would, before calling save", async () => {
+    render(<ConnectDialog onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "New connection" }));
+    kind("Postgres");
+    for (const database of ["-c", "host=evil", "postgresql://x", "a b"]) {
+      type("Database", database);
+      save();
+      expect(screen.getByRole("alert").textContent).toMatch(/^Database:/);
+    }
+    type("Database", "orders");
+    type("User", "-o");
+    save();
+    expect(screen.getByRole("alert").textContent).toMatch(/^User:/);
+    kind("Sqlite");
+    for (const path of ["", "app.db", "/data/a\tb.db"]) {
+      type("Database file", path);
+      save();
+      expect(screen.getByRole("alert").textContent).toMatch(/^Database file:/);
+    }
     expect(calls("devtools_save")).toEqual([]);
   });
 });
