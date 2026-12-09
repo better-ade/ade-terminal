@@ -387,9 +387,9 @@ pub(crate) struct NewPty<'a> {
     pub connection: bool,
 }
 
-/// The variables psql and mysql read a password from (story DT2). A
-/// connection never inherits them from ADE's own environment.
-const CONNECTION_PASSWORD_VARS: [&str; 2] = ["PGPASSWORD", "MYSQL_PWD"];
+/// The variables psql, mysql (story DT2) and redis-cli (story DT3) read a
+/// password from. A connection never inherits them from ADE's own environment.
+const CONNECTION_PASSWORD_VARS: [&str; 3] = ["PGPASSWORD", "MYSQL_PWD", "REDISCLI_AUTH"];
 
 /// `create_pty`'s body: everything but the window, so `/open`'s end-to-end
 /// test can make terminals as the app does.
@@ -1753,6 +1753,78 @@ mod dt1c_tests {
         // A plain terminal inherits them: the test sees a real inheritance.
         let plain = NewPty { unset: vec![], connection: false, ..request(&without.id) };
         assert!(seen(plain).contains("<outer-pg-dt2|outer-mysql-dt2>"), "the outer values are inherited");
+        println!("{CHILD_RAN}");
+    }
+
+    /// Story DT3, with DT2's fix round: an outer `REDISCLI_AUTH` the vault does
+    /// not name reaches neither a Redis connection with no saved password nor
+    /// any other connection. A Redis connection gets its own; a plain terminal
+    /// still inherits the outer one.
+    #[test]
+    fn dt3_outer_redis_password_reaches_no_connection() {
+        use crate::devtools::tests::fake_program;
+        use crate::devtools::{Conn, Kind, Password};
+        use crate::ptysink::testing::{wait_for, Window};
+        const OUTER: (&str, &str) = ("REDISCLI_AUTH", "outer-redis-dt3");
+        const SECOND_RUN: &str = "ADE_DT3_SECOND_RUN";
+        const CHILD_RAN: &str = "dt3-child-checked-the-password";
+        const PW: &str = "conn-pw-dt3";
+
+        if std::env::var_os(SECOND_RUN).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "pty::dt1c_tests::dt3_outer_redis_password_reaches_no_connection", "--nocapture", "--test-threads=1"])
+                .env(SECOND_RUN, "1")
+                .env(OUTER.0, OUTER.1)
+                .output()
+                .unwrap();
+            let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(out.status.success(), "{stdout}\n{stderr}");
+            assert!(stdout.contains(CHILD_RAN) && stdout.contains("1 passed"), "{stdout}\n{stderr}");
+            return;
+        }
+
+        // The second run: REDISCLI_AUTH is in ADE's own environment, and the
+        // vault index does not name it, so no unset list removes it.
+        crate::vault::set_cache_for_test([(PROBE.0.to_string(), PROBE.1.to_string())].into());
+        let dir = scratch("dt3-outer");
+        let app = app_in(&dir, &[PROBE.0]);
+        app.manage(crate::devtools::Memory::default());
+        let redis = Conn { name: "cache".into(), kind: Kind::Redis, host: "cache.local".into(), ..Conn::default() };
+        let with = crate::devtools::save(app.handle(), redis.clone(), Password::Set { value: PW.into() }).unwrap();
+        let without = crate::devtools::save(app.handle(), Conn { name: "open cache".into(), ..redis }, Password::Keep).unwrap();
+        let pg = Conn { name: "orders".into(), kind: Kind::Postgres, host: "db.local".into(), ..Conn::default() };
+        let pg = crate::devtools::save(app.handle(), pg, Password::Set { value: "conn-pg-dt3".into() }).unwrap();
+        let web = crate::devtools::save(app.handle(), ssh("web1"), Password::Keep).unwrap();
+
+        // Fakes print the one variable, never the whole environment. They run
+        // by absolute path and not under `-l`, so the real programs never can.
+        let probe = r#"printf '<%s>\n' "${REDISCLI_AUTH-unset}""#;
+        let request = |id: &str, name: &str| {
+            let fake = fake_program(&dir, name, probe);
+            let mut new = pty_request(app.handle(), Some(id.into()), 24, 200, None, None, "main").unwrap();
+            let (program, mut args) = new.shell.clone();
+            assert!(program == "/bin/sh" && args.remove(0) == "-l" && args[2] == name, "the login-shell line");
+            args[2] = fake.to_string_lossy().into_owned();
+            new.shell = (program, args);
+            new
+        };
+        let seen = |new: NewPty| {
+            let manager = PtyManager::new();
+            let agent = crate::agent_status::AgentStatus::start(Err("helper missing".into()));
+            let window = Window::new();
+            create_pty_core(&manager, &agent, new, window.out()).unwrap();
+            wait_for("the fake program to exit", || window.exited());
+            window.text()
+        };
+        let new = request(&with.id, "redis-cli");
+        assert!(!new.unset.iter().any(|n| n == OUTER.0), "the vault does not name it");
+        assert!(seen(new).contains(&format!("<{PW}>")), "a Redis connection gets its own password");
+        assert!(seen(request(&without.id, "redis-cli")).contains("<unset>"), "no outer REDISCLI_AUTH reaches a Redis connection with none saved");
+        assert!(seen(request(&pg.id, "psql")).contains("<unset>"), "nor a PostgreSQL connection");
+        assert!(seen(request(&web.id, "ssh")).contains("<unset>"), "nor an SSH connection");
+        // A plain terminal inherits it: the test sees a real inheritance.
+        let plain = NewPty { connection: false, ..request(&without.id, "redis-cli") };
+        assert!(seen(plain).contains("<outer-redis-dt3>"), "a plain terminal inherits it");
         println!("{CHILD_RAN}");
     }
 }
