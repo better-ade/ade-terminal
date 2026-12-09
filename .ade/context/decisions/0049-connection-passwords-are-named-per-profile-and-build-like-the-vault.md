@@ -1,0 +1,33 @@
+# 0049: Connection passwords are named per profile and per build, like the vault
+
+- Status: Proposed (architect, 2026-12-09). Settles the open question in `.ade/context/saved-connections.md`, "Passwords" (story DT2). Extends ADR 0048; applies ADR 0015's delete, PRD PE-7 AC1 (D20) and ADR 0030's rename (Q12) to connection passwords.
+- Context:
+  - DT2 keeps each password in the OS keychain under one constant, `SERVICE = "com.betterterminal.devtools"` (`src-tauri/src/devtools.rs:12-14`), with the connection id as the account (`keychain_entry`, `:383-385`), as its approved story says.
+  - ADR 0015 (delete removes an engagement's secret store entries), PE-7 AC1 / D20 (entries separated per profile) and ADR 0030 (a test build moves every derived secret name) expect a name per profile and per build.
+  - **What the code does today:** one profile and no build split, for every store.
+    - F1 is not built: there is no `profile.rs` or `ProfilePaths` (`engagement-profiles.md`: "not built"). ADR 0030 is Proposed, and `Cargo.toml` has no `isotest-driver` feature.
+    - The vault is one constant too (`vault.rs:13`). Its per-profile name `com.betterterminal.vault.p.<id>` (F1 design section 10) and test base `com.betterterminal.isotest.vault` (e2e design 8.6) are designed, not built.
+    - Dev and release builds share the bundle id `com.betterterminal.dev` (`tauri.conf.json:5`; `tauri.release.conf.json` sets only `externalBin`). So they share `app_data_dir()`, and with it `devtools.json`, `vault-index.json` and both keychain services.
+    - `cargo test` never reaches the keychain: `with_store` (`devtools.rs:604-617`) gives the test's `Memory` or a store that refuses every call.
+  - `devtools.json` is in `app_data_dir()` (`places`, `devtools.rs:297-307`). F1 moves every such call to `ProfilePaths` (an engagement's is `<root>/app`; a static test bans `app_data_dir()` elsewhere). So the connection list becomes per profile and per build when F1 lands. With one constant, its passwords would not.
+  - Ids are `c-<16 random hex>` made by save (`new_id`, `:354-359`), and save refuses an id the file does not hold (`:484-494`). Two profiles hold the same id only through a copied or hand-edited file. With one shared service, they would then share one entry: one profile's delete would remove the other's password.
+  - F1's engagement delete (PE-12 AC3) finds secret entries by service and must not read the profile root (F1 design section 10). With one shared service, it can't find A's connection passwords, so they would outlive A.
+- Decision:
+  - **The service is derived the way the vault's is, from the same base and profile.** The account stays the connection id.
+    - Default profile, normal build: `com.betterterminal.devtools`. DT2 as built.
+    - Engagement: `com.betterterminal.devtools.p.<profile id>`. On Windows it is made with `Entry::new_with_target("<service>/<connection id>", service, id)`, so delete can match by prefix, as the vault does.
+    - `isotest-driver` build: the base is `com.betterterminal.isotest.devtools`, and every derived name moves with it.
+  - **One place gives both keychain services and the folder that holds `devtools.json`,** from the same profile and build constant. So a connection list and its passwords never come from different profiles or builds. F1's vault story (PE-7) builds it and moves `devtools::SERVICE` into it. No other code repeats the literal.
+  - **DT2 ships as built.** With one profile and one build, the derived name is the constant.
+  - **No engagement connection passwords before PE-7.** Until PE-7 is Done, an engagement instance's password store refuses every call, matching "no engagement secrets before PE-7" (PRD, F1 order). Connections with no password still work.
+  - **Dev and release builds are not split here.** They share a bundle id, so they share the connection list. Splitting only the service would list connections whose passwords one of the builds can't read. A split would have to be a bundle-id decision covering every store.
+- Consequences:
+  - Nothing changes in DT2's code, its tests or the owner-approved default. The default profile's entries never need a migration.
+  - F1's PE-7 vault story changes `devtools.rs`:
+    - `SERVICE` (`:12-14`) becomes the derived name;
+    - `Keychain` and `keychain_entry` (`:378-404`) carry the service;
+    - `with_store` (`:604-617`) builds the store for the running profile, refusing every call before PE-7;
+    - the pin in `dt2_delete_and_vault_apart` (`:1460-1466`) checks the derived names.
+  - PE-12 AC3's delete also removes the entries under `com.betterterminal.devtools.p.<id>`: by service on macOS and Linux, and with the filter `…devtools.p.<id>/*` on Windows. Its two-profile test covers both services.
+  - If ADR 0030 is accepted, its Q12 rename covers this base too. The harness teardown's allowed services (`com.betterterminal.isotest.vault*`) gain `com.betterterminal.isotest.devtools*`, and its table of feature-gated sites gains the `devtools.rs` `cfg` pair.
+  - Unchanged and shared with the vault: a dev build reads the release app's connection passwords. On Linux and Windows, any program the user runs can read these entries (PE-4 AC10 already discloses this).

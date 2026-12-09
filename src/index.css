@@ -729,6 +729,12 @@ select.bench-input option { background: var(--bg-secondary); color: var(--text-p
 .connect-confirm { padding: 8px 12px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-primary); }
 .connect-confirm span { flex: 1; }
 .connect-dialog > .integrations-msg { margin: 0 12px 10px; }
+/* Story DT2: database kinds, the SQLite file and the check boxes. */
+.connect-field select { min-width: 0; padding: 5px 7px; border-radius: 6px; background: var(--bg-tertiary); border: 1px solid var(--border); color: var(--text-primary); font-size: 12px; outline: none; }
+.connect-field input:disabled { opacity: .5; }
+.connect-file { display: flex; gap: 6px; min-width: 0; }
+.connect-file input { flex: 1; }
+.connect-check { display: flex; align-items: center; gap: 8px; padding-left: 120px; font-size: 12px; color: var(--text-secondary); }
 
 /* The source tab (story SV1): tree or search results, then the open file. */
 .source-tab { display: flex; height: 100%; min-height: 0; background: var(--bg-primary); }
