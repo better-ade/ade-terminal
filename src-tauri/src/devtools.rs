@@ -1,6 +1,6 @@
-//! Saved connections (stories DT1 and DT2, ADR 0048): SSH sessions and
-//! PostgreSQL, MySQL and SQLite databases, saved once and opened in a tab with
-//! their own client. The contract is `.ade/context/saved-connections.md`.
+//! Saved connections (stories DT1, DT2 and DT3, ADR 0048): SSH sessions and
+//! PostgreSQL, MySQL, SQLite and Redis databases, saved once and opened in a
+//! tab with their own client. The contract is `.ade/context/saved-connections.md`.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -20,6 +20,7 @@ pub enum Kind {
     Postgres,
     Mysql,
     Sqlite,
+    Redis,
 }
 
 /// TLS for a database: the program's own default, require, or require and
@@ -55,7 +56,7 @@ pub struct Conn {
     /// `-i`, an absolute path.
     #[serde(default)]
     pub identity: String,
-    /// psql `-d`, mysql `-D` (story DT2).
+    /// psql `-d`, mysql `-D` (story DT2); redis-cli `-n`, a number (story DT3).
     #[serde(default)]
     pub database: String,
     #[serde(default)]
@@ -111,6 +112,17 @@ fn database_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || "._$-".contains(c)
 }
 
+/// A Redis database (story DT3): the number redis-cli's `-n` takes, a whole
+/// number from 0 to 9999, or empty for redis-cli's default, 0.
+fn redis_database(value: &str) -> Result<(), String> {
+    let number = value.bytes().all(|b| b.is_ascii_digit()) && value.parse::<u32>().is_ok_and(|n| n <= 9999);
+    if value.is_empty() || number {
+        Ok(())
+    } else {
+        Err("Database: must be a whole number from 0 to 9999.".into())
+    }
+}
+
 /// A SQLite file: an absolute path to a file that exists, so a typo never
 /// makes a new, empty database. The error names the path.
 fn sqlite_file(path: &str) -> Result<(), String> {
@@ -158,7 +170,11 @@ pub fn check(c: &Conn) -> Result<(), String> {
     if !c.identity.is_empty() && !absolute(&c.identity) {
         return Err("Identity file: must be a full path, starting with /.".into());
     }
-    plain("Database", &c.database, database_char, ". _ $ -")?;
+    if c.kind == Kind::Redis {
+        redis_database(&c.database)?;
+    } else {
+        plain("Database", &c.database, database_char, ". _ $ -")?;
+    }
     if c.kind == Kind::Sqlite {
         sqlite_file(&c.path)?;
     }
@@ -183,7 +199,8 @@ fn jump_host(jump: &str) -> &str {
 
 /// The program and its arguments: `ssh [-p P] [-J jump] [-L f]... [-i identity] -- [user@]host`;
 /// `psql [-h H] [-p P] [-U U] [-d D]`; `mysql [-h H] [-P P] [-u U] [--ssl-mode=…] [-D D]`;
-/// `sqlite3 [-readonly] PATH`. A password is never an argument.
+/// `sqlite3 [-readonly] PATH`; `redis-cli [-h H] [-p P] [--user U] [--tls] [-n N]`.
+/// A password is never an argument.
 pub fn argv(c: &Conn) -> Result<(String, Vec<String>), String> {
     check(c)?;
     let mut a: Vec<String> = vec![];
@@ -215,6 +232,21 @@ pub fn argv(c: &Conn) -> Result<(String, Vec<String>), String> {
             // Absolute (check), so never read as an option.
             a.push(c.path.clone());
             return Ok(("sqlite3".into(), a));
+        }
+        Kind::Redis => {
+            push(&mut a, "-h", &c.host);
+            if let Some(p) = c.port.filter(|p| *p != 6379) {
+                a.extend(["-p".into(), p.to_string()]);
+            }
+            push(&mut a, "--user", &c.user);
+            // Story DT3: on or off. redis-cli verifies the server against the
+            // system's certificates; no unverified mode is offered.
+            if c.tls != Tls::Default {
+                a.push("--tls".into());
+            }
+            // A number (check), so never read as an option.
+            push(&mut a, "-n", &c.database);
+            return Ok(("redis-cli".into(), a));
         }
         Kind::Ssh => {}
     }
@@ -439,12 +471,15 @@ fn password_var(kind: Kind) -> Option<&'static str> {
     match kind {
         Kind::Postgres => Some("PGPASSWORD"),
         Kind::Mysql => Some("MYSQL_PWD"),
+        // Story DT3: redis-cli reads it; never -a, which ps shows.
+        Kind::Redis => Some("REDISCLI_AUTH"),
         Kind::Ssh | Kind::Sqlite => None,
     }
 }
 
 /// A blank name: the host for SSH; the database, else the host, else the
-/// program for PostgreSQL and MySQL; the file's name for SQLite.
+/// program for PostgreSQL and MySQL; the file's name for SQLite; the host,
+/// else Redis, for Redis (its database is only a number).
 fn default_name(c: &Conn) -> String {
     let first = |values: &[&str]| values.iter().find(|v| !v.is_empty()).map(|v| v.to_string()).unwrap_or_default();
     match c.kind {
@@ -452,6 +487,7 @@ fn default_name(c: &Conn) -> String {
         Kind::Postgres => first(&[&c.database, &c.host, "PostgreSQL"]),
         Kind::Mysql => first(&[&c.database, &c.host, "MySQL"]),
         Kind::Sqlite => Path::new(&c.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        Kind::Redis => first(&[&c.host, "Redis"]),
     }
 }
 
@@ -470,7 +506,7 @@ pub(crate) fn save_in(app_dir: &Path, store: &dyn SecretStore, conn: Conn, passw
     let var = password_var(conn.kind);
     if let Password::Set { value } = &password {
         if var.is_none() {
-            return Err("Password: only PostgreSQL and MySQL connections keep one.".into());
+            return Err("Password: only PostgreSQL, MySQL and Redis connections keep one.".into());
         }
         if value.is_empty() {
             return Err("Password: type one, or leave the field blank to keep the saved one.".into());
@@ -545,7 +581,8 @@ pub(crate) fn delete_in(app_dir: &Path, store: &dyn SecretStore, id: &str) -> Re
 }
 
 /// The program, its arguments and the variables it adds: for PostgreSQL and
-/// MySQL, `PGSSLMODE` and the password (story DT2).
+/// MySQL, `PGSSLMODE` and the password (story DT2); for Redis, the password
+/// (story DT3).
 pub(crate) type Launch = ((String, Vec<String>), Vec<(String, String)>);
 
 /// Loads the connection again (a saved one from the store, a config host from
@@ -1506,5 +1543,229 @@ pub(crate) mod tests {
         assert!(!vault.contains(SERVICE));
         assert_eq!(code().matches("keyring::Entry::new(").count(), 1);
         assert!(code().contains("keyring::Entry::new(SERVICE, id)"));
+    }
+
+    // Story DT3: Redis, through redis-cli, its password in REDISCLI_AUTH and
+    // never `-a`. Every test uses `Memory` (or `Refusing`) and a temp folder;
+    // a fake redis-cli, never the real one. No failure message prints an environment.
+
+    /// The Redis password the tests save. No file or argument may hold it.
+    const PW_REDIS: &str = "pw-DT3-redis-v9";
+
+    fn redis() -> Conn {
+        Conn {
+            name: "cache".into(),
+            kind: Kind::Redis,
+            host: "cache.local".into(),
+            port: Some(6380),
+            user: "app".into(),
+            tls: Tls::Verify,
+            database: "2".into(),
+            ..Conn::default()
+        }
+    }
+
+    #[test]
+    fn dt3_redis_argv() {
+        assert_eq!(line(&argv(&redis()).unwrap()), "redis-cli -h cache.local -p 6380 --user app --tls -n 2");
+        // Port 6379, an empty user and an empty database add nothing; TLS off adds no flag.
+        let bare = Conn { port: Some(6379), user: String::new(), database: String::new(), tls: Tls::Default, ..redis() };
+        assert_eq!(line(&argv(&bare).unwrap()), "redis-cli -h cache.local");
+        assert_eq!(line(&argv(&Conn { port: None, ..bare.clone() }).unwrap()), "redis-cli -h cache.local");
+        // TLS on is --tls, which verifies the server: there is no unverified mode.
+        for tls in [Tls::Require, Tls::Verify] {
+            assert_eq!(line(&argv(&Conn { tls, ..bare.clone() }).unwrap()), "redis-cli -h cache.local --tls", "{tls:?}");
+        }
+        assert_eq!(line(&argv(&Conn { database: "0".into(), ..bare.clone() }).unwrap()), "redis-cli -h cache.local -n 0");
+        // No host: redis-cli's own default.
+        assert_eq!(line(&argv(&Conn { host: String::new(), ..bare.clone() }).unwrap()), "redis-cli");
+        // Saved and launched: the same line through the login shell, no TLS
+        // variable, and with no saved password no variable at all.
+        let dir = scratch("dt3-argv");
+        let store = Memory::default();
+        let saved = save_in(&dir, &store, Conn { name: String::new(), ..redis() }, Password::Keep).unwrap();
+        assert_eq!(saved.name, "cache.local", "a blank name is the host");
+        let unnamed = save_in(&dir, &store, Conn { name: String::new(), host: String::new(), ..redis() }, Password::Keep).unwrap();
+        assert_eq!(unnamed.name, "Redis", "or Redis, with no host");
+        let (program, env) = launch_in(&places_at(&dir, &dir), &store, &saved.id).unwrap();
+        assert_eq!(program, through_login_shell("/bin/sh", argv(&redis()).unwrap()));
+        assert_eq!(env, vec![]);
+    }
+
+    /// Each refused Redis connection and the field its error names.
+    fn dt3_bad_ones() -> Vec<(Conn, &'static str)> {
+        let mut bad = vec![(Conn { host: "-x".into(), ..redis() }, "Host"), (Conn { user: "--eval".into(), ..redis() }, "User")];
+        for database in ["-1", "abc", "10000", "2 --pipe", "1.5", "+1", " 2", "0x1", "99999999999999999999"] {
+            bad.push((Conn { database: database.into(), ..redis() }, "Database"));
+        }
+        bad
+    }
+
+    #[test]
+    fn dt3_nothing_is_an_option() {
+        let dir = scratch("dt3-option");
+        let store = Memory::default();
+        let saved = save_in(&dir, &store, redis(), set(PW_REDIS)).unwrap();
+        let before = std::fs::read(dir.join(STORE)).unwrap();
+        for (conn, field) in dt3_bad_ones() {
+            let named = |err: String| assert!(err.starts_with(&format!("{field}:")), "{conn:?} gave {err:?}");
+            named(check(&conn).unwrap_err());
+            named(argv(&conn).unwrap_err());
+            named(save_in(&dir, &store, conn.clone(), Password::Keep).unwrap_err());
+            // Nor can a saved one be edited into it, and its password stays.
+            named(save_in(&dir, &store, Conn { id: saved.id.clone(), ..conn.clone() }, set("other")).unwrap_err());
+            assert_eq!(std::fs::read(dir.join(STORE)).unwrap(), before, "{conn:?} changed the file");
+            assert_eq!(stored(&store, &saved.id).as_deref(), Some(PW_REDIS), "{conn:?} changed the store");
+        }
+        let err = check(&Conn { database: "10000".into(), ..redis() }).unwrap_err();
+        assert_eq!(err, "Database: must be a whole number from 0 to 9999.");
+        // Edited by hand: launch refuses each one too, before it reads a password.
+        let by_hand: Vec<Conn> = dt3_bad_ones()
+            .into_iter()
+            .enumerate()
+            .map(|(i, (c, _))| Conn { id: format!("c-{i:016x}"), has_password: true, ..c })
+            .collect();
+        std::fs::write(dir.join(STORE), serde_json::to_vec(&by_hand).unwrap()).unwrap();
+        let places = places_at(&dir, &dir);
+        for (conn, (_, field)) in by_hand.iter().zip(dt3_bad_ones()) {
+            let err = launch_in(&places, &Refusing, &conn.id).unwrap_err();
+            assert!(err.starts_with(&format!("{field}:")), "{conn:?} gave {err:?}");
+        }
+        // What is allowed: empty (redis-cli's 0), and 0 to 9999.
+        for database in ["", "0", "2", "15", "0015", "9999"] {
+            assert_eq!(check(&Conn { database: database.into(), ..redis() }), Ok(()), "{database:?}");
+        }
+    }
+
+    #[test]
+    fn dt3_password_by_env_only() {
+        let dir = scratch("dt3-env");
+        let store = Memory::default();
+        let saved = save_in(&dir, &store, redis(), set(PW_REDIS)).unwrap();
+        assert!(saved.has_password);
+        let places = places_at(&dir, &dir);
+        let ((program, args), env) = launch_in(&places, &store, &saved.id).unwrap();
+        assert_eq!(env, vec![("REDISCLI_AUTH".to_string(), PW_REDIS.to_string())]);
+        assert!(!program.contains(PW_REDIS), "the password is not the program");
+        assert!(!args.iter().any(|a| a == "-a" || a.contains(PW_REDIS)), "never -a, and never an argument");
+        assert!(args.windows(2).any(|w| w[0] == "--user" && w[1] == "app"), "the user is the name only");
+
+        // Run for real: /bin/sh and a fake redis-cli that prints its arguments, then its environment.
+        #[cfg(unix)]
+        {
+            let bin = scratch("dt3-env-bin");
+            fake_program(&bin, "redis-cli", r#"for a in "$@"; do printf 'arg:%s\n' "$a"; done; echo -- env --; /usr/bin/env"#);
+            let ((_, wrapped), env) = launch_in(&places, &store, &saved.id).unwrap();
+            assert_eq!(wrapped[0], "-l");
+            let out = std::process::Command::new("/bin/sh")
+                .args(&wrapped[1..])
+                .env_clear()
+                .env("PATH", &bin)
+                .env("HOME", &bin)
+                .envs(env)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(0), "the fake redis-cli ran");
+            let text = String::from_utf8(out.stdout).unwrap();
+            let Some((args, environment)) = text.split_once("-- env --\n") else { panic!("the fake redis-cli printed no environment") };
+            assert!(args.contains("arg:--user\narg:app\narg:--tls\narg:-n\narg:2\n"), "the fake redis-cli got its arguments");
+            assert!(!args.contains(PW_REDIS) && !args.lines().any(|l| l == "arg:-a"), "the password is in no argument");
+            assert!(environment.lines().any(|l| l == format!("REDISCLI_AUTH={PW_REDIS}")), "the password is in redis-cli's environment");
+        }
+
+        // In a PTY, as the app starts one: the vault index names REDISCLI_AUTH,
+        // so it is unset, and the connection's own password must still reach
+        // redis-cli. A plain terminal next to it never has it.
+        #[cfg(unix)]
+        {
+            use crate::pty::{create_pty_core, pty_request, NewPty, PtyManager};
+            use crate::ptysink::testing::{wait_for, Window};
+            let dir = scratch("dt3-env-pty");
+            let app = app_in(&dir, &[PROBE.0, "REDISCLI_AUTH"]);
+            let saved = save(app.handle(), redis(), set(PW_REDIS)).unwrap();
+            let started = |new: NewPty| {
+                let manager = PtyManager::new();
+                let agent = crate::agent_status::AgentStatus::start(Err("helper missing".into()));
+                let window = Window::new();
+                create_pty_core(&manager, &agent, new, window.out()).unwrap();
+                wait_for("the terminal to exit", || window.exited());
+                window.text()
+            };
+            let probe = r#"printf '<%s>\n' "${REDISCLI_AUTH-unset}""#;
+            // A fake redis-cli, by absolute path and not under -l, so the real one never runs.
+            let fake = fake_program(&dir, "redis-cli", probe);
+            let mut new = pty_request(app.handle(), Some(saved.id.clone()), 24, 200, None, None, "main").unwrap();
+            assert!(new.unset.contains(&"REDISCLI_AUTH".to_string()), "the vault index names REDISCLI_AUTH");
+            let (program, mut args) = new.shell.clone();
+            assert_eq!((program.as_str(), args.remove(0).as_str()), ("/bin/sh", "-l"));
+            assert_eq!(args[2], "redis-cli");
+            args[2] = fake.to_string_lossy().into_owned();
+            new.shell = (program, args);
+            assert!(started(new).contains(&format!("<{PW_REDIS}>")), "the connection's redis-cli has its password");
+            let mut plain = pty_request(app.handle(), None, 24, 200, None, None, "main").unwrap();
+            plain.shell = ("/bin/sh".into(), vec!["-c".into(), probe.into()]);
+            let plain = started(plain);
+            assert!(plain.contains('<'), "the plain terminal's probe ran");
+            assert!(!plain.contains(PW_REDIS), "a plain terminal never has the connection's password");
+        }
+    }
+
+    #[test]
+    fn dt3_same_store_rules() {
+        let dir = scratch("dt3-store");
+        let store = Memory::default();
+        let file = || std::fs::read(dir.join(STORE)).unwrap();
+        let flag = || serde_json::from_slice::<serde_json::Value>(&file()).unwrap()[0]["hasPassword"].clone();
+        // Set: the value is in the store under the connection's id; the file has only the flag.
+        let a = save_in(&dir, &store, redis(), set(PW_REDIS)).unwrap();
+        assert!(a.has_password);
+        assert_eq!(stored(&store, &a.id).as_deref(), Some(PW_REDIS));
+        assert_eq!(flag(), true);
+        assert!(!any_file_holds(&dir, PW_REDIS), "no file holds the password");
+        // Keep: the store as it was, and the flag, whatever the form sent.
+        let before = store.0.lock().unwrap().clone();
+        let b = save_in(&dir, &store, Conn { name: "cache two".into(), has_password: false, ..a.clone() }, Password::Keep).unwrap();
+        assert!(b.has_password);
+        assert_eq!(*store.0.lock().unwrap(), before);
+        // Set again replaces it.
+        let b = save_in(&dir, &store, b, set("pw-DT3-second")).unwrap();
+        assert_eq!(stored(&store, &a.id).as_deref(), Some("pw-DT3-second"));
+        // A store that refuses: the file unchanged, and the error says so, without the password.
+        let unchanged = file();
+        for (password, typed) in [(set(PW_REDIS), PW_REDIS), (Password::Forget, "pw-DT3-second")] {
+            let err = save_in(&dir, &Refusing, b.clone(), password).unwrap_err();
+            assert!(!err.contains(typed), "the error holds a password");
+            assert!(err.starts_with("Password:") && err.contains(REFUSED), "{err:?}");
+            assert_eq!(file(), unchanged, "the file is unchanged");
+        }
+        // Forget: the entry goes, and the flag.
+        let c = save_in(&dir, &store, b, Password::Forget).unwrap();
+        assert!(!c.has_password);
+        assert_eq!(stored(&store, &a.id), None);
+        assert_eq!(flag(), false);
+        // Delete removes the entry, then the connection; a store that refuses keeps both.
+        let d = save_in(&dir, &store, c, set(PW_REDIS)).unwrap();
+        let err = delete_in(&dir, &Refusing, &d.id).unwrap_err();
+        assert!(err.contains(REFUSED) && err.contains("\"cache two\""), "{err:?}");
+        assert_eq!(stored(&store, &d.id).as_deref(), Some(PW_REDIS));
+        delete_in(&dir, &store, &d.id).unwrap();
+        assert_eq!(stored(&store, &d.id), None);
+        assert_eq!(read_store(&dir).unwrap(), vec![]);
+        // hasPassword with an empty store (or one that refuses): the keychain message, and no tab.
+        let places = places_at(&dir, &dir);
+        let e = save_in(&dir, &Memory::default(), redis(), set(PW_REDIS)).unwrap();
+        let said = "The saved password for \"cache\" could not be read from the keychain.";
+        // `.err()`: a launch that wrongly starts is never printed, with its variables.
+        assert_eq!(launch_in(&places, &Memory::default(), &e.id).err().as_deref(), Some(said));
+        assert_eq!(launch_in(&places, &Refusing, &e.id).err().as_deref(), Some(said));
+        // With none saved it starts with no variable, and the store is not read.
+        let f = save_in(&dir, &Memory::default(), Conn { name: "open cache".into(), ..redis() }, Password::Keep).unwrap();
+        assert!(launch_in(&places, &Refusing, &f.id).is_ok_and(|(_, env)| env.is_empty()), "starts with no variable");
+        // Edited into a kind with no password, it forgets the saved one.
+        let g = save_in(&dir, &store, redis(), set(PW_REDIS)).unwrap();
+        let h = save_in(&dir, &store, Conn { kind: Kind::Ssh, database: String::new(), ..g.clone() }, Password::Keep).unwrap();
+        assert!(!h.has_password);
+        assert_eq!(stored(&store, &g.id), None);
+        assert!(!any_file_holds(&dir, PW_REDIS));
     }
 }

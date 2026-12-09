@@ -376,3 +376,104 @@ describe("dt2_form_password", () => {
     expect(calls("devtools_save")).toEqual([]);
   });
 });
+
+describe("dt3_form", () => {
+  const REDIS = {
+    id: "c-00000000000000c1", name: "Cache", kind: "Redis", host: "cache.local", port: 6380, user: "app", jump: "", forwards: [], identity: "",
+    database: "2", tls: "Verify", path: "", readonly: false, hasPassword: true,
+  };
+  const LOCAL = { ...REDIS, id: "c-00000000000000c2", name: "Local cache", host: "", port: 6379, user: "", database: "", tls: "Default", hasPassword: false };
+  const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const has = (label: string) => screen.queryByLabelText(label) !== null;
+  const kind = (value: string) => fireEvent.change(screen.getByLabelText("Kind"), { target: { value } });
+  const newRedis = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "New connection" }));
+    kind("Redis");
+    expect((screen.getByLabelText("Kind") as HTMLSelectElement).value).toBe("Redis");
+  };
+
+  beforeEach(() => {
+    backend.list = [SAVED, REDIS, LOCAL];
+  });
+
+  it("dt3_form: the Redis kind shows only its fields", async () => {
+    render(<ConnectDialog onClose={vi.fn()} />);
+    await newRedis();
+    const all = ["Host", "Port", "User", "Jump host", "Port forwards", "Identity file", "Database", "TLS", "Password", "Database file", "Read-only"];
+    const redis = ["Host", "Port", "User", "Database", "TLS", "Password"];
+    all.forEach((label) => expect([label, has(label)]).toEqual([label, redis.includes(label)]));
+    expect(field("Port").placeholder).toBe("6379");
+    expect(field("Database").placeholder).toBe("0");
+    // TLS is a switch: off, or redis-cli's --tls, which checks the certificate chain but not the host name.
+    expect(field("TLS").type).toBe("checkbox");
+    expect(field("TLS").checked).toBe(false);
+    expect(field("TLS").closest("label")?.textContent).toBe("TLS (checks the certificate chain, not the host name)");
+    expect(field("Password").type).toBe("password");
+    // A new connection has no saved password, so nothing to forget.
+    expect(has("Forget password")).toBe(false);
+  });
+
+  it("dt3_form: a new Redis connection sends only its fields, TLS on as Verify, and its password as set", async () => {
+    render(<ConnectDialog onClose={vi.fn()} />);
+    await newRedis();
+    type("Host", "cache.local");
+    type("Port", "6380");
+    type("User", "app");
+    type("Database", "2");
+    fireEvent.click(screen.getByLabelText("TLS"));
+    type("Password", "redis pw");
+    save();
+    await waitFor(() => expect(calls("devtools_save")).toHaveLength(1));
+    expect(calls("devtools_save")[0]).toEqual({
+      conn: {
+        id: "", name: "", kind: "Redis", host: "cache.local", port: 6380, user: "app", jump: "", forwards: [], identity: "",
+        database: "2", tls: "Verify", path: "", readonly: false, hasPassword: false,
+      },
+      password: { op: "set", value: "redis pw" },
+    });
+  });
+
+  it("dt3_form: editing one shows TLS on and an empty password field; TLS off and Forget are sent", async () => {
+    render(<ConnectDialog onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Cache" }));
+    expect(field("TLS").checked).toBe(true);
+    expect(field("Password").value).toBe("");
+    expect(field("Password").placeholder).toBe("Saved; type to replace");
+    expect(field("Database").value).toBe("2");
+    fireEvent.click(screen.getByLabelText("TLS"));
+    fireEvent.click(screen.getByLabelText("Forget password"));
+    save();
+    await waitFor(() => expect(calls("devtools_save")).toHaveLength(1));
+    expect(calls("devtools_save")[0]).toEqual({ conn: { ...REDIS, tls: "Default" }, password: { op: "forget" } });
+  });
+
+  it("dt3_form: the database box refuses a non-number before save", async () => {
+    render(<ConnectDialog onClose={vi.fn()} />);
+    await newRedis();
+    type("Host", "cache.local");
+    for (const database of ["abc", "-1", "10000", "2 --pipe", "1.5", "+1"]) {
+      type("Database", database);
+      save();
+      expect([database, screen.getByRole("alert").textContent]).toEqual([database, "Database: must be a whole number from 0 to 9999."]);
+    }
+    type("Database", "2");
+    type("Host", "-x");
+    save();
+    expect(screen.getByRole("alert").textContent).toMatch(/^Host:/);
+    type("Host", "cache.local");
+    type("User", "--eval");
+    save();
+    expect(screen.getByRole("alert").textContent).toMatch(/^User:/);
+    expect(calls("devtools_save")).toEqual([]);
+  });
+
+  it("dt3_form: the list shows app@cache.local:6380/2", async () => {
+    render(<ConnectDialog onClose={vi.fn()} />);
+    const row = (name: RegExp) => screen.findByRole("option", { name });
+    expect((await row(/^Cache/)).querySelector("small")!.textContent).toBe("app@cache.local:6380/2");
+    // Port 6379, no user, no host and no database: redis-cli's defaults.
+    expect((await row(/Local cache/)).querySelector("small")!.textContent).toBe("localhost");
+    const icon = (name: RegExp) => screen.getByRole("option", { name }).querySelector(".new-tab-icon")!.textContent;
+    expect(icon(/^Cache/)).not.toBe(icon(/Prod web/));
+  });
+});

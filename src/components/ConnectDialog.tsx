@@ -4,11 +4,11 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useTabStore } from "../stores/tabStore";
 import { useEscapeToClose } from "./useEscapeToClose";
 
-export type Kind = "Ssh" | "Postgres" | "Mysql" | "Sqlite";
+export type Kind = "Ssh" | "Postgres" | "Mysql" | "Sqlite" | "Redis";
 export type Tls = "Default" | "Require" | "Verify";
 
 /**
- * A saved connection, `devtools::Conn` (stories DT1 and DT2,
+ * A saved connection, `devtools::Conn` (stories DT1, DT2 and DT3,
  * `.ade/context/saved-connections.md`). It never holds a password: only
  * `hasPassword`, set by the backend.
  */
@@ -32,10 +32,11 @@ export interface Conn {
 /** What save asks of the keychain (story DT2). A blank field is keep. */
 type Password = { op: "keep" } | { op: "set"; value: string } | { op: "forget" };
 
-const KINDS: Array<[Kind, string]> = [["Ssh", "SSH"], ["Postgres", "PostgreSQL"], ["Mysql", "MySQL"], ["Sqlite", "SQLite"]];
-const ICON: Record<Kind, string> = { Ssh: "⇄", Postgres: "PG", Mysql: "My", Sqlite: "SQ" };
-const DEFAULT_PORT: Record<Kind, number | null> = { Ssh: 22, Postgres: 5432, Mysql: 3306, Sqlite: null };
-const isDatabase = (k: Kind) => k === "Postgres" || k === "Mysql";
+const KINDS: Array<[Kind, string]> = [["Ssh", "SSH"], ["Postgres", "PostgreSQL"], ["Mysql", "MySQL"], ["Sqlite", "SQLite"], ["Redis", "Redis"]];
+const ICON: Record<Kind, string> = { Ssh: "⇄", Postgres: "PG", Mysql: "My", Sqlite: "SQ", Redis: "Rd" };
+const DEFAULT_PORT: Record<Kind, number | null> = { Ssh: 22, Postgres: 5432, Mysql: 3306, Sqlite: null, Redis: 6379 };
+/** A server with a database and a password: PostgreSQL, MySQL and (story DT3) Redis. */
+const isDatabase = (k: Kind) => k === "Postgres" || k === "Mysql" || k === "Redis";
 
 /** The id prefix of a host read from ~/.ssh/config: listed, never edited here. */
 const FROM_SSH_CONFIG = "ssh-config:";
@@ -113,6 +114,8 @@ const passwordOp = (d: Draft): Password =>
 const HOST = /^[A-Za-z0-9._:%@[\]-]*$/;
 const FORWARD = /^[A-Za-z0-9._:[\]]*$/;
 const DATABASE = /^[A-Za-z0-9._$-]*$/;
+/** A Redis database (story DT3): a whole number from 0 to 9999, or empty for 0. */
+const redisDatabase = (value: string) => value === "" || (/^\d+$/.test(value) && Number(value) <= 9999);
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const absolute = (path: string) => path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
 
@@ -146,6 +149,7 @@ function formError(d: Draft): string | null {
   if (rest) return rest;
   if (CONTROL.test(c.identity)) return "Identity file: can't hold a control character.";
   if (c.identity && !absolute(c.identity)) return "Identity file: must be a full path, starting with /.";
+  if (c.kind === "Redis") return redisDatabase(c.database) ? null : "Database: must be a whole number from 0 to 9999.";
   return plain("Database", c.database, DATABASE, ". _ $ -");
 }
 
@@ -162,7 +166,7 @@ const target = (c: Conn) => {
 };
 
 /**
- * Connect (stories DT1 and DT2): saved SSH sessions and databases, then the
+ * Connect (stories DT1, DT2 and DT3): saved SSH sessions and databases, then the
  * hosts in ~/.ssh/config. Opening one adds a tab that runs it; New and Edit
  * save one. A database password goes to the keychain, never back here.
  */
@@ -305,15 +309,27 @@ export default function ConnectDialog({ onClose }: { onClose: () => void }) {
             )}
             {isDatabase(draft.kind) && (
               <>
-                {input("Database", "database")}
-                <label className="connect-field">
-                  <span>TLS</span>
-                  <select aria-label="TLS" value={draft.tls} onChange={(e) => setDraft({ ...draft, tls: e.target.value as Tls })}>
-                    <option value="Default">The program's default</option>
-                    <option value="Require">Require</option>
-                    <option value="Verify">Require and verify the server</option>
-                  </select>
-                </label>
+                {input("Database", "database", draft.kind === "Redis" ? "0" : "")}
+                {draft.kind === "Redis" ? (
+                  <label className="connect-check">
+                    <input
+                      type="checkbox"
+                      aria-label="TLS"
+                      checked={draft.tls !== "Default"}
+                      onChange={(e) => setDraft({ ...draft, tls: e.target.checked ? "Verify" : "Default" })}
+                    />
+                    <span>TLS (checks the certificate chain, not the host name)</span>
+                  </label>
+                ) : (
+                  <label className="connect-field">
+                    <span>TLS</span>
+                    <select aria-label="TLS" value={draft.tls} onChange={(e) => setDraft({ ...draft, tls: e.target.value as Tls })}>
+                      <option value="Default">The program's default</option>
+                      <option value="Require">Require</option>
+                      <option value="Verify">Require and verify the server</option>
+                    </select>
+                  </label>
+                )}
                 <label className="connect-field">
                   <span>Password</span>
                   <input
