@@ -106,14 +106,17 @@ marked (DT2) or (DT3) land with those stories. DT2's parts are built (2026-12-09
 - Delivered only to the connection's own process, in its environment: `PGPASSWORD` (psql), `MYSQL_PWD` (mysql),
   (DT3) `REDISCLI_AUTH` (redis-cli). None for ssh or sqlite3.
 - With `hasPassword` and an entry that can't be read, the tab does not start:
-  `The saved password for "<name>" could not be read from the keychain.` With no saved password it starts and the
-  program asks.
-- **Open, not settled:** the service is one name for every profile and every build. ADR 0015 (deleting an engagement
-  removes its secret store entries), PRD PE-7 AC1 (entries separated per profile) and ADR 0030 (a test build moves
-  every derived secret name) expect a name per profile and per build. Settle before DT2 builds.
-  - (DT2, as built) Still open: DT2 was built to its approved story, with the one constant
-    `SERVICE = "com.betterterminal.devtools"`. The architect settles it; a change there moves no saved connection,
-    only where its password is looked up.
+  `The saved password for "<name>" could not be read from the keychain.` With no saved password it starts; psql asks
+  for one (mysql: see the next line).
+- MySQL with no saved password: mysql reads ~/.my.cnf as it would in any terminal; it never prompts without -p, so
+  with no option file it fails with Access denied and the user saves a password.
+- **Per profile and per build, like the vault (ADR 0049).** The default profile in a normal build uses
+  `com.betterterminal.devtools` (DT2, as built). F1's vault story (PE-7) derives the rest from the same place that
+  gives the vault's service and `devtools.json`'s folder:
+  - an engagement: `com.betterterminal.devtools.p.<profile id>` (on Windows, target `<service>/<connection id>`);
+  - an `isotest-driver` build: the base `com.betterterminal.isotest.devtools`, with every derived name moving too.
+  Deleting an engagement (PE-12 AC3) removes its service's entries. Until PE-7 is Done, an engagement keeps no
+  connection password: its store refuses every call.
 
 ## In the webview
 
