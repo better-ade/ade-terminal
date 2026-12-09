@@ -85,12 +85,22 @@ else
   META_URL="$API/latest"
 fi
 
-if ! META="$(curl -fsSL "$META_URL" 2>/dev/null)"; then
+# GitHub's API, signed when ADE_INSTALL_GITHUB_TOKEN is set (CI does), so a shared
+# runner's address isn't refused for rate. The header goes on stdin, never in argv.
+api() {
+  if [ -n "${ADE_INSTALL_GITHUB_TOKEN:-}" ]; then
+    printf 'Authorization: Bearer %s\n' "$ADE_INSTALL_GITHUB_TOKEN" | curl -fsSL -H @- "$1"
+  else
+    curl -fsSL "$1"
+  fi
+}
+
+if ! META="$(api "$META_URL" 2>/dev/null)"; then
   # A missing tag and an unreachable API both fail the same way, and telling
   # someone the network is down when they simply typed a version that does not
   # exist sends them looking in the wrong place. Ask for the latest release: if
   # that answers, the API is fine and the tag is the problem.
-  if curl -fsSL "$API/latest" >/dev/null 2>&1; then
+  if api "$API/latest" >/dev/null 2>&1; then
     die "no release tagged ${VERSION:-latest}. See https://github.com/$REPO/releases"
   fi
   die "could not reach the GitHub release API. Check your connection, or download from https://github.com/$REPO/releases/latest"
