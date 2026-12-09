@@ -6,7 +6,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { readImage } from "@tauri-apps/plugin-clipboard-manager";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTabStore } from "../stores/tabStore";
-import { isPaneActive } from "../hooks/useTerminal";
+import { focusActiveTerminal, isPaneActive } from "../hooks/useTerminal";
 import { PtyStartingError, writePty } from "../lib/terminalCommands";
 import { SCRATCHPAD_APPEND_EVENT } from "../lib/scratchpadAppend";
 import { compactText, estimateTokens, type CompactResult } from "../lib/compactText";
@@ -14,6 +14,7 @@ import { fmtInt } from "../lib/tokenUsage";
 import { lintPrompt } from "../lib/promptLint";
 import { deslop } from "../lib/deslop";
 import DecisionsPanel from "./DecisionsPanel";
+import PopupDialog from "./ui/PopupDialog";
 
 // In the scratchpad plain Ctrl+Enter / Ctrl+S work on every platform.
 const SEND_KEY = IS_MAC ? "⌘↵" : "Ctrl+Enter";
@@ -57,6 +58,8 @@ export interface ScratchpadHandle {
   /** Story CT10: add `text` to the draft (after a blank line) and open the scratchpad. */
   append: (text: string) => void;
   isOpen: boolean;
+  /** Story TH1: it shows in a dialog over the window, not docked. */
+  isPoppedOut: boolean;
   isFocused: () => boolean;
 }
 
@@ -344,6 +347,11 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(false);
   const getActivePtyId = useTabStore((s) => s.getActivePtyId);
+  // Story TH1: docked or popped out, one pad, so text, tab and attachments
+  // stay. Kept while closed, so it reopens where it was; never saved.
+  const [poppedOut, setPoppedOut] = useState(false);
+  // The cursor, for the text box that mounts after Pop out or Dock.
+  const carriedCaret = useRef<{ start: number; end: number } | null>(null);
 
   // Persist the draft (debounced); auto-save mirrors it to disk.
   useEffect(() => {
@@ -824,6 +832,25 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
 
   const focus = useCallback(() => textareaRef.current?.focus(), []);
   const close = useCallback(() => setIsOpen(false), []);
+
+  /** Pop out (true) or Dock (false): the cursor goes over to the new text box. */
+  const moveTo = (out: boolean) => {
+    const el = textareaRef.current;
+    carriedCaret.current = el ? { start: el.selectionStart, end: el.selectionEnd } : null;
+    // Focus goes to the active terminal first, so closing the dialog later
+    // gives it back there (as the Preview's Pop out does, story PO1).
+    if (out) focusActiveTerminal();
+    setPoppedOut(out);
+  };
+  // After the dialog's own focus pass (a child's effect runs first).
+  useEffect(() => {
+    const at = carriedCaret.current;
+    const el = textareaRef.current;
+    if (!at || !el) return;
+    carriedCaret.current = null;
+    el.focus();
+    el.setSelectionRange(at.start, at.end);
+  }, [poppedOut]);
   const isFocused = useCallback(() => document.activeElement === textareaRef.current, []);
   const append = useCallback((value: string) => {
     setText((t) => (t ? `${t}\n\n${value}` : value));
@@ -850,7 +877,8 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
     append,
     isFocused,
     get isOpen() { return isOpen; },
-  }), [toggle, send, copy, focus, close, saveNote, append, isFocused, isOpen]);
+    get isPoppedOut() { return poppedOut; },
+  }), [toggle, send, copy, focus, close, saveNote, append, isFocused, isOpen, poppedOut]);
 
   // Focus on reopen, but not on the initial mount.
   useEffect(() => {
@@ -871,48 +899,52 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
 
   const effectiveHeight = panel ? Math.max(height, 320) : height;
 
-  return (
+  const pad = (
     <div
       ref={rootRef}
       data-scratchpad
       style={{
         backgroundColor: "var(--bg-secondary)",
-        borderTop: "1px solid var(--border)",
-        height: `${effectiveHeight}px`,
+        // Popped out, it fills the dialog's body.
+        ...(poppedOut
+          ? { flex: 1, minHeight: 0 }
+          : { borderTop: "1px solid var(--border)", height: `${effectiveHeight}px` }),
         display: "flex",
         flexDirection: "column",
         position: "relative",
       }}
     >
       {/* Resize handle */}
-      <div
-        onMouseDown={onDragStart}
-        style={{
-          position: "absolute",
-          top: "-3px",
-          left: 0,
-          right: 0,
-          height: "6px",
-          cursor: "row-resize",
-          zIndex: 10,
-        }}
-        onMouseEnter={(e) => {
-          (e.currentTarget.firstChild as HTMLElement).style.opacity = "1";
-        }}
-        onMouseLeave={(e) => {
-          (e.currentTarget.firstChild as HTMLElement).style.opacity = "0";
-        }}
-      >
-        <div style={{
-          width: "40px",
-          height: "3px",
-          borderRadius: "2px",
-          backgroundColor: "var(--text-muted)",
-          margin: "2px auto 0",
-          opacity: 0,
-          transition: "opacity 0.15s",
-        }} />
-      </div>
+      {!poppedOut && (
+        <div
+          onMouseDown={onDragStart}
+          style={{
+            position: "absolute",
+            top: "-3px",
+            left: 0,
+            right: 0,
+            height: "6px",
+            cursor: "row-resize",
+            zIndex: 10,
+          }}
+          onMouseEnter={(e) => {
+            (e.currentTarget.firstChild as HTMLElement).style.opacity = "1";
+          }}
+          onMouseLeave={(e) => {
+            (e.currentTarget.firstChild as HTMLElement).style.opacity = "0";
+          }}
+        >
+          <div style={{
+            width: "40px",
+            height: "3px",
+            borderRadius: "2px",
+            backgroundColor: "var(--text-muted)",
+            margin: "2px auto 0",
+            opacity: 0,
+            transition: "opacity 0.15s",
+          }} />
+        </div>
+      )}
 
       {/* Header */}
       <div
@@ -926,12 +958,17 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-            <path d="M8 2V14M2 8H14" stroke="var(--accent)" strokeWidth="1.5" strokeLinecap="round"/>
-          </svg>
-          <span style={{ fontSize: "13px", fontWeight: 600, color: "var(--text-primary)" }}>
-            Thoughts
-          </span>
+          {/* Popped out, the dialog's title says it. */}
+          {!poppedOut && (
+            <>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path d="M8 2V14M2 8H14" stroke="var(--accent)" strokeWidth="1.5" strokeLinecap="round"/>
+              </svg>
+              <span style={{ fontSize: "13px", fontWeight: 600, color: "var(--text-primary)" }}>
+                Thoughts
+              </span>
+            </>
+          )}
           <button
             onClick={() => togglePanel("history")}
             style={headerToggleStyle(panel === "history")}
@@ -984,33 +1021,54 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
           <span style={{ fontSize: "11px", color: "var(--text-muted)", fontFamily: "monospace" }}>
             {SEND_KEY} send &nbsp; {SAVE_KEY} save &nbsp; esc close
           </span>
-          <button
-            onClick={() => setIsOpen(false)}
-            title="Close scratchpad"
-            aria-label="Close scratchpad"
-            style={{
-              background: "none",
-              border: "none",
-              color: "var(--text-muted)",
-              cursor: "pointer",
-              padding: "2px",
-              borderRadius: "var(--radius-sm)",
-              display: "flex",
-              alignItems: "center",
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = "var(--bg-elevated)";
-              e.currentTarget.style.color = "var(--text-primary)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = "transparent";
-              e.currentTarget.style.color = "var(--text-muted)";
-            }}
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-              <path d="M4 4L12 12M12 4L4 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-            </svg>
-          </button>
+          {/* Popped out, the dialog has Dock and ✕. */}
+          {!poppedOut && (
+            <>
+              <button
+                onClick={() => moveTo(true)}
+                title="Pop out over the window"
+                aria-label="Pop out"
+                style={{
+                  background: "none",
+                  border: "1px solid var(--border)",
+                  borderRadius: "var(--radius-sm)",
+                  padding: "2px 6px",
+                  fontSize: "10px",
+                  cursor: "pointer",
+                  color: "var(--text-muted)",
+                }}
+              >
+                Pop out
+              </button>
+              <button
+                onClick={() => setIsOpen(false)}
+                title="Close scratchpad"
+                aria-label="Close scratchpad"
+                style={{
+                  background: "none",
+                  border: "none",
+                  color: "var(--text-muted)",
+                  cursor: "pointer",
+                  padding: "2px",
+                  borderRadius: "var(--radius-sm)",
+                  display: "flex",
+                  alignItems: "center",
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor = "var(--bg-elevated)";
+                  e.currentTarget.style.color = "var(--text-primary)";
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = "transparent";
+                  e.currentTarget.style.color = "var(--text-muted)";
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                  <path d="M4 4L12 12M12 4L4 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                </svg>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -1586,6 +1644,26 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
       </div>
     </div>
   );
+
+  // Story TH1: the same pad in the PopupDialog the Preview uses (PO1). Esc or
+  // ✕ closes it and keeps the text, as closing the docked pad does; Overlay
+  // gives focus back.
+  if (poppedOut) {
+    return (
+      <PopupDialog
+        title="Thoughts"
+        onClose={close}
+        actions={
+          <button type="button" className="ui-popup__btn" onClick={() => moveTo(false)} title="Dock below the terminal">
+            Dock
+          </button>
+        }
+      >
+        {pad}
+      </PopupDialog>
+    );
+  }
+  return pad;
 });
 
 Scratchpad.displayName = "Scratchpad";
