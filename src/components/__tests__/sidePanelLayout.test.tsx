@@ -1,15 +1,43 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { render } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => null),
   Channel: class { onmessage: unknown = null; },
 }));
 
-// The terminal hook loads xterm, which probes a canvas jsdom does not have.
-vi.mock("../../hooks/useTerminal", () => ({ getPtyCwd: vi.fn(async () => null) }));
+// The terminal hook loads xterm, which probes a canvas jsdom does not have:
+// no terminal is drawn here (PaneContainer and TerminalPane are stubbed for
+// App, story FS1), and the hook's calls answer nothing.
+vi.mock("../../hooks/useTerminal", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  getPtyCwd: vi.fn(async () => null),
+  paneBusy: vi.fn(async () => null),
+  getTerminalDimensions: () => ({ cols: 80, rows: 24 }),
+  destroyInstance: vi.fn(),
+  stopIdlePolling: vi.fn(),
+  focusActiveTerminal: vi.fn(() => true),
+}));
+// App, for story FS1's layout: only its frame, no terminal, scratchpad or tour.
+vi.mock("@tauri-apps/api/path", () => ({ homeDir: vi.fn(async () => "/Users/me") }));
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({ onCloseRequested: async () => () => {}, destroy: async () => {} }),
+}));
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {}, emit: async () => {} }));
+vi.mock("../PaneContainer", () => ({ default: () => null }));
+vi.mock("../TerminalPane", () => ({ default: () => null }));
+vi.mock("../Scratchpad", () => ({ default: () => null }));
+vi.mock("../Tour", () => ({ default: () => null }));
+vi.mock("../../lib/terminalOpen", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  startTerminalOpen: () => () => {},
+}));
+vi.mock("../../stores/agentStatusStore", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  watchAgentStatus: () => () => {},
+}));
 
 import PreviewPanel from "../PreviewPanel";
 import FileBrowser from "../FileBrowser";
@@ -74,5 +102,52 @@ describe("side panels with file browser and the Code trail frame open", () => {
     expect(parseFloat(frame.style.minWidth)).toBeGreaterThan(0);
     const right = Math.max(parseFloat(frame.style.minWidth), parseFloat(outer(pv).style.minWidth));
     expect(terminalMinWidth() + parseFloat(outer(fb).style.minWidth) + right).toBeLessThanOrEqual(DEFAULT_WINDOW);
+  });
+});
+
+/**
+ * Story FS1: a tab's views sit in a narrow strip at the window's right edge,
+ * right of the docked panel. Its width is fixed, so the terminal area gives
+ * way, not the panel: the Code trail keeps its width rules, and the strip
+ * fits the default window with the other minimums.
+ */
+describe("fs1_docked_panel_layout", () => {
+  it("fs1_docked_panel_layout: with the Code trail docked, the strip is to its right and the panel keeps its width rules", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const { useTabStore } = await import("../../stores/tabStore");
+    const { default: App } = await import("../../App");
+    const { SUB_TERMINAL_STRIP_WIDTH } = await import("../SubTerminalStrip");
+    const { TRAIL_FRAME_MIN_WIDTH } = await import("../RightPanelFrame");
+    localStorage.clear();
+    useTabStore.setState({ tabs: [], activeTabId: "", closedTabs: [] });
+    useTabStore.getState().addTab();
+    const tabId = useTabStore.getState().activeTabId;
+    render(<App />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+    act(() => { window.dispatchEvent(new CustomEvent("open-code-trail")); });
+    const frame = await screen.findByRole("complementary", { name: "Code trail" });
+    const rules = () => ({ width: frame.style.width, minWidth: frame.style.minWidth, flexShrink: frame.style.flexShrink });
+    const before = rules();
+    act(() => { useTabStore.getState().addView(tabId, { name: "tests", cwd: null }); });
+    const strip = screen.getByRole("tablist", { name: /^Terminals in / });
+
+    // To its right, in the same row, and the row's last.
+    expect(strip.parentElement).toBe(frame.parentElement);
+    expect(frame.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(strip.parentElement!.lastElementChild).toBe(strip);
+    // The panel keeps its width rules.
+    expect(rules()).toEqual(before);
+    expect(frame.style.flexShrink).toBe("1");
+    expect(parseFloat(frame.style.minWidth)).toBe(TRAIL_FRAME_MIN_WIDTH);
+    // The strip: fixed and small; it neither shrinks nor grows.
+    expect(strip.style.width).toBe(`${SUB_TERMINAL_STRIP_WIDTH}px`);
+    expect(strip.style.flexShrink).toBe("0");
+    expect(strip.style.flexGrow).toBe("0");
+    expect(SUB_TERMINAL_STRIP_WIDTH).toBeLessThanOrEqual(72);
+    // The terminal area, the file browser, the frame and the strip fit the default window.
+    const { container: fb } = render(<FileBrowser />);
+    expect(terminalMinWidth() + parseFloat(outer(fb).style.minWidth) + TRAIL_FRAME_MIN_WIDTH + SUB_TERMINAL_STRIP_WIDTH)
+      .toBeLessThanOrEqual(DEFAULT_WINDOW);
   });
 });
