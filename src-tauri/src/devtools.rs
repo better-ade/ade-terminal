@@ -85,6 +85,10 @@ pub fn check(c: &Conn) -> Result<(), String> {
     }
     host_rule("User", &c.user)?;
     host_rule("Jump host", &c.jump)?;
+    // Story DT1c: OpenSSH puts the jump host last in its ProxyCommand.
+    if jump_host(&c.jump).starts_with('-') {
+        return Err("Jump host: the host can't start with \"-\".".into());
+    }
     for f in &c.forwards {
         if f.is_empty() {
             return Err("Port forward: can't be empty.".into());
@@ -101,6 +105,12 @@ pub fn check(c: &Conn) -> Result<(), String> {
         return Err("Name: can't hold a control character.".into());
     }
     Ok(())
+}
+
+/// The host in a jump host's `[user@]host[:port]`: after the last `@`, less a leading `[`.
+fn jump_host(jump: &str) -> &str {
+    let h = jump.rsplit('@').next().unwrap_or(jump);
+    h.strip_prefix('[').unwrap_or(h)
 }
 
 /// The program and its arguments: `ssh [-p P] [-J jump] [-L f]... [-i identity] -- [user@]host`.
@@ -128,11 +138,15 @@ pub fn argv(c: &Conn) -> Result<(String, Vec<String>), String> {
 /// and `"$@"` its arguments, never parsed by a shell.
 const EXEC: &str = r#"command -v "$0" >/dev/null 2>&1 || { printf '%s is not installed on this computer.\n' "$0"; exit 127; }; exec "$0" "$@""#;
 
-/// `[shell, -l, -c, EXEC, program, args...]`; on Windows the program runs directly.
+/// `[shell, -l, -c, EXEC, program, args...]`, with `/bin/sh` for a shell that
+/// is not POSIX; on Windows the program runs directly.
 pub fn through_login_shell(shell: &str, (prog, args): (String, Vec<String>)) -> (String, Vec<String>) {
     if crate::platform::IS_WINDOWS {
         return (prog, args);
     }
+    // Story DT1c: EXEC is POSIX sh. fish, csh, tcsh and nu refuse it.
+    let name = Path::new(shell).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let shell = if matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ash") { shell } else { "/bin/sh" };
     let mut a = vec!["-l".into(), "-c".into(), EXEC.into(), prog];
     a.extend(args);
     (shell.into(), a)
@@ -157,7 +171,8 @@ pub fn ssh_config_hosts(home: &Path) -> Vec<Conn> {
         }
         let rest = line[end..].trim_start().strip_prefix('=').unwrap_or(&line[end..]);
         // The host rule also skips patterns: `*`, `?` and `!` are not host characters.
-        for name in rest.split_whitespace() {
+        // A word that starts with `#` starts a comment (story DT1c).
+        for name in rest.split_whitespace().take_while(|t| !t.starts_with('#')) {
             if host_rule("Host", name).is_ok() && !names.contains(&name) {
                 names.push(name);
             }
@@ -595,5 +610,83 @@ pub(crate) mod tests {
         assert_eq!(after, before);
         // No config at all lists nothing.
         assert_eq!(ssh_config_hosts(&app_dir), vec![]);
+    }
+
+    /// Story DT1c: OpenSSH puts the jump host's host last in its ProxyCommand,
+    /// so a host part that starts with `-` would be read as an option there.
+    #[test]
+    fn dt1c_jump_host_not_option() {
+        let dir = scratch("jump");
+        let before = save_in(&dir, ssh("web1")).map(|_| std::fs::read(dir.join(STORE)).unwrap()).unwrap();
+        let bad = ["ops@-Fx", "ops@[-R0:localhost:22]", "-Fx", "a@b@-Fx"];
+        for jump in bad {
+            let conn = Conn { jump: jump.into(), ..ssh("web1") };
+            for err in [check(&conn).unwrap_err(), save_in(&dir, conn.clone()).unwrap_err()] {
+                assert!(err.starts_with("Jump host:"), "{jump} gave {err:?}");
+            }
+        }
+        assert_eq!(std::fs::read(dir.join(STORE)).unwrap(), before, "no refused jump host was saved");
+
+        // Edited into the file by hand: launch refuses each one again, and starts nothing.
+        let by_hand: Vec<Conn> =
+            bad.iter().enumerate().map(|(i, j)| Conn { id: format!("c-{i:016x}"), jump: (*j).into(), ..ssh("web1") }).collect();
+        std::fs::write(dir.join(STORE), serde_json::to_vec(&by_hand).unwrap()).unwrap();
+        let places = places_at(&dir, &dir);
+        for conn in &by_hand {
+            let err = launch_in(&places, &conn.id).unwrap_err();
+            assert!(err.starts_with("Jump host:"), "{} gave {err:?}", conn.jump);
+        }
+
+        // Still allowed: a user, a port, an IPv6 address.
+        for jump in ["ops@bastion", "bastion:2222", "[::1]", "ops@[::1]:2222"] {
+            let conn = Conn { jump: jump.into(), ..ssh("web1") };
+            assert_eq!(check(&conn), Ok(()), "{jump}");
+            assert_eq!(argv(&conn).unwrap().1[..2], ["-J".to_string(), jump.to_string()]);
+        }
+    }
+
+    /// Story DT1c: EXEC is POSIX sh, so a shell that is not POSIX runs it
+    /// through `/bin/sh -l`; a POSIX one keeps its own.
+    #[test]
+    fn dt1c_non_posix_shell_uses_sh() {
+        let line = argv(&ssh("web1")).unwrap();
+        for shell in ["/usr/local/bin/fish", "/opt/homebrew/bin/fish", "/bin/csh", "/bin/tcsh", "/opt/homebrew/bin/nu", "fish"] {
+            let (program, wrapped) = through_login_shell(shell, line.clone());
+            if crate::platform::IS_WINDOWS {
+                assert_eq!((program, wrapped), line.clone(), "Windows runs the program directly");
+                continue;
+            }
+            assert_eq!(program, "/bin/sh", "{shell}");
+            assert_eq!(wrapped[..4], ["-l", "-c", EXEC, "ssh"], "{shell}");
+            assert_eq!(wrapped[4..], line.1[..], "{shell}");
+        }
+        for shell in ["/bin/zsh", "/opt/homebrew/bin/bash", "/bin/bash", "/bin/sh"] {
+            let (program, wrapped) = through_login_shell(shell, line.clone());
+            if crate::platform::IS_WINDOWS {
+                continue;
+            }
+            assert_eq!(program, shell);
+            assert_eq!(wrapped[..4], ["-l", "-c", EXEC, "ssh"], "{shell}");
+        }
+        // What fish gets still runs: the arguments reach ssh as they are.
+        #[cfg(unix)]
+        {
+            let bin = scratch("fish");
+            fake_program(&bin, "ssh", r#"for a in "$@"; do printf '%s\n' "$a"; done"#);
+            let (_, wrapped) = through_login_shell("/usr/local/bin/fish", line.clone());
+            let out = run_sh(&wrapped, &bin, &bin);
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            assert_eq!(String::from_utf8(out.stdout).unwrap(), "--\nweb1\n");
+        }
+    }
+
+    /// Story DT1c: a word that starts with `#` ends a `Host` line, as in OpenSSH.
+    #[test]
+    fn dt1c_config_comment_not_a_host() {
+        let home = scratch("config-comment");
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::write(home.join(".ssh").join("config"), "Host web1 # prod box\n    User deploy\nHost a b #c\nHost=db1 #replica two\n").unwrap();
+        let hosts: Vec<String> = ssh_config_hosts(&home).into_iter().map(|c| c.host).collect();
+        assert_eq!(hosts, ["web1", "a", "b", "db1"]);
     }
 }

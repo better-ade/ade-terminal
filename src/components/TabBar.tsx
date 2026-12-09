@@ -139,7 +139,8 @@ export default function TabBar() {
   const projectKey = (t: (typeof tabs)[number]) => tabProject(t, cwds, projects) ?? `~${t.id}`;
   const menuItems: MenuItem[] = contextMenu ? [
     { label: "Rename", action: () => { if (menuTab) startRename(menuTab.id, menuTab.name); } },
-    { label: "Duplicate", action: () => { if (menuTab) addTab(DEFAULT_NAME.test(menuTab.name) ? menuTab.name : menuTab.name + " (copy)", info[menuIdx]?.cwd ?? undefined); } },
+    // A connection's tab duplicates on the same connection (story DT1c).
+    { label: "Duplicate", action: () => { if (menuTab) addTab(DEFAULT_NAME.test(menuTab.name) ? menuTab.name : menuTab.name + " (copy)", info[menuIdx]?.cwd ?? undefined, { connection: allTabPanes(menuTab).find((p) => p.connection)?.connection }); } },
     // Terminal tabs only: a sub-terminal named "Terminal" in the tab's own folder, shown, since the user asked.
     ...(menuTab && (!menuTab.type || menuTab.type === "terminal")
       ? [{ label: "New Sub-terminal", action: () => { addView(menuTab.id, { name: "Terminal", cwd: info[menuIdx]?.cwd ?? null, focus: true }); } }]
