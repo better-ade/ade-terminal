@@ -1106,9 +1106,11 @@ pub(crate) mod tests {
     }
 
     /// The code above the tests, for checks on the source.
-    fn code() -> &'static str {
-        let source = include_str!("devtools.rs");
-        &source[..source.find(concat!("#[cfg(test)]\npub(crate) mod ", "tests {")).unwrap()]
+    /// A Windows checkout has CRLF line ends; the checks read LF.
+    fn code() -> String {
+        let source = include_str!("devtools.rs").replace("\r\n", "\n");
+        let end = source.find(concat!("#[cfg(test)]\npub(crate) mod ", "tests {")).unwrap();
+        source[..end].to_string()
     }
 
     /// A mock app whose connections and vault index are in `dir`, with a
@@ -1496,7 +1498,7 @@ pub(crate) mod tests {
         let launch = &code[code.find("pub(crate) fn launch_in(").unwrap()..];
         let launch = &launch[..launch.find("\n}\n").unwrap()];
         let squeezed = |text: &str| text.split_whitespace().collect::<String>();
-        assert_eq!(squeezed(code).matches("store.get(").count(), 1);
+        assert_eq!(squeezed(&code).matches("store.get(").count(), 1);
         assert!(squeezed(launch).contains("store.get("));
     }
 
