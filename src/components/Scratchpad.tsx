@@ -2,7 +2,9 @@ import { useState, useRef, useEffect, useCallback, useMemo, useDeferredValue, fo
 import { claimKeyboard } from "../lib/keyboardOwner";
 import { IS_MAC, SHORTCUTS, keyName, matches, shortcutLabel } from "../lib/shortcuts";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { readImage } from "@tauri-apps/plugin-clipboard-manager";
+import { open } from "@tauri-apps/plugin-dialog";
 import { useTabStore } from "../stores/tabStore";
 import { isPaneActive } from "../hooks/useTerminal";
 import { PtyStartingError, writePty } from "../lib/terminalCommands";
@@ -178,10 +180,37 @@ const CATEGORY_COLORS: Record<string, string> = {
   Ops: "#56d4dd",
 };
 
-interface PastedImage {
+/** Story AT1: an image or a PDF that goes with the prompt as a path. */
+interface Attachment {
   id: string;
-  dataUrl: string;   // for preview
+  kind: "image" | "pdf";
+  dataUrl?: string;  // image preview only
+  name: string;      // shown on the chip
   tempPath: string;  // saved file path for CLI consumption
+}
+
+const ATTACHABLE = (type: string) => type.startsWith("image/") || type === "application/pdf";
+/** What attaches from disk (a drop from Finder, the paperclip); `attach_file` checks it too. */
+const ATTACH_EXTS = ["pdf", "png", "jpg", "jpeg", "gif", "webp"];
+const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+const extOf = (path: string) => {
+  const name = baseName(path);
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+};
+
+/**
+ * Whether a Tauri drop at `pos` lands on `el`. wry gives the point in the
+ * webview's own units: points on macOS and Linux (CSS pixels here, the app
+ * never zooms), device pixels on Windows.
+ */
+function landsOn(el: HTMLElement | null, pos: { x: number; y: number }): boolean {
+  if (!el) return false;
+  const scale = /Win/i.test(navigator.platform) ? window.devicePixelRatio || 1 : 1;
+  const x = pos.x / scale;
+  const y = pos.y / scale;
+  const r = el.getBoundingClientRect();
+  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 }
 
 type Panel = "history" | "notes" | "templates";
@@ -298,7 +327,8 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
   const [notes, setNotes] = useState<SavedNote[]>(loadNotes);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
-  const [pastedImages, setPastedImages] = useState<PastedImage[]>([]);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
   const [height, setHeight] = useState(DEFAULT_HEIGHT);
   const [isListening, setIsListening] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -311,6 +341,7 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
   const startYRef = useRef(0);
   const startHeightRef = useRef(DEFAULT_HEIGHT);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(false);
   const getActivePtyId = useTabStore((s) => s.getActivePtyId);
 
@@ -487,29 +518,78 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
     await writePty(ptyId, "\r", { userSend: true }).catch(() => {});
   }, [getActivePtyId]);
 
-  const saveImageFromBase64 = useCallback(async (base64: string, ext: string = "png") => {
+  const saveFromBase64 = useCallback(async (base64: string, ext: string = "png", name?: string) => {
     try {
       const tempPath = await invoke<string>("save_temp_image", {
         base64Data: base64,
         extension: ext,
       });
-      const dataUrl = `data:image/${ext};base64,${base64}`;
-      setPastedImages((prev) => [...prev, { id: newId(), dataUrl, tempPath }]);
+      const pdf = ext === "pdf";
+      const dataUrl = pdf ? undefined : `data:image/${ext};base64,${base64}`;
+      setAttachments((prev) => [
+        ...prev,
+        { id: newId(), kind: pdf ? "pdf" : "image", dataUrl, name: name || baseName(tempPath), tempPath },
+      ]);
     } catch (err) {
-      console.error("Failed to save image:", err);
+      console.error("Failed to save attachment:", err);
     }
   }, []);
 
-  const saveImageBlob = useCallback(async (blob: File | Blob) => {
+  // An image, or a PDF (ext "pdf" for application/pdf).
+  const saveBlob = useCallback(async (blob: File | Blob) => {
     const reader = new FileReader();
     reader.onload = async () => {
       const dataUrl = reader.result as string;
       const base64 = dataUrl.split(",")[1];
       const ext = blob.type?.split("/")[1]?.replace("jpeg", "jpg").replace("svg+xml", "svg") || "png";
-      await saveImageFromBase64(base64, ext);
+      await saveFromBase64(base64, ext, "name" in blob ? blob.name : undefined);
     };
     reader.readAsDataURL(blob);
-  }, [saveImageFromBase64]);
+  }, [saveFromBase64]);
+
+  // Story AT1: a file from disk is copied by attach_file; the chip keeps its name.
+  const attachPaths = useCallback(async (paths: string[]) => {
+    setAttachError(null);
+    for (const path of paths) {
+      try {
+        const tempPath = await invoke<string>("attach_file", { path });
+        const kind = extOf(tempPath) === "pdf" ? "pdf" : "image";
+        setAttachments((prev) => [...prev, { id: newId(), kind, name: baseName(path), tempPath }]);
+      } catch (err) {
+        setAttachError(String(err));
+      }
+    }
+  }, []);
+
+  // A drop from Finder comes as Tauri's drop event, with its paths; the page's onDrop may never see it.
+  useEffect(() => {
+    let off: Promise<() => void> | undefined;
+    try {
+      off = getCurrentWebview().onDragDropEvent(async (e) => {
+        if (e.payload.type !== "drop" || !landsOn(rootRef.current, e.payload.position)) return;
+        const paths = e.payload.paths.filter((p) => ATTACH_EXTS.includes(extOf(p)));
+        if (paths.length > 0) await attachPaths(paths);
+      });
+      off.catch(() => {});
+    } catch {
+      // Outside Tauri (a plain browser, a test): no native drops.
+    }
+    return () => { void off?.then((unlisten) => unlisten(), () => {}); };
+  }, [attachPaths]);
+
+  const pickFiles = useCallback(async () => {
+    try {
+      const picked = await open({
+        multiple: true,
+        title: "Attach a PDF or image",
+        filters: [{ name: "PDF or image", extensions: ATTACH_EXTS }],
+      });
+      const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+      if (paths.length > 0) await attachPaths(paths);
+    } catch (err) {
+      setAttachError(String(err));
+    }
+  }, [attachPaths]);
 
   // Tauri clipboard plugin: covers macOS screenshots and other system copies.
   const pasteImageFromClipboard = useCallback(async () => {
@@ -526,11 +606,11 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0);
-      await saveImageFromBase64(canvas.toDataURL("image/png").split(",")[1], "png");
+      await saveFromBase64(canvas.toDataURL("image/png").split(",")[1], "png");
     } catch {
       // No image in the clipboard.
     }
-  }, [saveImageFromBase64]);
+  }, [saveFromBase64]);
 
   const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
     const clipboardData = e.clipboardData;
@@ -538,20 +618,20 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
     // Web clipboard first (files pasted from a browser).
     if (clipboardData?.files && clipboardData.files.length > 0) {
       for (const file of Array.from(clipboardData.files)) {
-        if (file.type.startsWith("image/")) {
+        if (ATTACHABLE(file.type)) {
           e.preventDefault();
-          await saveImageBlob(file);
+          await saveBlob(file);
           return;
         }
       }
     }
     if (clipboardData?.items) {
       for (const item of Array.from(clipboardData.items)) {
-        if (item.type.startsWith("image/")) {
+        if (ATTACHABLE(item.type)) {
           e.preventDefault();
           const blob = item.getAsFile();
           if (blob) {
-            await saveImageBlob(blob);
+            await saveBlob(blob);
             return;
           }
         }
@@ -575,7 +655,7 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
       // Offer once the browser has inserted the paste and onChange has run.
       setTimeout(() => setPasteOffer({ original, at, result }), 0);
     }
-  }, [saveImageBlob, pasteImageFromClipboard]);
+  }, [saveBlob, pasteImageFromClipboard]);
 
   const handleDrop = useCallback(async (e: React.DragEvent) => {
     e.preventDefault();
@@ -583,19 +663,19 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
     const files = e.dataTransfer?.files;
     if (!files) return;
     for (const file of Array.from(files)) {
-      if (file.type.startsWith("image/")) {
-        await saveImageBlob(file);
+      if (ATTACHABLE(file.type)) {
+        await saveBlob(file);
       }
     }
-  }, [saveImageBlob]);
+  }, [saveBlob]);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
   }, []);
 
-  const removeImage = useCallback((id: string) => {
-    setPastedImages((prev) => prev.filter((img) => img.id !== id));
+  const removeAttachment = useCallback((id: string) => {
+    setAttachments((prev) => prev.filter((a) => a.id !== id));
   }, []);
 
   const addToHistory = useCallback((entry: string) => {
@@ -611,18 +691,18 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
       return;
     }
     // Nothing to send: just press Enter in the terminal.
-    if (!text.trim() && pastedImages.length === 0) {
+    if (!text.trim() && attachments.length === 0) {
       await sendEnter();
       return;
     }
 
-    // Attached images go after the text as file paths for the CLI to read.
+    // Attached images and PDFs go after the text as file paths for the CLI to read.
     let fullText = text;
-    if (pastedImages.length > 0) {
-      const imagePaths = pastedImages.map((img) => img.tempPath).join(" ");
+    if (attachments.length > 0) {
+      const paths = attachments.map((a) => a.tempPath).join(" ");
       fullText = fullText.trim()
-        ? `${fullText.trim()} ${imagePaths}`
-        : imagePaths;
+        ? `${fullText.trim()} ${paths}`
+        : paths;
     }
 
     // \r presses Enter in the terminal.
@@ -634,12 +714,12 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
       return;
     }
 
-    // History keeps the text only, not image paths.
+    // History keeps the text only, not the attachments' paths.
     if (text.trim()) addToHistory(text.trim());
     flash(setSent);
     setText("");
-    setPastedImages([]);
-  }, [text, pastedImages, getActivePtyId, addToHistory, sendEnter]);
+    setAttachments([]);
+  }, [text, attachments, getActivePtyId, addToHistory, sendEnter]);
 
   const chainSteps = splitChain(text);
   const isChain = chainSteps.length > 1;
@@ -793,6 +873,7 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
 
   return (
     <div
+      ref={rootRef}
       data-scratchpad
       style={{
         backgroundColor: "var(--bg-secondary)",
@@ -1143,17 +1224,18 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
           }}
         />
 
-        {/* Pasted images preview */}
-        {pastedImages.length > 0 && (
+        {/* Attachments: an image's preview, or a PDF's badge and name */}
+        {attachments.length > 0 && (
           <div style={{
             display: "flex",
             gap: "8px",
             flexWrap: "wrap",
             flexShrink: 0,
           }}>
-            {pastedImages.map((img) => (
+            {attachments.map((a) => (
               <div
-                key={img.id}
+                key={a.id}
+                data-attachment={a.kind}
                 style={{
                   position: "relative",
                   width: "64px",
@@ -1164,17 +1246,36 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
                   flexShrink: 0,
                 }}
               >
-                <img
-                  src={img.dataUrl}
-                  alt="Pasted"
-                  style={{
+                {a.dataUrl ? (
+                  <img
+                    src={a.dataUrl}
+                    alt="Pasted"
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                    }}
+                  />
+                ) : (
+                  <div style={{
                     width: "100%",
                     height: "100%",
-                    objectFit: "cover",
-                  }}
-                />
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    paddingBottom: "10px",
+                    boxSizing: "border-box",
+                    backgroundColor: "var(--bg-tertiary)",
+                  }}>
+                    <b style={{ fontSize: "12px", fontFamily: "monospace", color: "var(--accent)" }}>
+                      {a.kind === "pdf" ? "PDF" : extOf(a.tempPath).toUpperCase()}
+                    </b>
+                  </div>
+                )}
                 <button
-                  onClick={() => removeImage(img.id)}
+                  onClick={() => removeAttachment(a.id)}
+                  aria-label="Remove attachment"
+                  title="Remove"
                   style={{
                     position: "absolute",
                     top: "2px",
@@ -1195,7 +1296,7 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
                 >
                   ×
                 </button>
-                <div style={{
+                <div title={a.dataUrl ? undefined : a.name} style={{
                   position: "absolute",
                   bottom: 0,
                   left: 0,
@@ -1210,7 +1311,7 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
                 }}>
-                  {img.tempPath.split("/").pop()}
+                  {a.dataUrl ? baseName(a.tempPath) : a.name}
                 </div>
               </div>
             ))}
@@ -1373,6 +1474,26 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
             Send ↵
             <kbd style={KBD_STYLE}>{shortcutLabel("sendEnter")}</kbd>
           </button>
+          <button
+            onClick={pickFiles}
+            aria-label="Attach a PDF or image"
+            title="Attach a PDF or image"
+            style={{
+              padding: "6px 10px",
+              borderRadius: "var(--radius-sm)",
+              border: "1px solid var(--border-strong)",
+              cursor: "pointer",
+              backgroundColor: "var(--bg-elevated)",
+              color: "var(--text-secondary)",
+              display: "flex",
+              alignItems: "center",
+            }}
+            {...secondaryHover()}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path d="M10.5 4.5L5.75 9.25a1.25 1.25 0 0 0 1.77 1.77l5.3-5.3a2.75 2.75 0 0 0-3.9-3.89l-5.3 5.3a4.25 4.25 0 0 0 6.01 6.01L13.5 9" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          </button>
           {speechAvailable && (
             <button
               onClick={toggleVoice}
@@ -1415,6 +1536,22 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
               }}
             >
               {voiceError}
+            </span>
+          )}
+          {attachError && (
+            <span
+              role="alert"
+              title={attachError}
+              style={{
+                fontSize: "11px",
+                color: "var(--red)",
+                maxWidth: "320px",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {attachError}
             </span>
           )}
           <div style={{ flex: 1 }} />
