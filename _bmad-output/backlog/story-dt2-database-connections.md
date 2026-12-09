@@ -253,3 +253,46 @@ Rust tests are in `src-tauri/src/devtools.rs`. Vitest tests are under `src/compo
 - Connection strings and URLs, client certificates, `.pgpass` or `~/.my.cnf` editing.
 - A query editor or result grid (option C on the dev tools page, not picked).
 - Moving passwords between machines; the keychain entry stays on this computer.
+
+## Verification
+Run by the reviewer on 1604080 (2026-12-09), each line alone from the worktree root, cargo with
+`CARGO_NET_OFFLINE=true`, under `env -i` with only PATH, HOME, TMPDIR, LANG, USER, LOGNAME, SHELL and TERM=dumb. One
+run each; nothing needed a rerun.
+
+| # | Line | Exit | Output |
+|---|---|---|---|
+| 1 | `npx tsc --noEmit` | 0 | no output |
+| 2 | `npm test` | 0 | `Test Files  188 passed (188)`, `Tests  1653 passed (1653)`, 41.95 s; `ConnectDialog.test.tsx (17 tests)` |
+| 3 | `cd src-tauri && cargo test` | 0 | `test result: ok. 581 passed; 0 failed; 3 ignored`, the 11 `dt2_` tests included |
+| 4 | `cd relay && cargo test` | 0 | 266 passed, 0 failed, over 15 test binaries |
+| 5 | `cd mobile && npx tsc --noEmit && npx jest` | 0 | `Tests: 6 passed, 6 total` |
+| 6 | `cd src-tauri && cargo check -p ade-hook` | 0 | `Finished dev profile` |
+| 7 | `cd src-tauri && cargo test -p ade-hook` | 0 | `102 passed` and `9 passed`, 0 failed |
+| 8 | `npm run perf:check` | 0 | `startup JS: 880325 bytes (budget 942581)` |
+
+Review for high risk: the build's thorough review, one adversarial pass (opus, with `security-reviewer`), and one fix
+round.
+- First pass, on 12875c3. The gate was green and there was no material flaw. Of 18 mutations, 13 failed a `dt2_`
+  test. Four were not caught: an error holding the typed password, no rollback after a failed write, a NUL password
+  accepted, and the form sending a typed password after a switch to SSH. A fifth (Forget losing to a typed value)
+  can't happen in the form. Findings: a `PGPASSWORD` or `MYSQL_PWD` in ADE's own environment reached a connection with
+  no saved password; AC6's plain-terminal check went red when the developer's shell had a `PGPASSWORD`.
+- Fix round, 520a3ed and 1604080:
+  - `create_pty_core` removes `PGPASSWORD` and `MYSQL_PWD` for every connection (`pty::CONNECTION_PASSWORD_VARS`),
+    then sets the connection's own variables.
+  - AC6's plain-terminal check now asserts only that the connection's password is absent.
+  - New tests: no error holds the typed password; a NUL password is refused;
+    `dt2_failed_write_takes_a_new_password_out`; and the form sends `keep` after a switch to SSH or SQLite.
+  - ADR 0049 (Proposed) settles the keychain name for later and changes no DT2 code. The owner's MySQL decision
+    (no `-p`) is in `saved-connections.md`.
+- Fix round, re-checked by the reviewer with in-place mutations, each restored. Each of these fails a `dt2_` test:
+  the fix taken out; the fix moved after the connection's variables; the fix applied to plain terminals; only
+  `PGPASSWORD` removed; the password leaked into ADE's own environment; and the four gaps above. All 11 `dt2_` tests
+  pass with a fake outer `PGPASSWORD` and `MYSQL_PWD`. The failed-write test leaves its temp folder at 0o700, even
+  when its assert fails.
+- Follow-ups, not blocking:
+  - The login profile (`-l`) sees the password variables and can change them (by design, ADR 0048).
+  - Someone who edits `devtools.json` by hand can point a connection at another host, and it keeps its password.
+  - Replacing a saved password, then failing to write the file, leaves the new password in the keychain.
+  - A keychain prompt holds the save lock, which blocks only other saves and deletes.
+  - The failed-write test passes without checking anything when run as root.
