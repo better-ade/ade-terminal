@@ -34,13 +34,51 @@ export function ptyInputHeld(id: number): boolean {
   return false;
 }
 
+/** PTYs that run a saved connection (story DT1b). `useTerminal` marks one as it starts and clears it as it ends. */
+const connectionPtys = new Set<number>();
+
+/** PTY `id` runs a saved connection: app writes to it are refused. */
+export function markConnectionPty(id: number) {
+  connectionPtys.add(id);
+}
+
+/** PTY `id` no longer runs a saved connection (it ended, or was replaced). */
+export function clearConnectionPty(id: number) {
+  connectionPtys.delete(id);
+}
+
+/** Whether PTY `id` runs a saved connection now. */
+export function isConnectionPty(id: number): boolean {
+  return connectionPtys.has(id);
+}
+
+/** What a write refused in a connection tells the user (a toast). */
+export const CONNECTION_MESSAGE = "This tab is signed in to another machine. Only what you type or send goes there.";
+
+/** `writePty`'s rejection for an app write to a connection's PTY (story DT1b). */
+export class ConnectionPaneError extends Error {
+  constructor() {
+    super(CONNECTION_MESSAGE);
+    this.name = "ConnectionPaneError";
+  }
+}
+
 /**
  * Send text to a PTY as if typed. Every app-level write goes through here.
  * A write to a PTY whose input is held (`ptyInputHeld`) is refused: nothing
  * is written, a toast says so, and the promise rejects with
  * `PtyStartingError`, so the caller keeps what it was sending.
+ *
+ * Story DT1b: a PTY that runs a saved connection takes only the user's own
+ * sends, which pass `{ userSend: true }`. Any other write to it is refused the
+ * same way, rejecting with `ConnectionPaneError`. `ptyWriters.sites.json`
+ * lists every caller and which kind it is.
  */
-export function writePty(id: number, text: string): Promise<void> {
+export function writePty(id: number, text: string, opts?: { userSend?: boolean }): Promise<void> {
+  if (opts?.userSend !== true && isConnectionPty(id)) {
+    window.dispatchEvent(new CustomEvent("agent-notification", { detail: { title: "Not sent", body: CONNECTION_MESSAGE } }));
+    return Promise.reject(new ConnectionPaneError());
+  }
   if (ptyInputHeld(id)) {
     window.dispatchEvent(new CustomEvent("agent-notification", { detail: { title: "Not sent", body: PTY_STARTING_MESSAGE } }));
     return Promise.reject(new PtyStartingError());
@@ -59,7 +97,8 @@ export function writePtyInput(id: number, text: string): Promise<void> {
 /**
  * Put a command in the active terminal. With `run`, press Enter too;
  * otherwise it's left on the prompt for you to review and edit. False when
- * there is no active terminal, or it is still starting (`writePty`).
+ * there is no active terminal, it is still starting, or it runs a saved
+ * connection (`writePty`).
  */
 export async function sendToActiveTerminal(command: string, run: boolean): Promise<boolean> {
   const ptyId = useTabStore.getState().getActivePtyId();
@@ -67,7 +106,7 @@ export async function sendToActiveTerminal(command: string, run: boolean): Promi
   try {
     await writePty(ptyId, command + (run ? "\r" : ""));
   } catch (err) {
-    if (err instanceof PtyStartingError) return false;
+    if (err instanceof PtyStartingError || err instanceof ConnectionPaneError) return false;
     throw err;
   }
   return true;

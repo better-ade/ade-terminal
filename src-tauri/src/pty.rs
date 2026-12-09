@@ -23,6 +23,9 @@ pub struct PtyInstance {
     opened_by_open: bool,
     /// The basename of the shell it started, set at creation.
     shell: Option<String>,
+    /// It runs a saved connection (story DT1): closing it ends the client by
+    /// signal, so nothing half-typed runs (story DT1b, `remove`).
+    connection: bool,
 }
 
 impl PtyInstance {
@@ -54,7 +57,7 @@ impl PtyInstance {
                 }
             })
             .map_err(|e| format!("can't start the terminal's writer: {e}"))?;
-        Ok(Self { input, _child: child, master, pid, sink, owner: None, request_id: None, opened_by_open: false, shell: None })
+        Ok(Self { input, _child: child, master, pid, sink, owner: None, request_id: None, opened_by_open: false, shell: None, connection: false })
     }
 }
 
@@ -214,8 +217,66 @@ fn start_reader(
 /// Forget a PTY: its instance and its Agent status state. Every removal
 /// goes through here.
 fn remove(instances: &Mutex<HashMap<u32, PtyInstance>>, agent: &crate::agent_status::AgentStatus, id: u32) {
-    instances.lock().unwrap().remove(&id);
+    let mut gone = instances.lock().unwrap().remove(&id);
+    // DT1b: a connection's client is ended by signal and reaped before its writer drops,
+    // so the newline and end-of-file the writer types on drop reach no one.
+    if let Some(instance) = gone.as_mut().filter(|i| i.connection) {
+        end_by_signal(instance);
+    }
+    drop(gone);
     agent.forget_pty(id);
+}
+
+/// Story DT1b: end a connection's client, and reap it. On unix, SIGHUP to its
+/// process group (portable-pty makes it a session leader, so its pid is its
+/// group), up to 1 s to exit, then SIGKILL. Elsewhere, the child is killed.
+/// It runs on `kill_pty`'s thread, so it never waits much more than 2 s: a
+/// client that ignores SIGHUP holds it 1 s. A client that already ended is
+/// only reaped, never signalled.
+fn end_by_signal(instance: &mut PtyInstance) {
+    use std::time::{Duration, Instant};
+    // Whether the client ended within `within`; an error reading it counts as ended.
+    fn ended(child: &mut (dyn portable_pty::Child + Send + Sync), within: Duration) -> bool {
+        let deadline = Instant::now() + within;
+        loop {
+            if !matches!(child.try_wait(), Ok(None)) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let child = instance._child.as_mut();
+    if ended(child, Duration::ZERO) {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        let Some(group) = instance.pid.and_then(|p| i32::try_from(p).ok()).filter(|p| *p > 1) else {
+            child.kill().ok();
+            ended(child, Duration::from_secs(1));
+            return;
+        };
+        // The group, or the client alone if it left its group.
+        let signal = |sig: libc::c_int| unsafe {
+            if libc::kill(-group, sig) != 0 {
+                libc::kill(group, sig);
+            }
+        };
+        signal(libc::SIGHUP);
+        if ended(child, Duration::from_secs(1)) {
+            return;
+        }
+        signal(libc::SIGKILL);
+        ended(child, Duration::from_secs(1));
+    }
+    #[cfg(not(unix))]
+    {
+        child.kill().ok();
+        ended(child, Duration::from_secs(1));
+    }
 }
 
 /// Point a running PTY's output at another window. It first receives what
@@ -269,8 +330,9 @@ pub fn create_pty(
     connection: Option<String>,
     on_event: Channel<PtyEvent>,
 ) -> Result<u32, String> {
+    let is_connection = connection.is_some();
     let (shell, vault) = program_and_env(&app, connection)?;
-    let new = NewPty { rows, cols, cwd, request_id, owner: window.label(), shell, vault };
+    let new = NewPty { rows, cols, cwd, request_id, owner: window.label(), shell, vault, connection: is_connection };
     create_pty_core(&state, &agent, new, channel_out(on_event))
 }
 
@@ -301,6 +363,8 @@ pub(crate) struct NewPty<'a> {
     pub shell: (String, Vec<String>),
     /// The vault's variables.
     pub vault: Vec<(String, String)>,
+    /// It runs a saved connection (story DT1b): see `PtyInstance::connection`.
+    pub connection: bool,
 }
 
 /// `create_pty`'s body: everything but the window, so `/open`'s end-to-end
@@ -311,7 +375,7 @@ pub(crate) fn create_pty_core(
     new: NewPty<'_>,
     out: Out,
 ) -> Result<u32, String> {
-    let NewPty { rows, cols, cwd, request_id, owner, shell: (shell, shell_args), vault } = new;
+    let NewPty { rows, cols, cwd, request_id, owner, shell: (shell, shell_args), vault, connection } = new;
     let pty_system = NativePtySystem::default();
 
     let pair = pty_system
@@ -359,6 +423,7 @@ pub(crate) fn create_pty_core(
     let sink = Arc::new(Mutex::new(Sink::new(out)));
     let mut instance = PtyInstance::new(id, child, pair.master, child_pid, sink.clone())?;
     instance.shell = shell.rsplit(['/', '\\']).next().map(String::from);
+    instance.connection = connection;
 
     state.insert_new(id, instance, owner, request_id);
 
@@ -1053,7 +1118,7 @@ mod tests {
         let manager = PtyManager::new();
         let agent = crate::agent_status::AgentStatus::start(Err("helper missing".into()));
         let window = Window::new();
-        let new = NewPty { rows: 24, cols: 80, cwd: None, request_id: Some(3), owner: "main", shell: ("/bin/sh".into(), vec!["-c".into(), "sleep 3".into()]), vault: vec![] };
+        let new = NewPty { rows: 24, cols: 80, cwd: None, request_id: Some(3), owner: "main", shell: ("/bin/sh".into(), vec!["-c".into(), "sleep 3".into()]), vault: vec![], connection: false };
         let id = create_pty_core(&manager, &agent, new, window.out()).unwrap();
         assert_eq!(manager.shell_name(id).as_deref(), Some("sh"));
         assert_eq!(manager.facts(id).map(|f| (f.owner, f.request_id)), Some((Some("main".into()), Some(3))));
@@ -1099,7 +1164,7 @@ mod tests {
             let agent = crate::agent_status::AgentStatus::start(Err("helper missing".into()));
             let window = Window::new();
             let shell = ("/bin/sh".to_string(), args.clone());
-            let new = NewPty { rows: 24, cols: 200, cwd: None, request_id: None, owner: "main", shell, vault };
+            let new = NewPty { rows: 24, cols: 200, cwd: None, request_id: None, owner: "main", shell, vault, connection: false };
             create_pty_core(&manager, &agent, new, window.out()).unwrap();
             wait_for("the fake ssh to exit", || window.exited());
             window.text()
@@ -1356,6 +1421,88 @@ mod real_pty {
     pub(super) fn temp_file(name: &str) -> std::path::PathBuf {
         static N: AtomicU32 = AtomicU32::new(0);
         std::env::temp_dir().join(format!("ade-pty-{name}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)))
+    }
+}
+
+/// Story DT1b: closing a connection's tab types nothing into it. The client
+/// is a stand-in script under a temp dir (never a real ssh) that records each
+/// line it reads; `half` is typed with no Enter, then the PTY is closed through
+/// `kill_pty`'s path.
+#[cfg(all(test, unix))]
+mod dt1b_close_tests {
+    use super::*;
+    use crate::ptysink::testing::{wait_for, Window};
+    use std::time::{Duration, Instant};
+
+    /// What closing a PTY that runs the stand-in left: its record, how long
+    /// `kill` took, and whether the client was gone (reaped) when `kill` returned.
+    struct Closed {
+        record: String,
+        took: Duration,
+        gone_at_return: bool,
+    }
+
+    fn close_with_half_a_line(connection: bool, ignores_hangup: bool) -> Closed {
+        let dir = crate::devtools::tests::scratch("dt1b-close");
+        let record = dir.join("record");
+        let trap = if ignores_hangup { "trap '' HUP" } else { ":" };
+        let client = crate::devtools::tests::fake_program(
+            &dir,
+            "client",
+            &format!("{trap}\n: > \"$1\"\necho READY\nwhile IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$1\"; done\necho EOF >> \"$1\""),
+        );
+        let manager = PtyManager::new();
+        let agent = crate::agent_status::AgentStatus::start(Err("helper missing".into()));
+        let window = Window::new();
+        let shell = ("/bin/sh".to_string(), vec![client.to_string_lossy().into_owned(), record.to_string_lossy().into_owned()]);
+        let new = NewPty { rows: 24, cols: 80, cwd: None, request_id: None, owner: "main", shell, vault: vec![], connection };
+        let id = create_pty_core(&manager, &agent, new, window.out()).unwrap();
+        let pid = manager.instances.lock().unwrap()[&id].pid.unwrap() as i32;
+        wait_for("the client to start", || window.text().contains("READY"));
+
+        write_to(&manager.instances, id, b"half".to_vec()).unwrap();
+        wait_for("half echoed", || window.text().contains("half"));
+        let start = Instant::now();
+        kill(&manager.instances, &agent, id);
+        let took = start.elapsed();
+        // No such process: ended and reaped. A zombie would still answer.
+        let gone_at_return = unsafe { libc::kill(pid, 0) } == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+
+        // The terminal ends either way; by then a client that read the line has recorded it.
+        wait_for("the window told the client exited", || window.exited());
+        let record = std::fs::read_to_string(&record).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        Closed { record, took, gone_at_return }
+    }
+
+    #[test]
+    fn dt1b_close_writes_nothing() {
+        // A connection: SIGHUP ends the client before the writer drops.
+        let closed = close_with_half_a_line(true, false);
+        assert!(!closed.record.contains("half"), "the half line never ran: {:?}", closed.record);
+        assert!(closed.gone_at_return, "the client has exited, and is reaped, when kill_pty returns");
+        assert!(closed.took < Duration::from_secs(1), "SIGHUP was enough: {:?}", closed.took);
+
+        // A client that ignores SIGHUP gets SIGKILL after 1 s.
+        let closed = close_with_half_a_line(true, true);
+        assert!(!closed.record.contains("half"), "the half line never ran: {:?}", closed.record);
+        assert!(closed.gone_at_return, "the client has exited, and is reaped, when kill_pty returns");
+        assert!(closed.took >= Duration::from_secs(1), "SIGHUP had 1 s first: {:?}", closed.took);
+
+        // A local terminal, as today: the writer's newline and end-of-file
+        // finish the line as it drops, so the client reads it, then ends.
+        let closed = close_with_half_a_line(false, false);
+        assert_eq!(closed.record, "half\nEOF\n");
+    }
+
+    /// `create_pty` marks a terminal it starts for a saved connection.
+    #[test]
+    fn dt1b_close_writes_nothing_create_pty_passes_the_connection() {
+        let source = include_str!("pty.rs").replace("\r\n", "\n");
+        let start = source.find(concat!("pub fn ", "create_pty(")).unwrap();
+        let body = &source[start..start + source[start..].find("\n}\n").unwrap()];
+        assert!(body.contains(concat!("let is_connection = ", "connection.is_some();")), "{body}");
+        assert!(body.contains(concat!("vault, connection: ", "is_connection }")), "{body}");
     }
 }
 

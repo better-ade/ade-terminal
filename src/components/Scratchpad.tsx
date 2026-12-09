@@ -484,7 +484,7 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
   const sendEnter = useCallback(async () => {
     const ptyId = getActivePtyId();
     if (ptyId === null) return;
-    await writePty(ptyId, "\r").catch(() => {});
+    await writePty(ptyId, "\r", { userSend: true }).catch(() => {});
   }, [getActivePtyId]);
 
   const saveImageFromBase64 = useCallback(async (base64: string, ext: string = "png") => {
@@ -627,7 +627,7 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
 
     // \r presses Enter in the terminal.
     try {
-      await writePty(ptyId, fullText + "\r");
+      await writePty(ptyId, fullText + "\r", { userSend: true });
     } catch (err) {
       // A terminal still starting refuses the send with a toast; the text stays.
       if (!(err instanceof PtyStartingError)) console.error("write_pty failed:", err);
@@ -671,7 +671,7 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
 
       setChainStep(i + 1);
       try {
-        await writePty(ptyId, steps[i].trim() + "\r");
+        await writePty(ptyId, steps[i].trim() + "\r", { userSend: true });
       } catch {
         // Nothing was sent (a terminal still starting refuses it): keep the text.
         if (i === 0) unsent = true;
