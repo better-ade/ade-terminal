@@ -240,4 +240,31 @@ plus `attach_file,` in the handler list beside `save_temp_image,` (`src-tauri/sr
 
 ## Verification
 
-(The reviewer's gate output goes here.)
+The reviewer's gate on 3d40dc3, 2026-12-09. Each line was run alone from the worktree root, after a no-network
+`cp -Rc` of `mobile/node_modules` (lockfile shasum 45798af41156):
+
+| # | Command | Exit | Counts |
+|---|---|---|---|
+| 1 | `npx tsc --noEmit` | 0 | clean |
+| 2 | `npm test` | 0 | 190 files, 1654 tests (ct5b_keyboard did not flake); exit read from the all-green summary |
+| 3 | `cd src-tauri && cargo test` | 0 | 573 passed, 3 ignored; at1_copy_safe_name, at1_refuses, at1_registered ok |
+| 4 | `cd relay && cargo test` | 0 | 266 passed |
+| 5 | `cd mobile && npx tsc --noEmit && npx jest` | 0 | 1 suite, 6 tests |
+| 6 | `cd src-tauri && cargo check -p ade-hook` | 0 | finished |
+| 7 | `cd src-tauri && cargo test -p ade-hook` | 0 | 102 + 9 passed |
+| 8 | `npm run perf:check` | 0 | startup JS 880402 of 942581 bytes |
+
+`~/.ade/attachments` did not exist after the run.
+
+Test check: AC1 to AC8 each have their named test, and each passes (at1_paste_pdf, at1_drop_from_finder,
+at1_paperclip, at1_send_paths, at1_remove, at1_copy_safe_name, at1_refuses, at1_registered). Of 14 in-place
+mutations, each restored, 13 fail a test or the build. The survivor: dropping the `is_file` check, which is redundant
+in effect (a folder's copy fails and removes its partial file).
+
+Review for medium risk: the build's quick review on the smaller model, with no patch findings. It deferred these
+items:
+- a picked symlink is copied by content;
+- a file that grows between the size check and the copy;
+- Send does not quote a path with a space (also true before AT1, for images).
+
+Still by hand, once (the owner): one Finder drop attaches one file.
