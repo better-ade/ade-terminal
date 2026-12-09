@@ -330,10 +330,27 @@ pub fn create_pty(
     connection: Option<String>,
     on_event: Channel<PtyEvent>,
 ) -> Result<u32, String> {
-    let is_connection = connection.is_some();
-    let (shell, vault) = program_and_env(&app, connection)?;
-    let new = NewPty { rows, cols, cwd, request_id, owner: window.label(), shell, vault, connection: is_connection };
+    let new = pty_request(&app, connection, rows, cols, cwd, request_id, window.label())?;
     create_pty_core(&state, &agent, new, channel_out(on_event))
+}
+
+/// What `create_pty` starts, without the window. Story DT1c: a saved
+/// connection also has every vault name taken out of what it inherits, since
+/// an ADE started from an ADE terminal has the outer one's secrets in its own
+/// environment. Only the names in the index are read, never the keychain.
+pub(crate) fn pty_request<'a, R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    connection: Option<String>,
+    rows: u16,
+    cols: u16,
+    cwd: Option<String>,
+    request_id: Option<u64>,
+    owner: &'a str,
+) -> Result<NewPty<'a>, String> {
+    let is_connection = connection.is_some();
+    let unset = if is_connection { crate::vault::names(app) } else { vec![] };
+    let (shell, vault) = program_and_env(app, connection)?;
+    Ok(NewPty { rows, cols, cwd, request_id, owner, shell, vault, unset, connection: is_connection })
 }
 
 /// What a new terminal runs, and the variables it adds. Story DT1: a saved
@@ -363,6 +380,9 @@ pub(crate) struct NewPty<'a> {
     pub shell: (String, Vec<String>),
     /// The vault's variables.
     pub vault: Vec<(String, String)>,
+    /// Variables taken out of what it inherits from ADE's own environment:
+    /// every vault name, for a saved connection (story DT1c).
+    pub unset: Vec<String>,
     /// It runs a saved connection (story DT1b): see `PtyInstance::connection`.
     pub connection: bool,
 }
@@ -375,7 +395,7 @@ pub(crate) fn create_pty_core(
     new: NewPty<'_>,
     out: Out,
 ) -> Result<u32, String> {
-    let NewPty { rows, cols, cwd, request_id, owner, shell: (shell, shell_args), vault, connection } = new;
+    let NewPty { rows, cols, cwd, request_id, owner, shell: (shell, shell_args), vault, unset, connection } = new;
     let pty_system = NativePtySystem::default();
 
     let pair = pty_system
@@ -408,6 +428,9 @@ pub(crate) fn create_pty_core(
     }
     if let Some((name, value)) = crate::platform::default_locale(crate::platform::IS_MACOS, |k| std::env::var(k).ok()) {
         cmd.env(name, value);
+    }
+    for name in &unset {
+        cmd.env_remove(name);
     }
     for (name, value) in vault {
         cmd.env(name, value);
@@ -1118,7 +1141,7 @@ mod tests {
         let manager = PtyManager::new();
         let agent = crate::agent_status::AgentStatus::start(Err("helper missing".into()));
         let window = Window::new();
-        let new = NewPty { rows: 24, cols: 80, cwd: None, request_id: Some(3), owner: "main", shell: ("/bin/sh".into(), vec!["-c".into(), "sleep 3".into()]), vault: vec![], connection: false };
+        let new = NewPty { rows: 24, cols: 80, cwd: None, request_id: Some(3), owner: "main", shell: ("/bin/sh".into(), vec!["-c".into(), "sleep 3".into()]), vault: vec![], unset: vec![], connection: false };
         let id = create_pty_core(&manager, &agent, new, window.out()).unwrap();
         assert_eq!(manager.shell_name(id).as_deref(), Some("sh"));
         assert_eq!(manager.facts(id).map(|f| (f.owner, f.request_id)), Some((Some("main".into()), Some(3))));
@@ -1164,7 +1187,7 @@ mod tests {
             let agent = crate::agent_status::AgentStatus::start(Err("helper missing".into()));
             let window = Window::new();
             let shell = ("/bin/sh".to_string(), args.clone());
-            let new = NewPty { rows: 24, cols: 200, cwd: None, request_id: None, owner: "main", shell, vault, connection: false };
+            let new = NewPty { rows: 24, cols: 200, cwd: None, request_id: None, owner: "main", shell, vault, unset: vec![], connection: false };
             create_pty_core(&manager, &agent, new, window.out()).unwrap();
             wait_for("the fake ssh to exit", || window.exited());
             window.text()
@@ -1327,10 +1350,15 @@ mod wiring_tests {
         let source = include_str!("pty.rs");
         // create_pty passes its own window and request to its core (story 9's
         // split), and the core records them.
+        // Story DT1c moved the request into pty_request: create_pty passes it
+        // its window and request, and pty_request puts them in the NewPty.
         let create = command_body(source, "create_pty");
-        assert!(create.contains(concat!("owner: window.label()", ", shell, vault")), "create_pty passes its window as the owner");
-        assert!(create.contains(concat!("NewPty { rows, cols, cwd, ", "request_id,")), "and its request");
+        assert!(create.contains(concat!("cwd, request_id, ", "window.label())?;")), "create_pty passes its window as the owner");
         assert!(create.contains(concat!("create_pty_core(&state, &agent, new, ", "channel_out(on_event))")), "through the core");
+        let request = source.replace("\r\n", "\n");
+        let request = &request[request.find(concat!("pub(crate) fn ", "pty_request<")).expect("pty_request")..];
+        let request = &request[..request.find("\n}\n").unwrap()];
+        assert!(request.contains(concat!("NewPty { rows, cols, cwd, ", "request_id, owner,")), "and its request");
         let core = source.replace("\r\n", "\n");
         let core = &core[core.find(concat!("pub(crate) fn ", "create_pty_core(")).expect("the core")..];
         let core = &core[..core.find("\n}\n").unwrap()];
@@ -1455,7 +1483,7 @@ mod dt1b_close_tests {
         let agent = crate::agent_status::AgentStatus::start(Err("helper missing".into()));
         let window = Window::new();
         let shell = ("/bin/sh".to_string(), vec![client.to_string_lossy().into_owned(), record.to_string_lossy().into_owned()]);
-        let new = NewPty { rows: 24, cols: 80, cwd: None, request_id: None, owner: "main", shell, vault: vec![], connection };
+        let new = NewPty { rows: 24, cols: 80, cwd: None, request_id: None, owner: "main", shell, vault: vec![], unset: vec![], connection };
         let id = create_pty_core(&manager, &agent, new, window.out()).unwrap();
         let pid = manager.instances.lock().unwrap()[&id].pid.unwrap() as i32;
         wait_for("the client to start", || window.text().contains("READY"));
@@ -1501,8 +1529,143 @@ mod dt1b_close_tests {
         let source = include_str!("pty.rs").replace("\r\n", "\n");
         let start = source.find(concat!("pub fn ", "create_pty(")).unwrap();
         let body = &source[start..start + source[start..].find("\n}\n").unwrap()];
+        assert!(body.contains(concat!("pty_request(&app, ", "connection,")), "{body}");
+        // Story DT1c moved the rest into pty_request.
+        let start = source.find(concat!("pub(crate) fn ", "pty_request<")).unwrap();
+        let body = &source[start..start + source[start..].find("\n}\n").unwrap()];
         assert!(body.contains(concat!("let is_connection = ", "connection.is_some();")), "{body}");
-        assert!(body.contains(concat!("vault, connection: ", "is_connection }")), "{body}");
+        assert!(body.contains(concat!("unset, connection: ", "is_connection }")), "{body}");
+    }
+}
+
+/// Story DT1c: what `create_pty` starts. A connection gets no vault value, and
+/// every vault name is taken out of what it inherits from ADE's own
+/// environment. The vault is the test's cache and a temp index (never the
+/// keychain); the folders are temp ones (never real app data or ~/.ssh).
+#[cfg(test)]
+mod dt1c_tests {
+    use super::*;
+    use crate::devtools::tests::{scratch, ssh};
+    use tauri::Manager;
+
+    /// The vault `dt1_connection_gets_no_vault` sets. The cache is one per
+    /// process, so every test that sets it sets the same.
+    const PROBE: (&str, &str) = ("ADE_DT1_VAULT_PROBE", "vault-secret-dt1");
+    /// A name in the index whose value could not be read: still unset.
+    const LOCKED: &str = "ADE_DT1C_LOCKED";
+
+    /// A mock app whose connections, home and vault index are in `dir`; the
+    /// index lists `names`.
+    fn app_in(dir: &std::path::Path, names: &[&str]) -> tauri::App<tauri::test::MockRuntime> {
+        let app = tauri::test::mock_builder().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
+        app.manage(crate::devtools::Places { app_dir: dir.into(), home: dir.into(), shell: "/bin/sh".into() });
+        let index = dir.join("vault-index.json");
+        let metas: Vec<crate::vault::SecretMeta> =
+            names.iter().map(|n| crate::vault::SecretMeta { name: n.to_string(), note: String::new(), updated_at: 1 }).collect();
+        std::fs::write(&index, serde_json::to_vec(&metas).unwrap()).unwrap();
+        app.manage(crate::vault::IndexForTest(index));
+        app
+    }
+
+    fn sorted(mut v: Vec<String>) -> Vec<String> {
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn dt1c_create_pty_path_drops_vault() {
+        crate::vault::set_cache_for_test([(PROBE.0.to_string(), PROBE.1.to_string())].into());
+        let dir = scratch("dt1c-request");
+        let app = app_in(&dir, &[PROBE.0, LOCKED]);
+        let conn = crate::devtools::save_in(&dir, ssh("web1")).unwrap();
+
+        // A connection: what launch gives, no vault value, every vault name unset.
+        let new = pty_request(app.handle(), Some(conn.id.clone()), 30, 100, Some("/tmp".into()), Some(9), "detached-1").unwrap();
+        assert_eq!(new.shell, crate::devtools::launch(app.handle(), &conn.id).unwrap().0);
+        assert_eq!(new.vault, vec![]);
+        assert_eq!(sorted(new.unset.clone()), sorted(vec![PROBE.0.into(), LOCKED.into()]));
+        assert!(new.connection, "marked a connection (DT1b)");
+        assert_eq!((new.rows, new.cols, new.cwd.as_deref(), new.request_id, new.owner), (30, 100, Some("/tmp"), Some(9), "detached-1"));
+
+        // A plain terminal, as before: the user's shell with the vault, nothing unset.
+        let plain = pty_request(app.handle(), None, 24, 80, None, None, "main").unwrap();
+        assert_eq!(plain.shell, crate::platform::shell_from(crate::platform::IS_WINDOWS, |k| std::env::var(k).ok()));
+        assert!(plain.vault.contains(&(PROBE.0.into(), PROBE.1.into())), "{:?}", plain.vault);
+        assert_eq!(plain.unset, Vec::<String>::new());
+        assert!(!plain.connection);
+
+        // A connection that is no longer saved starts nothing.
+        assert!(pty_request(app.handle(), Some("c-00000000000000ff".into()), 24, 80, None, None, "main").is_err());
+
+        // Finding 7: create_pty is pty_request and the core, and nothing else.
+        let source = include_str!("pty.rs").replace("\r\n", "\n");
+        let start = source.find(concat!("pub fn ", "create_pty(")).unwrap();
+        let body = &source[start..start + source[start..].find("\n}\n").unwrap()];
+        let lines: Vec<&str> = body[body.find(") -> Result<u32, String> {").unwrap()..].lines().skip(1).map(str::trim).collect();
+        assert_eq!(
+            lines,
+            [
+                "let new = pty_request(&app, connection, rows, cols, cwd, request_id, window.label())?;",
+                "create_pty_core(&state, &agent, new, channel_out(on_event))",
+            ]
+        );
+    }
+
+    /// Story DT1c: an ADE started from an ADE terminal has the outer one's
+    /// vault in its own environment, and a connection must not pass it on.
+    /// The variable is set only in a second run of this test binary, for this
+    /// test alone, so no other test and no `set_var` ever sees it.
+    #[cfg(unix)]
+    #[test]
+    fn dt1c_inherited_vault_removed() {
+        use crate::devtools::tests::fake_program;
+        use crate::ptysink::testing::{wait_for, Window};
+        const INHERITED: (&str, &str) = ("ADE_DT1C_INHERITED", "outer-ade-secret");
+        const CHILD_RAN: &str = "dt1c-child-checked-the-environment";
+
+        if std::env::var_os(INHERITED.0).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "pty::dt1c_tests::dt1c_inherited_vault_removed", "--nocapture", "--test-threads=1"])
+                .env(INHERITED.0, INHERITED.1)
+                .output()
+                .unwrap();
+            let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(out.status.success(), "{stdout}\n{stderr}");
+            assert!(stdout.contains(CHILD_RAN) && stdout.contains("1 passed"), "{stdout}\n{stderr}");
+            return;
+        }
+
+        // The second run: ADE's own environment has a name the vault index lists.
+        crate::vault::set_cache_for_test([(PROBE.0.to_string(), PROBE.1.to_string())].into());
+        let dir = scratch("dt1c-inherited");
+        let app = app_in(&dir, &[PROBE.0, INHERITED.0]);
+        let conn = crate::devtools::save_in(&dir, ssh("web1")).unwrap();
+        let new = pty_request(app.handle(), Some(conn.id), 24, 200, None, None, "main").unwrap();
+
+        // A fake ssh prints its environment. It runs by absolute path and not
+        // under `-l` (as in dt1_connection_gets_no_vault), so the real ssh never can.
+        let fake = fake_program(&dir, "ssh", "env; echo env-printed");
+        let (program, mut args) = new.shell.clone();
+        assert_eq!((program.as_str(), args.remove(0)), ("/bin/sh", "-l".to_string()));
+        assert_eq!(args[2], "ssh");
+        args[2] = fake.to_string_lossy().into_owned();
+        let seen = |unset: Vec<String>| {
+            let manager = PtyManager::new();
+            let agent = crate::agent_status::AgentStatus::start(Err("helper missing".into()));
+            let window = Window::new();
+            let shell = ("/bin/sh".to_string(), args.clone());
+            let new = NewPty { rows: 24, cols: 200, cwd: None, request_id: None, owner: "main", shell, vault: vec![], unset, connection: true };
+            create_pty_core(&manager, &agent, new, window.out()).unwrap();
+            wait_for("the fake ssh to exit", || window.exited());
+            window.text()
+        };
+        let connection = seen(new.unset.clone());
+        assert!(connection.contains("env-printed"), "{connection}");
+        assert!(!connection.contains(INHERITED.0) && !connection.contains(INHERITED.1), "{connection}");
+        // Without the unset list it would have been passed on: the test sees a real inheritance.
+        let without = seen(vec![]);
+        assert!(without.contains(&format!("{}={}", INHERITED.0, INHERITED.1)), "{without}");
+        println!("{CHILD_RAN}");
     }
 }
 

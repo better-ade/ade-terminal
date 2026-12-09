@@ -146,3 +146,45 @@ describe("dt1_form_checks", () => {
     expect(screen.getByLabelText("Host")).toBeTruthy();
   });
 });
+
+/**
+ * Story DT1c: Escape in the New or Edit form goes back to the list, as Cancel
+ * does, rather than closing the dialog and dropping the form. Escape in the
+ * list closes the dialog, as before.
+ */
+describe("dt1c_escape_leaves_the_form", () => {
+  const escape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  const inForm = () => screen.queryByLabelText("Host") !== null;
+
+  it("dt1c_escape_leaves_the_form: Escape in the New form shows the list; Escape again closes", async () => {
+    const onClose = vi.fn();
+    render(<ConnectDialog onClose={onClose} />);
+    await screen.findByRole("option", { name: /Prod web/ });
+    fireEvent.click(screen.getByRole("button", { name: "New connection" }));
+    type("Name", "staging");
+    field("Name").focus();
+    escape();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(inForm()).toBe(false);
+    expect(screen.getByRole("heading").textContent).toBe("Connect");
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    expect(calls("devtools_save")).toEqual([]);
+    escape();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("dt1c_escape_leaves_the_form: Escape in the Edit form saves nothing and leaves no stale error", async () => {
+    const onClose = vi.fn();
+    render(<ConnectDialog onClose={onClose} />);
+    await screen.findByRole("option", { name: /Prod web/ });
+    fireEvent.click(screen.getByRole("button", { name: "Edit Prod web" }));
+    type("Host", "-oProxyCommand=touch x");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("alert").textContent).toMatch(/^Host:/);
+    escape();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(inForm()).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(calls("devtools_save")).toEqual([]);
+  });
+});

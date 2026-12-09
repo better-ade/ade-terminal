@@ -101,7 +101,9 @@ export default function ConnectDialog({ onClose }: { onClose: () => void }) {
   const [deleting, setDeleting] = useState<Conn | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  useEscapeToClose(onClose);
+  const cancelForm = () => { setError(null); setDraft(null); };
+  // In the form, Escape is Cancel: back to the list (story DT1c).
+  useEscapeToClose(() => (draft ? cancelForm() : onClose()));
 
   const load = useCallback(async () => {
     try {
@@ -207,7 +209,7 @@ export default function ConnectDialog({ onClose }: { onClose: () => void }) {
             {input("Identity file", "identity", "/Users/you/.ssh/id_ed25519")}
             {error && <div className="integrations-msg" data-kind="error" role="alert">{error}</div>}
             <div className="connect-actions">
-              <button type="button" className="ig-btn" onClick={() => { setError(null); setDraft(null); }}>Cancel</button>
+              <button type="button" className="ig-btn" onClick={cancelForm}>Cancel</button>
               <button type="submit" className="ig-btn" data-primary disabled={saving}>Save</button>
             </div>
           </form>

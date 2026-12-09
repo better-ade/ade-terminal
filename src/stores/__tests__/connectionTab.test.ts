@@ -12,7 +12,7 @@ vi.mock("../../hooks/useTerminal", () => ({
   destroyInstance: () => {},
 }));
 
-import { useTabStore, saveSession, allTabPanes } from "../tabStore";
+import { useTabStore, saveSession, allTabPanes, ownView } from "../tabStore";
 
 const KEY = "ade-session";
 const savedNames = () => (JSON.parse(localStorage.getItem(KEY)!).tabs as { name: string }[]).map((t) => t.name);
@@ -50,5 +50,54 @@ describe("dt1_tab_not_saved", () => {
     const id = useTabStore.getState().addTab("server", "/code/shop");
     const tab = useTabStore.getState().tabs.find((t) => t.id === id)!;
     expect(allTabPanes(tab)[0]).not.toHaveProperty("connection");
+  });
+});
+
+/**
+ * Story DT1c: a tab named for a connection keeps running it. Reopening a
+ * closed connection tab opens the connection again, never a local shell
+ * under the connection's name.
+ */
+describe("dt1c_reopen_keeps_connection", () => {
+  const lastTab = () => useTabStore.getState().tabs[useTabStore.getState().tabs.length - 1];
+
+  it("dt1c_reopen_keeps_connection: a closed connection tab reopens on the same connection", async () => {
+    const id = useTabStore.getState().addTab("web1", undefined, { connection: "ssh-config:web1" });
+    useTabStore.getState().closeTab(id);
+    expect(useTabStore.getState().tabs.map((t) => t.name)).toEqual(["shell"]);
+    // Closed, it is remembered in memory only: nothing saved holds the connection.
+    await saveSession();
+    expect(localStorage.getItem(KEY)).not.toContain("ssh-config:web1");
+    useTabStore.getState().reopenClosedTab();
+    const tab = lastTab();
+    expect(tab.name).toBe("web1");
+    expect(allTabPanes(tab).map((p) => p.connection)).toEqual(["ssh-config:web1"]);
+    // Still a connection's tab: left out of the saved session.
+    await saveSession();
+    expect(savedNames()).toEqual(["shell"]);
+    expect(localStorage.getItem(KEY)).not.toContain("ssh-config:web1");
+  });
+
+  it("dt1c_reopen_keeps_connection: split, with the plain pane active, it still reopens on the connection", () => {
+    const id = useTabStore.getState().addTab("db1", undefined, { connection: "c-0123456789abcdef" });
+    const first = useTabStore.getState().tabs.find((t) => t.id === id)!;
+    useTabStore.getState().splitPane(id, allTabPanes(first)[0].id, "vertical");
+    const split = useTabStore.getState().tabs.find((t) => t.id === id)!;
+    expect(ownView(split).activePaneId).not.toBe(allTabPanes(split)[0].id);
+    useTabStore.getState().closeTab(id);
+    useTabStore.getState().reopenClosedTab();
+    expect(allTabPanes(lastTab()).map((p) => p.connection)).toEqual(["c-0123456789abcdef"]);
+  });
+
+  it("dt1c_reopen_keeps_connection: a plain tab reopens with no connection, as before", () => {
+    const id = useTabStore.getState().addTab("logs", "/var/log");
+    useTabStore.getState().closeTab(id);
+    const closed = useTabStore.getState().closedTabs;
+    expect(closed[closed.length - 1]).not.toHaveProperty("connection");
+    useTabStore.getState().reopenClosedTab();
+    const tab = lastTab();
+    expect(tab.name).toBe("logs");
+    expect(allTabPanes(tab)[0]).not.toHaveProperty("connection");
+    expect(allTabPanes(tab)[0].initialCwd).toBe("/var/log");
   });
 });

@@ -71,7 +71,15 @@ pub fn valid_name(name: &str) -> bool {
         && name.len() <= 128
 }
 
+/// A test's own index file, so a test never reads real app data.
+#[cfg(test)]
+pub(crate) struct IndexForTest(pub PathBuf);
+
 fn index_path<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    #[cfg(test)]
+    if let Some(test) = app.try_state::<IndexForTest>() {
+        return Ok(test.0.clone());
+    }
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("vault-index.json"))
 }
 
@@ -172,6 +180,12 @@ pub fn vault_delete(app: AppHandle, name: String) -> Result<(), String> {
         map.remove(&name);
     }
     Ok(())
+}
+
+/// The name of every stored secret, from the index on disk: the keychain is
+/// never read (story DT1c).
+pub fn names<R: tauri::Runtime>(app: &AppHandle<R>) -> Vec<String> {
+    index_path(app).map(|p| read_index(&p)).unwrap_or_default().into_iter().map(|m| m.name).collect()
 }
 
 /// Every stored secret, for a new terminal's environment. Secrets that can't

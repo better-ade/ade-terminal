@@ -209,6 +209,8 @@ export interface ClosedTab extends TrailFields {
   name: string;
   cwd: string | null;
   color?: string;
+  /** The saved connection it ran (story DT1c): it reopens on it, not on a local shell. */
+  connection?: string;
 }
 
 const MAX_CLOSED = 20;
@@ -514,7 +516,9 @@ export const useTabStore = create<TabStore>((set, get) => {
         const own = ownView(tab);
         const pane = findAllPanes(own.root).find((p) => p.id === own.activePaneId) ?? findAllPanes(own.root)[0];
         const cwd = (pane && usePaneCwd.getState().cwds[pane.id]) || pane?.savedCwd || pane?.initialCwd || null;
-        const closed = [...state.closedTabs, { name: tab.name, cwd, color: tab.color, ...trailFields(tab) }].slice(-MAX_CLOSED);
+        const connection = allTabPanes(tab).find((p) => p.connection)?.connection;
+        const entry = { name: tab.name, cwd, color: tab.color, ...trailFields(tab), ...(connection ? { connection } : {}) };
+        const closed = [...state.closedTabs, entry].slice(-MAX_CLOSED);
         set({ closedTabs: closed });
       }
       if (tab) {
@@ -568,7 +572,8 @@ export const useTabStore = create<TabStore>((set, get) => {
       const last = closed[closed.length - 1];
       if (!last) return;
       set({ closedTabs: closed.slice(0, -1) });
-      openTab({ name: last.name, color: last.color, ...trailFields(last) }, createDefaultPane(last.cwd ?? undefined));
+      const pane = createDefaultPane(last.cwd ?? undefined);
+      openTab({ name: last.name, color: last.color, ...trailFields(last) }, last.connection ? { ...pane, connection: last.connection } : pane);
     },
 
     sortTabsBy: (key) =>
