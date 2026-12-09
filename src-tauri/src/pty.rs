@@ -1760,6 +1760,7 @@ mod dt1c_tests {
     /// not name reaches neither a Redis connection with no saved password nor
     /// any other connection. A Redis connection gets its own; a plain terminal
     /// still inherits the outer one.
+    #[cfg(unix)]
     #[test]
     fn dt3_outer_redis_password_reaches_no_connection() {
         use crate::devtools::tests::fake_program;
