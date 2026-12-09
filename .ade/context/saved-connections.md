@@ -94,8 +94,10 @@ marked (DT2) or (DT3) land with those stories. DT2's and DT3's parts are built (
   - (DT2) Mysql: `mysql [-h host] [-P port] [-u user] [--ssl-mode=REQUIRED|VERIFY_IDENTITY] [-D database]`
   - (DT2) Sqlite: `sqlite3 [-readonly] <path>`
   - (DT3) Redis: `redis-cli [-h host] [-p port, not 6379] [--user user] [--tls] [-n database]`; `--tls` for
-    `Require` or `Verify`, which verifies the server against the system's certificates (no `--insecure`). Not
-    covered: unix sockets, cluster, `redis://` URLs, Sentinel.
+    `Require` or `Verify` (no `--insecure`, no `--sni`). It checks the certificate chain against the system's
+    certificates and is believed not to check the host name (unconfirmed offline; DT3's by-hand check settles it),
+    so the form's box says "checks the certificate chain, not the host name". Not covered: unix sockets, cluster,
+    `redis://` URLs, Sentinel.
 - macOS and Linux: `[$SHELL, -l, -c, EXEC, <program>, <args>...]`. (DT1c) `$SHELL` is used only when its file name
   is `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh` or `ash`; any other (fish, csh, tcsh, nu) gives `/bin/sh`. The user's `PATH` applies and the arguments arrive
   as `"$@"`, never parsed by a shell. `EXEC` is:

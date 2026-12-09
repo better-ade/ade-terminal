@@ -404,9 +404,10 @@ describe("dt3_form", () => {
     all.forEach((label) => expect([label, has(label)]).toEqual([label, redis.includes(label)]));
     expect(field("Port").placeholder).toBe("6379");
     expect(field("Database").placeholder).toBe("0");
-    // TLS is a switch: off, or redis-cli's --tls, which verifies the server.
+    // TLS is a switch: off, or redis-cli's --tls, which checks the certificate chain but not the host name.
     expect(field("TLS").type).toBe("checkbox");
     expect(field("TLS").checked).toBe(false);
+    expect(field("TLS").closest("label")?.textContent).toBe("TLS (checks the certificate chain, not the host name)");
     expect(field("Password").type).toBe("password");
     // A new connection has no saved password, so nothing to forget.
     expect(has("Forget password")).toBe(false);

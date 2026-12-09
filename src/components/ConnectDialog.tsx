@@ -318,7 +318,7 @@ export default function ConnectDialog({ onClose }: { onClose: () => void }) {
                       checked={draft.tls !== "Default"}
                       onChange={(e) => setDraft({ ...draft, tls: e.target.checked ? "Verify" : "Default" })}
                     />
-                    <span>TLS, verifying the server</span>
+                    <span>TLS (checks the certificate chain, not the host name)</span>
                   </label>
                 ) : (
                   <label className="connect-field">
