@@ -79,3 +79,16 @@ Defaults the coordinator applied (the owner can change them):
   the earlier draft of this story has that rule (git history).
 - Files the person opened in Preview.
 - Files that git ignores, and files made only by a shell command.
+
+## Verification
+Run by the reviewer on a clean tree at ee8f18f (2026-12-10), each line from the repository root:
+- `npx tsc --noEmit`: exit 0
+- `npm test`: exit 0 (195 files, 1707 tests passed)
+- `cd src-tauri && cargo test`: exit 0 (`rc1_created_time` ok)
+- `cd relay && cargo test`: exit 0
+- `cd mobile && npx tsc --noEmit && npx jest`: exit 0 (6 tests)
+- `cd src-tauri && cargo check -p ade-hook`: exit 0
+- `cd src-tauri && cargo test -p ade-hook`: exit 0 (9 passed)
+- `npm run perf:check`: exit 0 (startup JS 881645 of 942581 bytes)
+
+Tests: each of the 6 criteria has its named test. Review: nothing material.
