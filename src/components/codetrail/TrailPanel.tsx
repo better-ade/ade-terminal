@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CodeTrailTab from "./CodeTrailTab";
 import PullRequests from "./PullRequests";
+import RecentFiles, { type RecentRepo, type TrailChanges } from "./RecentFiles";
 import type { Repo } from "../../lib/relatedRepos";
 import { claimKeyboard } from "../../lib/keyboardOwner";
 import { allTabPanes, useTabStore } from "../../stores/tabStore";
@@ -17,8 +18,15 @@ import { allTabPanes, useTabStore } from "../../stores/tabStore";
  * Story PR1: two views, Code trail | Pull requests. The trail stays mounted
  * (hidden) under Pull requests: its repositories stay registered for the
  * tab, and it reports which the session works in (`onRepos`).
+ *
+ * Story RC1: a third view, Recent: the trail's changed files by date, from
+ * the statuses it reports (`onChanges`); the trail stays mounted under it too,
+ * so its watches run and a file opens in its pop-out (a portal).
  */
 const NO_REPOS: Repo[] = [];
+const NO_CHANGES: RecentRepo[] = [];
+const VIEWS = [["trail", "Code trail"], ["prs", "Pull requests"], ["recent", "Recent"]] as const;
+const noOpen = () => {};
 
 export default function TrailPanel({ tabId, folder, refused }: { tabId: string; folder?: string; refused?: boolean }) {
   const release = useRef<(() => void) | null>(null);
@@ -32,13 +40,17 @@ export default function TrailPanel({ tabId, folder, refused }: { tabId: string; 
     return tab ? allTabPanes(tab).flatMap((p) => (p.ptyId === null ? [] : [p.ptyId])).join(",") : "";
   });
   const ptyIds = useMemo(() => (paneKey ? paneKey.split(",").map(Number) : []), [paneKey]);
-  const [view, setView] = useState<"trail" | "prs">("trail");
+  const [view, setView] = useState<(typeof VIEWS)[number][0]>("trail");
   // The repositories the trail reported, with the tab they belong to: after a tab
   // switch the list waits for the new tab's report (its roots are only registered
   // for that tab), never reusing the previous tab's.
   const [reported, setReported] = useState<{ tabId: string; repos: Repo[] }>({ tabId, repos: [] });
   const onRepos = useCallback((r: Repo[]) => setReported({ tabId, repos: r }), [tabId]);
   const repos = reported.tabId === tabId ? reported.repos : NO_REPOS;
+  // Story RC1: the same rule for the Recent list's files and open.
+  const [changes, setChanges] = useState<{ tabId: string; changes: TrailChanges | null }>({ tabId, changes: null });
+  const onChanges = useCallback((c: TrailChanges) => setChanges({ tabId, changes: c }), [tabId]);
+  const recent = changes.tabId === tabId ? changes.changes : null;
   return (
     <div
       className="ct-panel"
@@ -49,18 +61,23 @@ export default function TrailPanel({ tabId, folder, refused }: { tabId: string; 
       {folder ? (
         <>
           <div className="ct-panel__views" role="tablist" aria-label="Right panel view">
-            {([["trail", "Code trail"], ["prs", "Pull requests"]] as const).map(([id, label]) => (
+            {VIEWS.map(([id, label]) => (
               <button key={id} type="button" role="tab" aria-selected={view === id} className="ct-panel__view-tab" onClick={() => setView(id)}>
                 {label}
               </button>
             ))}
           </div>
           <div className="ct-panel__view" hidden={view !== "trail"}>
-            <CodeTrailTab key={tabId} tabId={tabId} folder={folder} ptyIds={ptyIds} onRepos={onRepos} />
+            <CodeTrailTab key={tabId} tabId={tabId} folder={folder} ptyIds={ptyIds} onRepos={onRepos} onChanges={onChanges} />
           </div>
           {view === "prs" && (
             <div className="ct-panel__view">
               <PullRequests key={tabId} tabId={tabId} repos={repos} />
+            </div>
+          )}
+          {view === "recent" && (
+            <div className="ct-panel__view">
+              <RecentFiles key={tabId} repos={recent?.repos ?? NO_CHANGES} onOpen={recent?.open ?? noOpen} />
             </div>
           )}
         </>

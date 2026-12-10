@@ -23,6 +23,7 @@ import HtmlView from "../viewer/HtmlView";
 import PopupDialog from "../ui/PopupDialog";
 import AgentStatusToggle from "../AgentStatusToggle";
 import RepoSections, { type TrailPick, type TreeState } from "./RepoSections";
+import type { TrailChanges } from "./RecentFiles";
 import TraceColumn, { type TraceAt } from "./TraceColumn";
 import type { PickedSymbol } from "../../lib/traceAction";
 import { QUOTE_MAX, type LineComment } from "../../lib/linePrompt";
@@ -99,13 +100,15 @@ function lineCount(text: string): number {
  * Markdown and HTML rendered with a Source switch, code as before.
  */
 export default function CodeTrailTab({
-  tabId, folder, ptyIds, onRepos,
+  tabId, folder, ptyIds, onRepos, onChanges,
 }: {
   tabId: string;
   folder: string;
   ptyIds?: number[];
   /** Story PR1: the session's repositories (the ledger's, once a session is known; else the folder's), as they change. */
   onRepos?: (repos: Repo[]) => void;
+  /** Story RC1: each repository's latest status (what `onStatus` got) and the trail's own open, for the Recent view. */
+  onChanges?: (changes: TrailChanges) => void;
 }) {
   const [related, setRelated] = useState<TrailRepos | null>(null);
   const [ledger, setLedger] = useState<SessionLedger | null>(null);
@@ -323,6 +326,26 @@ export default function CodeTrailTab({
     push(pick, null);
     setTextMatch(false);
   }, [open, push]);
+
+  // Story RC1: the Recent view lists what the sections' statuses gave (no
+  // second read or watch), by repository, and opens a file as a click on it
+  // in the tree does (the ledger list's open, else a history step).
+  const clickOpen = byLedger ? open : openStep;
+  const clickOpenRef = useRef(clickOpen);
+  clickOpenRef.current = clickOpen;
+  const openAsClick = useCallback((pick: TrailPick) => clickOpenRef.current(pick), []);
+  const repoKey = repos.map((r) => `${r.root}\0${r.name}`).join("\n");
+  useEffect(() => {
+    if (!onChanges) return;
+    const seen = new Set<string>();
+    const changed = reposRef.current.flatMap((r) => {
+      const files = statusByRoot[r.root];
+      if (!files || seen.has(r.root)) return [];
+      seen.add(r.root);
+      return [{ root: r.root, name: r.name, files }];
+    });
+    onChanges({ repos: changed, open: openAsClick });
+  }, [statusByRoot, repoKey, onChanges, openAsClick]);
 
   /** Back, forward or a trail step: moves in the history and shows that step. */
   const travel = useCallback((move: (h: TrailHistory) => TrailHistory) => {
