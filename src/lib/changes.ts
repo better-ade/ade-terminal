@@ -15,6 +15,11 @@ export interface ChangedFile {
   binary: boolean;
   /** The working-tree file's mtime; null for a deleted file. */
   mtimeMs: number | null;
+  /**
+   * Story RC1: the working-tree file's birth time; null for a deleted file and
+   * where the filesystem gives none. `changes_status` always sends it.
+   */
+  createdMs?: number | null;
 }
 
 /** `changes_status`: null outside a git repository. */

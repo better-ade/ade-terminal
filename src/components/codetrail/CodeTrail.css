@@ -176,13 +176,26 @@
 .ct-prompt__text { margin: 0; padding: 4px 12px 8px; overflow: auto; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); white-space: pre-wrap; }
 .ct-popup__code { flex: 1; min-height: 0; }
 
-/* Story PR1: the panel's two views, Code trail | Pull requests. */
+/* Story PR1: the panel's views, Code trail | Pull requests (| Recent, story RC1). */
 .ct-panel__views { display: flex; gap: 2px; padding: 4px 8px 0; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .ct-panel__view-tab { background: none; border: none; border-bottom: 2px solid transparent; padding: 4px 8px; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
 .ct-panel__view-tab[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--text-primary); }
 .ct-panel__view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ct-panel__view[hidden] { display: none; }
 .ct-panel__view > .ct-tab { flex: 1; }
+/* Story RC1: the third view, Recent: the changed files by date (its Modified | Created switch is PR1's). */
+.ct-recent { flex: 1; min-height: 0; overflow: auto; }
+.ct-recent__list { list-style: none; margin: 0; padding: 0 0 4px; }
+.ct-recent__row { display: flex; align-items: baseline; gap: 6px; padding: 3px 12px; font-size: 12px; color: var(--text-primary); cursor: pointer; outline: none; }
+.ct-recent__row:hover { background: var(--bg-hover, rgba(255, 255, 255, 0.04)); }
+.ct-recent__row[aria-selected="true"] { background: var(--bg-active, rgba(124, 143, 255, 0.12)); }
+.ct-recent__row:focus-visible { outline: 1px solid var(--accent, #7c8fff); outline-offset: -1px; }
+.ct-recent__name { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-recent__dir { flex: 1; min-width: 0; font-size: 10px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-recent__repo, .ct-recent__time { flex-shrink: 0; font-size: 10px; color: var(--text-muted); }
+.ct-recent__tag { flex-shrink: 0; padding: 0 4px; font-size: 10px; border: 1px solid currentColor; border-radius: var(--radius-sm); }
+.ct-recent__tag--new { color: var(--green); }
+.ct-recent__tag--modified { color: var(--yellow); }
 .pr-list { flex: 1; min-height: 0; overflow: auto; }
 .pr-list__bar { display: flex; gap: 4px; padding: 8px 12px 4px; }
 .pr-list__switch { background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px 10px; font-size: 11px; color: var(--text-secondary); cursor: pointer; }

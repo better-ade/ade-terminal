@@ -61,6 +61,23 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
   `ade-trail-panel-width` (in `PERSISTED_KEYS`), first use 40% of the window, min 280 px, clamped so the terminal keeps
   320 px (`useDragWidth` options `storageKey`, `initialFraction`, `keep`). Under 700 px the trail stacks (a container
   query on `.ct-panel`).
+- **Three views (story PR1; Recent, story RC1):** `TrailPanel` shows Code trail | Pull requests | Recent (`role="tab"`,
+  Code trail first). `CodeTrailTab` stays mounted, hidden, under the other two, so its roots stay registered and its
+  watches run. Pull requests: `.ade/context/pull-requests.md`.
+- **Recent (story RC1, `src/components/codetrail/RecentFiles.tsx`):** one flat list (`role="listbox"` "Recent files")
+  of the trail's changed files. It reads no files and watches nothing of its own: `CodeTrailTab`'s `onChanges` reports
+  `{ repos: { root, name, files: ChangedFile[] }[], open }`, the latest `changes_status` of each repository the
+  trail shows (what `onStatus` got), so the list follows them live.
+  - Deleted (`D`) files are left out. Each row: the name, its folder in the repository, the repository's name when
+    there is more than one, a tag `new` (`A`: added or untracked) or `modified` (`M`, `R`), and the sort time as a
+    relative time (the full date and what it is, "Modified …" or "Created …", in its title).
+  - Sort, newest first: **Modified** (default, `mtimeMs`) | **Created** (`createdMs`; a file with none goes after,
+    by `mtimeMs`). Ties by path, then root. Remembered app-wide in localStorage `ade-trail-recent-sort`
+    (`"modified"` | `"created"`, in `PERSISTED_KEYS`).
+  - A click selects; a double click or Enter opens the file by `open`: the trail's own click (the ledger list's
+    open, else a history step), so it pops out in the trail's dialog with its marks and CT16's Side by side. ↑ ↓ Home
+    End move the selection.
+  - None: "No changed files". At most `RECENT_MAX` (500) rows; past it "+N more".
 - **The explorer fills the tab (story CT19):** no file view and no divider. `.ct-tab__side` grows (`flex: 1`) beside
   the Trace column (in the docked panel, above it): the folder line, then `.ct-tab__tree` (the explorer, which
   scrolls), then the tools row (`.ct-tab__tools`: ← →, Open path) and the prompt tray, which keep their height and stay
