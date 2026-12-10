@@ -10,13 +10,20 @@ const given = vi.hoisted(() => ({
   repos: [] as { root: string; name: string; branch: string }[],
   invoked: [] as [string, unknown][],
   silent: [] as string[],
+  // Story RC1: what the trail reports for the Recent list, and the files it was asked to open.
+  changes: [] as { root: string; name: string; files: unknown[] }[],
+  opened: [] as { root: string; path: string }[],
 }));
 vi.mock("../CodeTrailTab", async () => {
   const { useEffect } = await import("react");
   return {
-    default: ({ tabId, ptyIds, onRepos }: { tabId: string; ptyIds?: number[]; onRepos?: (r: typeof given.repos) => void }) => {
+    default: ({ tabId, ptyIds, onRepos, onChanges }: {
+      tabId: string; ptyIds?: number[]; onRepos?: (r: typeof given.repos) => void;
+      onChanges?: (c: { repos: typeof given.changes; open: (p: { root: string; path: string }) => void }) => void;
+    }) => {
       given.ptyIds.push(ptyIds);
       useEffect(() => { if (!given.silent.includes(tabId)) onRepos?.(given.repos); }, [onRepos, tabId]);
+      useEffect(() => { onChanges?.({ repos: given.changes, open: (p) => given.opened.push(p) }); }, [onChanges, tabId]);
       return <button>{`trail ${tabId}`}</button>;
     },
   };
@@ -81,7 +88,7 @@ describe("pr1_list_session_repos: the panel's two views", () => {
     render(<TrailPanel tabId="a" folder="/code/api" />);
     const tabs = screen.getByRole("tablist", { name: "Right panel view" });
     expect(within(tabs).getAllByRole("tab").map((t) => [t.textContent, t.getAttribute("aria-selected")]))
-      .toEqual([["Code trail", "true"], ["Pull requests", "false"]]);
+      .toEqual([["Code trail", "true"], ["Pull requests", "false"], ["Recent", "false"]]);
     expect(given.invoked).toEqual([]);
     fireEvent.click(screen.getByRole("tab", { name: "Pull requests" }));
     expect(await screen.findByRole("region", { name: "o/api" })).toBeTruthy();
@@ -105,5 +112,34 @@ describe("pr1_list_session_repos: the panel's two views", () => {
     expect(given.invoked.filter(([, a]) => (a as { tabId: string }).tabId === "b")).toEqual([]);
     expect(screen.getByText("No repository to list pull requests for")).toBeTruthy();
     given.silent = [];
+  });
+});
+
+describe("rc1_third_view: the panel's third view, Recent", () => {
+  it("rc1_third_view: Code trail | Pull requests | Recent; Recent lists the trail's changed files, the trail stays mounted under it", () => {
+    given.changes = [{
+      root: "/code/api", name: "api",
+      files: [{ path: "src/a.rs", oldPath: null, status: "M", added: 1, removed: 0, binary: false, mtimeMs: 2000, createdMs: 1000 }],
+    }];
+    given.opened = [];
+    render(<TrailPanel tabId="a" folder="/code/api" />);
+    const tabs = screen.getByRole("tablist", { name: "Right panel view" });
+    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Code trail", "Pull requests", "Recent"]);
+    expect(screen.queryByRole("listbox", { name: "Recent files" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Recent" }));
+    expect(screen.getByRole("tab", { name: "Recent" }).getAttribute("aria-selected")).toBe("true");
+    const list = screen.getByRole("listbox", { name: "Recent files" });
+    expect(within(list).getAllByRole("option").map((o) => o.getAttribute("title"))).toEqual(["src/a.rs"]);
+    // Hidden, not gone: its repositories, watches and pop-out keep working.
+    expect(screen.getByText("trail a", { selector: "button" }).closest("[hidden]")).not.toBeNull();
+    // A double click opens it through the trail.
+    fireEvent.doubleClick(within(list).getByRole("option"));
+    expect(given.opened).toEqual([{ root: "/code/api", path: "src/a.rs" }]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Code trail" }));
+    expect(screen.queryByRole("listbox", { name: "Recent files" })).toBeNull();
+    expect(screen.getByText("trail a", { selector: "button" }).closest("[hidden]")).toBeNull();
+    given.changes = [];
   });
 });
