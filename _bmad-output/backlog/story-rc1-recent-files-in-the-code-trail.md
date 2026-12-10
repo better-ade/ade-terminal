@@ -12,7 +12,7 @@ hitl: false
 
 # RC1: a Recent tab lists the changed files by date
 
-Status: **Draft**. On 2026-12-10 the owner asked, with a screenshot of the Code trail: "add a tab here like a list of
+Status: **Approved** (owner, 2026-12-10: "yes please"). On 2026-12-10 the owner asked, with a screenshot of the Code trail: "add a tab here like a list of
 generated or modify file sort by modified or created date please - i should be able to double click and it popsout".
 An earlier ask the same day was "add recently open files or generated files list".
 
