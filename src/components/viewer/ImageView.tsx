@@ -8,6 +8,10 @@ const MAX_ZOOM = 4;
 const ZOOM_STEP = 0.25;
 /** The scroll box's padding on each side, in px. */
 const PAD = 16;
+/** Wheel px per zoom step, so a trackpad's many small events don't race to a limit. */
+const WHEEL_NOTCH = 50;
+/** px per WheelEvent.deltaMode unit: pixels, lines, pages. */
+const DELTA_PX = [1, 40, 800];
 
 type Size = { w: number; h: number };
 
@@ -33,6 +37,8 @@ export default function ImageView({ path, data }: { path: string; data: string }
   const imgRef = useRef<HTMLImageElement>(null);
   // The point at the view's centre, as a fraction of the image, kept across a zoom.
   const anchor = useRef<{ x: number; y: number } | null>(null);
+  // ⌘/Ctrl + wheel px not yet turned into a step; negative is up (zoom in).
+  const wheelSum = useRef(0);
 
   // The pane's size including any scrollbars, so a zoom that adds them doesn't change the fit.
   const measure = useCallback(() => {
@@ -92,7 +98,15 @@ export default function ImageView({ path, data }: { path: string; data: string }
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
-      if (e.deltaY !== 0) zoomByRef.current(e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP);
+      const dy = e.deltaY * (DELTA_PX[e.deltaMode] ?? 1);
+      if (dy === 0) return;
+      // The scroll adds up in one direction; a change of direction starts again.
+      if (Math.sign(dy) !== Math.sign(wheelSum.current)) wheelSum.current = 0;
+      wheelSum.current += dy;
+      if (Math.abs(wheelSum.current) < WHEEL_NOTCH) return;
+      // One step per event at most: whole notches past it are dropped, not saved up.
+      wheelSum.current %= WHEEL_NOTCH;
+      zoomByRef.current(dy < 0 ? ZOOM_STEP : -ZOOM_STEP);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);

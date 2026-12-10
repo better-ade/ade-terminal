@@ -38,6 +38,7 @@ Defaults the coordinator applied:
   clips the left and top of an overflowing child, so centre with auto margins, as PdfView does.
 - A zoom from the buttons keeps the point at the centre of the view in the centre.
 - Opening another file starts at 100% again.
+- The ⌘/Ctrl wheel steps once per 50 px of scroll, at most one step per event, so a trackpad's small events don't race.
 
 ## Acceptance criteria (vitest, `src/components/viewer/__tests__/ImageView.test.tsx`)
 1. `iz1_opens_fitted`: a new image shows `100%`, `↺` is disabled, and the image is drawn at its fitted size.

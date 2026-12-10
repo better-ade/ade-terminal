@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import ImageView from "../ImageView";
 
 /**
@@ -118,6 +118,56 @@ describe("ImageView zoom (story IZ1)", () => {
     expect(fireEvent.wheel(scroller(), { deltaY: 100 })).toBe(true);
     expect(screen.getByText("100%")).toBeTruthy();
     expect(drawn()).toEqual({ w: "200px", h: "300px" });
+  });
+
+  it("iz1_wheel_needs_a_full_notch", () => {
+    // ⌘/Ctrl + wheel, `times` events of `deltaY`; each one prevents the default.
+    const wheel = (deltaY: number, times = 1, deltaMode = 0) => {
+      for (let i = 0; i < times; i++) {
+        expect(fireEvent.wheel(scroller(), { deltaY, deltaMode, ctrlKey: true })).toBe(false);
+      }
+    };
+    const fresh = () => { cleanup(); open(); };
+
+    // A trackpad's small events: 40 px in all is less than one step.
+    open();
+    wheel(-4, 10);
+    expect(screen.getByText("100%")).toBeTruthy();
+    // A full notch steps exactly one level, never two.
+    wheel(-100);
+    expect(screen.getByText("125%")).toBeTruthy();
+
+    // A huge event is still one step, and saves nothing up for the next events.
+    fresh();
+    wheel(-1000);
+    expect(screen.getByText("125%")).toBeTruthy();
+    wheel(-4, 10);
+    expect(screen.getByText("125%")).toBeTruthy();
+
+    // A run of small events steps once, when it adds up past 50 px.
+    fresh();
+    wheel(-4, 12);
+    expect(screen.getByText("100%")).toBeTruthy();
+    wheel(-4);
+    expect(screen.getByText("125%")).toBeTruthy();
+    wheel(-4, 10);
+    expect(screen.getByText("125%")).toBeTruthy();
+
+    // A change of direction starts the sum again.
+    fresh();
+    wheel(-4, 10);
+    wheel(4);
+    wheel(-4, 10);
+    expect(screen.getByText("100%")).toBeTruthy();
+
+    // Lines count 40 px and pages 800 px.
+    fresh();
+    wheel(-1, 1, 1);
+    expect(screen.getByText("100%")).toBeTruthy();
+    wheel(-1, 1, 1);
+    expect(screen.getByText("125%")).toBeTruthy();
+    wheel(1, 1, 2);
+    expect(screen.getByText("100%")).toBeTruthy();
   });
 
   it("iz1_scrolls_to_edges", () => {
