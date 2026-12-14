@@ -12,7 +12,7 @@ hitl: false
 
 # TH1: the Thoughts pad pops out
 
-Status: **Draft** (owner, 2026-12-10: "I want to be able to popout the scratch pad"). Risk: **medium** (front end
+Status: **Done** (2026-12-10, PR #211, released in 0.38.0; the gate is in `.ade/session.md`). Asked for (owner, 2026-12-10: "I want to be able to popout the scratch pad"). Risk: **medium** (front end
 only; the pad's text stays in the app, nothing is sent). Review: the build's quick review on the smaller model.
 Verification: the command in `docs/architecture.md`. Split from the owner's second ask: AI drafting is TH2.
 
