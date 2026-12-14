@@ -106,13 +106,13 @@ describe("side panels with file browser and the Code trail frame open", () => {
 });
 
 /**
- * Story FS1: a tab's views sit in a narrow strip at the window's right edge,
- * right of the docked panel. Its width is fixed, so the terminal area gives
+ * Stories FS1 and FS2: a tab's views sit in a narrow strip between the
+ * terminal area and the docked panel. Its width is fixed, so the terminal area gives
  * way, not the panel: the Code trail keeps its width rules, and the strip
  * fits the default window with the other minimums.
  */
-describe("fs1_docked_panel_layout", () => {
-  it("fs1_docked_panel_layout: with the Code trail docked, the strip is to its right and the panel keeps its width rules", async () => {
+describe("fs2_docked_panel_layout", () => {
+  it("fs2_docked_panel_layout: with the Code trail docked, the strip is to its left and the panel keeps its width rules", async () => {
     Element.prototype.scrollIntoView = vi.fn();
     const { useTabStore } = await import("../../stores/tabStore");
     const { default: App } = await import("../../App");
@@ -132,10 +132,10 @@ describe("fs1_docked_panel_layout", () => {
     act(() => { useTabStore.getState().addView(tabId, { name: "tests", cwd: null }); });
     const strip = screen.getByRole("tablist", { name: /^Terminals in / });
 
-    // To its right, in the same row, and the row's last.
+    // To its left, in the same row, right after the terminal area.
     expect(strip.parentElement).toBe(frame.parentElement);
-    expect(frame.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(strip.parentElement!.lastElementChild).toBe(strip);
+    expect(strip.nextElementSibling).toBe(frame);
+    expect(strip.previousElementSibling!.contains(document.getElementById("tab-content"))).toBe(true);
     // The panel keeps its width rules.
     expect(rules()).toEqual(before);
     expect(frame.style.flexShrink).toBe("1");

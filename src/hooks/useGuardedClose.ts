@@ -122,7 +122,7 @@ export function useGuardedClose() {
     }
   }, [closeTab]);
 
-  /** The strip's ×, Delete on an entry, ⌘W in a sub-terminal, and ⌘⇧W on its last pane. */
+  /** Close in a strip entry's menu, ⌘W in a sub-terminal, and ⌘⇧W on its last pane. */
   const requestCloseView = useCallback(async (tabId: string, viewId: string) => {
     const view = useTabStore.getState().tabs.find((t) => t.id === tabId)?.views[viewId];
     if (!view || viewId === OWN_VIEW) return;

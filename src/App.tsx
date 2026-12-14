@@ -420,6 +420,8 @@ export default function App() {
                       </div>
           )}
         </div>
+        {/* Stories FS1, FS2: the tab's views, beside its terminal and left of any docked panel; shows only while it has a sub-terminal. */}
+        {activeTab && <SubTerminalStrip key={activeTab.id} tabId={activeTab.id} />}
         {/* The active terminal tab's Code trail, or its empty message (story CT7). */}
         <RightPanelFrame zoomed={zoomedPane} />
         {previewOpen && (
@@ -446,8 +448,6 @@ export default function App() {
             <ArtifactPanel request={artifactRequest} onClose={() => closePanel("artifact")} />
           </Suspense>
         )}
-        {/* Story FS1: the tab's views, at the far right edge; shows only while it has a sub-terminal. */}
-        {activeTab && <SubTerminalStrip key={activeTab.id} tabId={activeTab.id} />}
       </div>
       <Suspense fallback={null}>
         <Scratchpad ref={scratchpadRef} />
