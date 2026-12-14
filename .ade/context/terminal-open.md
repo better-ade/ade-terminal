@@ -192,7 +192,7 @@ editor); the CLI gives up at 15 s. Rust never spawns or kills a terminal for
   `paneBusy(paneId)` is non-null for any of its panes; a tab when any view
   is. Panes with neither an instance nor a `ptyId` (a restored sub-terminal
   not yet shown) are skipped. `useGuardedClose` applies it to the tab-close
-  confirm (U4), `requestCloseView` (×, ⌘W, Delete) and Close Others.
+  confirm (U4), `requestCloseView` (the strip's menu, ⌘W) and Close Others.
 - **Insert command** is enabled only when `paneBusy` is null **and**
   `pty_line_editor_ready` is true for the pane's PTY; both are checked again
   on click, and it writes the line without Enter. A shell without a line
@@ -363,9 +363,9 @@ interface Tab { /* other fields unchanged */ views: Record<string, View>; viewOr
   - `useOwnFolderCwd(activeTab, folderPtyId)` (`src/hooks/useOwnFolderCwd.ts`)
     is App's `activeCwd`; `CWD_POLL_MS` lives there.
   - `SubTerminalStrip` (`src/components/SubTerminalStrip.tsx`) is a vertical
-    strip at the tab's right edge (story FS1): App mounts it for the active
-    tab as the last item of the window's row, right of the docked panel
-    (Code trail, Preview, Changes, Artifact). It renders only with a
+    strip beside the terminal (stories FS1, FS2): App mounts it for the active
+    tab right after the terminal area in the window's row, left of the docked
+    panel (Code trail, Preview, Changes, Artifact). It renders only with a
     sub-terminal, as a `tablist` with `aria-orientation="vertical"` and a
     fixed width, `SUB_TERMINAL_STRIP_WIDTH` (64 px, flex 0 0: the terminal
     area gives way, not the panel). Entries: the own view, then `viewOrder`;
@@ -376,7 +376,8 @@ interface Tab { /* other fields unchanged */ views: Record<string, View>; viewOr
   - An entry's agent state is `mostUrgent` of its view's panes in
     `agentStatusStore.byPty` (`agent-events.md`): `working` animates the icon
     (class `subterm-agent--animate`, never under `prefers-reduced-motion:
-    reduce`) and shows a still mark; `needsYou` shows the "waiting for you"
+    reduce`: the mascot bobs and its ring turns) and shows a ring around the
+    mascot, whole and still under reduced motion; `needsYou` shows the "waiting for you"
     mark; `waiting`, `ready` and `finished` are a still icon; no state is a
     still, dim icon. The entry's `aria-label` is its name, then the state
     word (`working`, `waiting for you`, `idle`), then a typed command's
@@ -395,7 +396,9 @@ interface Tab { /* other fields unchanged */ views: Record<string, View>; viewOr
     in sight, shows the entry on its left (`own` when it was first). It ignores
     `own` and unknown ids. Only `useGuardedClose` calls it for a user's close.
   - `requestCloseView(tabId, viewId)` (`useGuardedClose`) confirms over the
-    view's panes, then calls `closeView`. The strip's × and Delete reach it by
+    view's panes, then calls `closeView`. The strip's entries have no close
+    button (story FS2): right-click, or Delete on a focused entry, opens a
+    `ContextMenu` whose one item, Close <name>, reaches it by
     the window event `request-close-view` `{ tabId, viewId }`; ⌘W in a
     sub-terminal through `useKeybindings`' `requestCloseView` action;
     `requestClosePane` on a sub-terminal's only pane (⌘⇧W, the palette's Close

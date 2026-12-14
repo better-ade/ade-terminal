@@ -342,23 +342,50 @@ describe("closing from the strip", () => {
     return seen;
   };
 
-  it("a sub-terminal's × is labelled Close <name> and is out of the tab order", () => {
+  /** Delete opens the entry's menu with Close focused; Enter on a focused button clicks it. */
+  const closeByKeys = (entry: HTMLElement) => {
+    fireEvent.keyDown(entry, { key: "Delete" });
+    const item = screen.getByRole("menuitem", { name: /^Close / });
+    expect(document.activeElement).toBe(item);
+    fireEvent.click(item);
+  };
+
+  it("fs2_no_close_button: no entry has a close button, so a click or a middle click only ever shows it", () => {
     const tests = addView("a", "tests");
-    const dev = addView("a", "dev server");
+    const { container } = render(<SubTerminalStrip tabId="a" />);
+
+    expect(within(container).queryAllByRole("button")).toEqual([]);
+    expect(container.querySelector(".subterm-close")).toBeNull();
+    expect(closeRequests(() => {
+      fireEvent.click(entries()[1]);
+      fireEvent(entries()[1], new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+    })).toEqual([]);
+    expect(tab("a").shownView).toBe(tests);
+  });
+
+  it("fs2_right_click_closes: the menu names the sub-terminal, and only its Close asks to close it", () => {
+    const tests = addView("a", "tests");
+    addView("a", "dev server");
     render(<SubTerminalStrip tabId="a" />);
 
-    const close = screen.getByRole("button", { name: "Close tests" });
-    expect(screen.getByRole("button", { name: "Close dev server" })).toBeTruthy();
-    expect(close.getAttribute("tabindex")).toBe("-1");
-    expect(within(entries()[1]).getByRole("button")).toBe(close);
-    // The own entry has none.
-    expect(within(entries()[0]).queryByRole("button")).toBeNull();
-
-    // A click asks to close that sub-terminal and does not show it.
-    expect(closeRequests(() => fireEvent.click(close))).toEqual([{ tabId: "a", viewId: tests }]);
+    // Opening the menu closes nothing and shows nothing; nor does leaving it.
+    expect(closeRequests(() => {
+      expect(fireEvent.contextMenu(entries()[1], { clientX: 40, clientY: 60 })).toBe(false); // the webview's own menu is off
+      expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Close tests"]);
+      fireEvent.keyDown(window, { key: "Escape" });
+    })).toEqual([]);
+    expect(screen.queryByRole("menu")).toBeNull();
     expect(tab("a").shownView).toBe("own");
-    expect(closeRequests(() => fireEvent.click(screen.getByRole("button", { name: "Close dev server" }))))
-      .toEqual([{ tabId: "a", viewId: dev }]);
+
+    fireEvent.contextMenu(entries()[1], { clientX: 40, clientY: 60 });
+    expect(closeRequests(() => fireEvent.click(screen.getByRole("menuitem", { name: "Close tests" }))))
+      .toEqual([{ tabId: "a", viewId: tests }]);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(tab("a").shownView).toBe("own");
+
+    // The tab's own terminal closes with its tab, not from the strip.
+    fireEvent.contextMenu(entries()[0], { clientX: 40, clientY: 20 });
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("after Delete closes an entry not in sight, focus moves to the entry on its left", async () => {
@@ -372,7 +399,7 @@ describe("closing from the strip", () => {
 
     // Shells not started yet: nothing runs, so Delete closes at once.
     act(() => entries()[2].focus());
-    fireEvent.keyDown(entries()[2], { key: "Delete" });
+    closeByKeys(entries()[2]);
     await settle();
 
     expect(entries().map((e) => e.textContent)).toEqual(["api", "one"]);
@@ -405,7 +432,7 @@ describe("closing from the strip", () => {
     render(<><CloserWithDialog /><SubTerminalStrip tabId="a" /></>);
 
     act(() => entries()[2].focus());
-    fireEvent.keyDown(entries()[2], { key: "Delete" });
+    closeByKeys(entries()[2]);
     await settle();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await settle();
@@ -428,7 +455,7 @@ describe("closing from the strip", () => {
       render(<><CloserWithDialog /><SubTerminalStrip tabId="a" /></>);
 
       act(() => entries()[2].focus());
-      fireEvent.keyDown(entries()[2], { key: "Delete" });
+      closeByKeys(entries()[2]);
       await settle();
       act(() => input.focus());
       fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -447,7 +474,7 @@ describe("closing from the strip", () => {
     render(<><CloserWithDialog /><SubTerminalStrip tabId="a" /></>);
 
     act(() => entries()[2].focus());
-    fireEvent.keyDown(entries()[2], { key: "Delete" });
+    closeByKeys(entries()[2]);
     await settle();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await settle();
@@ -456,14 +483,21 @@ describe("closing from the strip", () => {
     expect(document.activeElement).toBe(entries()[1]);
   });
 
-  it("Delete on an entry calls requestCloseView", () => {
+  it("fs2_delete_opens_the_menu: one key never closes; Escape gives the entry its focus back", () => {
     const tests = addView("a", "tests");
     render(<SubTerminalStrip tabId="a" />);
 
     act(() => entries()[1].focus());
-    expect(closeRequests(() => fireEvent.keyDown(entries()[1], { key: "Delete" }))).toEqual([{ tabId: "a", viewId: tests }]);
+    expect(closeRequests(() => fireEvent.keyDown(entries()[1], { key: "Delete" }))).toEqual([]);
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Close tests" }));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(entries()[1]);
+
+    expect(closeRequests(() => closeByKeys(entries()[1]))).toEqual([{ tabId: "a", viewId: tests }]);
     // The own entry closes with its tab, not from the strip.
-    expect(closeRequests(() => fireEvent.keyDown(entries()[0], { key: "Delete" }))).toEqual([]);
+    fireEvent.keyDown(entries()[0], { key: "Delete" });
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });
 

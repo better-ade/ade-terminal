@@ -7,13 +7,15 @@ import { focusActiveTerminal } from "../hooks/useTerminal";
 import { useOpenStatus, openStatusOf, clearOpenStatus } from "../lib/terminalOpen";
 import SubTerminalNotice from "./SubTerminalNotice";
 import AgentMascot from "./AgentMascot";
+import ContextMenu from "./ContextMenu";
 import "./SubTerminalStrip.css";
 
 /** The id of the content area the strip's entries control (App sets it). */
 export const SUB_TERMINAL_CONTENT_ID = "tab-content";
 /**
- * Story FS1: the strip's fixed width in px, at the tab's right edge. The
- * terminal area gives way, not the docked panel (sidePanelLayout.test sums it).
+ * Story FS1: the strip's fixed width in px, between the terminal area and the
+ * docked panel (story FS2). The terminal area gives way, not the panel
+ * (sidePanelLayout.test sums it).
  */
 export const SUB_TERMINAL_STRIP_WIDTH = 64;
 /** Background adds this close together are announced as one. */
@@ -69,7 +71,8 @@ const TYPED_WORDS = { starting: "starting", "not-typed": "command not typed" } a
 /**
  * Story FS1: the agent mascot over the entry's name. It animates while the
  * view's agent is working (never under reduced motion), and is dim with no
- * agent. The mark shows working or waiting for you without motion.
+ * agent. The mark shows the state without motion: a ring around the mascot
+ * while it works (turning when animated, story FS2), a dot when it waits for you.
  */
 function agentIcon(state: AgentState | null, still: boolean) {
   const animate = state === "working" && !still;
@@ -79,7 +82,7 @@ function agentIcon(state: AgentState | null, still: boolean) {
       {state === "needsYou" && (
         <span className="subterm-agent-mark" data-state="needsYou" role="img" aria-label="waiting for you" title="Waiting for you" />
       )}
-      {state === "working" && <span className="subterm-agent-mark" data-state="working" role="img" aria-label="working" title="Working" />}
+      {state === "working" && <span className="subterm-agent-mark" data-state="working" role="img" aria-label="working" />}
     </span>
   );
 }
@@ -109,8 +112,8 @@ const requestCloseView = (tabId: string, viewId: string) =>
 
 /**
  * The views of a terminal tab: its own terminal, pinned first, then each
- * sub-terminal in order, as a vertical strip at the tab's right edge (story
- * FS1). Rendered only while the tab has a sub-terminal. Mounted for the tab
+ * sub-terminal in order, as a vertical strip beside the terminal, left of the
+ * docked panel (stories FS1, FS2). Rendered only while the tab has a sub-terminal. Mounted for the tab
  * in sight whether or not it shows, so an entry added in the background
  * while it is mounted flashes once.
  */
@@ -122,6 +125,8 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
   const byPty = useAgentStatusStore((s) => s.byPty);
   const reducedMotion = useReducedMotion();
   const [focusId, setFocusId] = useState<string | null>(null);
+  // Story FS2: closing is only in an entry's menu, so no single click or key closes a sub-terminal.
+  const [menu, setMenu] = useState<{ viewId: string; x: number; y: number; byKey: boolean } | null>(null);
   const [flashing, setFlashing] = useState<ReadonlySet<string>>(new Set());
   const seen = useRef<Set<string> | null>(null);
   if (seen.current === null) seen.current = new Set(tab?.viewOrder ?? []);
@@ -129,7 +134,7 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
 
   const viewOrder = tab?.viewOrder;
   const shown = tab?.shownView;
-  // An entry closed with Delete takes the keyboard focus with it: the entry
+  // An entry closed from the keyboard takes the focus with it: the entry
   // above it gets it, once the close (after any confirm) removes it.
   const refocusAfter = useRef<{ viewId: string; order: string[] } | null>(null);
   useEffect(() => {
@@ -145,7 +150,7 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
       entryRefs.current.get(target)?.focus();
     }
   }, [viewOrder, shown]);
-  // A Delete whose confirm was cancelled leaves nothing to refocus later.
+  // A close whose confirm was cancelled leaves nothing to refocus later.
   useEffect(() => {
     const onCancelled = (e: Event) => {
       const { tabId: t, viewId } = (e as CustomEvent).detail ?? {};
@@ -207,12 +212,20 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
       show(viewId);
       return;
     }
-    // Delete is the keyboard route to the ×; the own entry has none.
+    // Delete is the keyboard route to the entry's menu; the own entry has none.
     if (e.key === "Delete" && viewId !== viewOrder[0]) {
       e.preventDefault();
-      refocusAfter.current = { viewId, order: viewOrder };
-      requestCloseView(tabId, viewId);
+      const box = e.currentTarget.getBoundingClientRect();
+      setMenu({ viewId, x: box.left, y: box.bottom, byKey: true });
     }
+  };
+  const closeFromMenu = ({ viewId, byKey }: NonNullable<typeof menu>) => {
+    if (byKey) refocusAfter.current = { viewId, order: viewOrder };
+    requestCloseView(tabId, viewId);
+  };
+  const dismissMenu = () => {
+    if (menu?.byKey) entryRefs.current.get(menu.viewId)?.focus();
+    setMenu(null);
   };
 
   const entry = (viewId: string, name: string, title: string, own: boolean) => {
@@ -240,59 +253,60 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
         onFocus={() => setFocusId(viewId)}
         onClick={() => show(viewId)}
         onKeyDown={(e) => onKeyDown(e, viewId)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (!own) setMenu({ viewId, x: e.clientX, y: e.clientY, byKey: false });
+        }}
       >
         {agentIcon(agent, reducedMotion)}
         <span className="subterm-name">{name}</span>
         {!own && statusMark(typed)}
-        {!own && (
-          // A span with role "button", not a <button>. It is still a control
-          // nested in a tab for assistive tech; it is kept out of the tab
-          // order, and Delete on the entry is its keyboard route.
-          <span
-            role="button"
-            className="subterm-close"
-            aria-label={`Close ${name}`}
-            tabIndex={-1}
-            onClick={(e) => { e.stopPropagation(); requestCloseView(tabId, viewId); }}
-          >
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-              <path d="M2 2L8 8M8 2L2 8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-            </svg>
-          </span>
-        )}
       </div>
     );
   };
 
+  const menuView = menu && viewOrder.includes(menu.viewId) ? tab.views[menu.viewId] : undefined;
+
   return (
-    <div
-      className="subterm-strip"
-      role="tablist"
-      aria-label={`Terminals in ${label}`}
-      aria-orientation="vertical"
-      style={{ width: SUB_TERMINAL_STRIP_WIDTH, flexShrink: 0, flexGrow: 0 }}
-      // Focus leaving the strip: the selected entry is the way back in.
-      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusId(null); }}
-    >
-      {entry(viewOrder[0], label, tooltip(label, ownCwd), true)}
-      <div className="subterm-divider" aria-hidden="true" />
-      <div className="subterm-scroller" data-sub-scroller>
-        {viewOrder.slice(1).map((id) => {
-          const view = tab.views[id];
-          if (!view) return null;
-          const name = view.name ?? "Terminal";
-          const by = view.spawnedBy;
-          const spawner = by === OWN_VIEW ? label : by && tab.views[by] ? tab.views[by].name ?? "Terminal" : null;
-          return entry(id, name, tooltip(name, viewCwd(view, cwds)) + openedFrom(spawner), false);
-        })}
+    <>
+      <div
+        className="subterm-strip"
+        role="tablist"
+        aria-label={`Terminals in ${label}`}
+        aria-orientation="vertical"
+        style={{ width: SUB_TERMINAL_STRIP_WIDTH, flexShrink: 0, flexGrow: 0 }}
+        // Focus leaving the strip: the selected entry is the way back in.
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusId(null); }}
+      >
+        {entry(viewOrder[0], label, tooltip(label, ownCwd), true)}
+        <div className="subterm-divider" aria-hidden="true" />
+        <div className="subterm-scroller" data-sub-scroller>
+          {viewOrder.slice(1).map((id) => {
+            const view = tab.views[id];
+            if (!view) return null;
+            const name = view.name ?? "Terminal";
+            const by = view.spawnedBy;
+            const spawner = by === OWN_VIEW ? label : by && tab.views[by] ? tab.views[by].name ?? "Terminal" : null;
+            return entry(id, name, tooltip(name, viewCwd(view, cwds)) + openedFrom(spawner), false);
+          })}
+        </div>
       </div>
-    </div>
+      {menu && menuView && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          focusFirst={menu.byKey}
+          items={[{ label: `Close ${menuView.name ?? "Terminal"}`, action: () => closeFromMenu(menu) }]}
+          onClose={dismissMenu}
+        />
+      )}
+    </>
   );
 }
 
 /**
  * The view in sight's not-typed notice (story 9). App mounts it just above
- * the terminal, since the strip sits at the tab's right edge (story FS1).
+ * the terminal, since the strip sits beside it (stories FS1, FS2).
  */
 export function SubTerminalTypedNotice({ tabId }: { tabId: string }) {
   const tab = useTabStore((s) => s.tabs.find((t) => t.id === tabId));

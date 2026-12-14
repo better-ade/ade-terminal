@@ -43,11 +43,11 @@ Story B.
   (story RT1, `restart-terminals.md`).
 - `request-restart-tabs`, `{ tabIds }`: Restart Terminal / Restart All Terminals
   (story RT1, `restart-terminals.md`).
-- `request-close-view`, `{ tabId, viewId }`: a sub-terminal strip entry's ×
-  and Delete (story 2b-ii).
+- `request-close-view`, `{ tabId, viewId }`: Close in a sub-terminal strip
+  entry's menu (stories 2b-ii, FS2).
 - `close-view-cancelled`, `{ tabId, viewId }`: sent by `useGuardedClose` when a
   sub-terminal's confirm goes away without closing it (Cancel, Escape); the
-  strip drops the focus move it planned for that Delete.
+  strip drops the focus move it planned for that close.
 - Every confirm skips a pane with neither a terminal instance nor a `ptyId`
   (a restored sub-terminal not yet shown): it is not sampled, so not running.
 - Nothing outside `useGuardedClose` and the store's own callers should call

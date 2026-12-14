@@ -130,7 +130,7 @@ describe("closing a sub-terminal", () => {
     expect(tab("a")!.viewOrder).toEqual(["own"]);
     await vi.waitFor(() => expect(destroyInstance).toHaveBeenCalledWith(paneId, 50));
 
-    // The strip's × and Delete reach it by the request-close-view event.
+    // Close in the strip's menu reaches it by the request-close-view event.
     const other = addSub("a", "dev");
     act(() => { window.dispatchEvent(new CustomEvent("request-close-view", { detail: { tabId: "a", viewId: other.viewId } })); });
     await flush();

@@ -4,9 +4,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 /**
- * Story FS1: a tab's views sit in a vertical strip at the tab's right edge,
- * right of the docked panel, and each entry carries the agent mascot, which
- * animates while the view's agent is working. The strip's older behaviour
+ * Story FS1: a tab's views sit in a vertical strip beside the terminal, left
+ * of the docked panel (story FS2), and each entry carries the agent mascot,
+ * which animates while the view's agent is working. The strip's older behaviour
  * (flash, announcer, notice, closing) is in SubTerminalStrip.test.tsx.
  */
 
@@ -106,7 +106,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("fs1_strip_at_right_edge", () => {
+describe("fs2_strip_left_of_docked_panel", () => {
   beforeEach(() => {
     __resetTrailResolves();
     useRightPanelStore.setState({ changes: false, preview: false, artifact: false, focusRequest: 0 });
@@ -114,7 +114,7 @@ describe("fs1_strip_at_right_edge", () => {
     useTabStore.setState({ tabs: [], activeTabId: "", closedTabs: [] });
   });
 
-  it("fs1_strip_at_right_edge: with a sub-terminal the strip is a vertical tablist after the docked panel, and no strip sits above the terminal", async () => {
+  it("fs2_strip_left_of_docked_panel: with a sub-terminal the strip is a vertical tablist between the terminal and the docked panel, and no strip sits above the terminal", async () => {
     useTabStore.getState().addTab();
     render(<App />);
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
@@ -128,19 +128,25 @@ describe("fs1_strip_at_right_edge", () => {
 
     const strip = screen.getByRole("tablist", { name: /^Terminals in / });
     expect(strip.getAttribute("aria-orientation")).toBe("vertical");
-    // The far right of the window's row: after the docked panel, the row's last element.
+    // In the window's row, right after the terminal area and before the docked panel.
     const row = strip.parentElement!;
-    expect(row.contains(panel)).toBe(true);
-    expect(panel.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(row.lastElementChild).toBe(strip);
-    // No horizontal strip: the terminal's column holds no tab list, and there is one strip.
     const content = document.getElementById(SUB_TERMINAL_CONTENT_ID)!;
+    const besideTerminal = (docked: HTMLElement) => {
+      expect(row.contains(docked)).toBe(true);
+      expect(strip.previousElementSibling!.contains(content)).toBe(true);
+      expect(strip.compareDocumentPosition(docked) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    };
+    besideTerminal(panel);
+    // The same with Preview docked in its place.
+    act(() => openExclusive("preview"));
+    besideTerminal(await screen.findByRole("complementary", { name: "Preview" }));
+    // No horizontal strip: the terminal's column holds no tab list, and there is one strip.
     expect(content.parentElement!.querySelector('[role="tablist"]')).toBeNull();
     expect(content.contains(strip)).toBe(false);
     expect(document.querySelectorAll(".subterm-strip")).toHaveLength(1);
   });
 
-  it("fs1_strip_at_right_edge: the not-typed notice stays above the shown terminal, outside the strip", async () => {
+  it("fs2_strip_left_of_docked_panel: the not-typed notice stays above the shown terminal, outside the strip", async () => {
     useTabStore.getState().addTab();
     render(<App />);
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
@@ -211,6 +217,55 @@ describe("fs1_icon_animates_when_working", () => {
   });
 });
 
+describe("fs2_running_task", () => {
+  const css = () => readFileSync(resolve(__dirname, "../SubTerminalStrip.css"), "utf8");
+  /** The declarations of the rule with exactly this selector, outside any media query. */
+  const rule = (selector: string) => {
+    const line = css().split("\n").find((l) => l.startsWith(`${selector} {`));
+    if (!line) throw new Error(`no rule for ${selector}`);
+    return line;
+  };
+  const RING = '.subterm-agent-mark[data-state="working"]';
+
+  it("fs2_ring_turns_while_working: a working view's mascot bobs inside a turning ring; an idle view has no ring", () => {
+    const working = addView("a", "working");
+    const idle = addView("a", "idle");
+    givePty("a", working, 11);
+    givePty("a", idle, 12);
+    agents({ 11: "working", 12: "ready" });
+    render(<SubTerminalStrip tabId="a" />);
+
+    const [, w, i] = entries();
+    expect(icon(w).classList.contains(ANIMATING)).toBe(true);
+    expect(mark(w)!.matches(RING)).toBe(true);
+    expect(mark(i)).toBeNull();
+    // The ring turns, the mascot bobs, and the icon holding both stays put.
+    expect(rule(`.${ANIMATING} ${RING}`)).toMatch(/animation: subterm-spin [\d.]+s linear infinite/);
+    expect(rule(`.${ANIMATING} svg`)).toMatch(/animation: subterm-agent-work/);
+    expect(css()).not.toMatch(new RegExp(`\\.${ANIMATING} \\{`));
+    // It sits over the mascot: hovering still shows the entry's own tooltip.
+    expect(rule(RING)).toMatch(/pointer-events: none/);
+    // It goes when the task ends.
+    agents({ 11: "finished", 12: "ready" });
+    expect(mark(entries()[1])).toBeNull();
+  });
+
+  it("fs2_ring_still_under_reduced_motion: the ring shows and nothing moves", () => {
+    reducedMotion = true;
+    const working = addView("a", "working");
+    givePty("a", working, 11);
+    agents({ 11: "working" });
+    render(<SubTerminalStrip tabId="a" />);
+
+    expect(icon(entries()[1]).classList.contains(ANIMATING)).toBe(false);
+    expect(mark(entries()[1])!.matches(RING)).toBe(true);
+    expect(rule(RING)).not.toMatch(/animation/);
+    expect(css()).toContain(
+      `@media (prefers-reduced-motion: reduce) { .${ANIMATING} svg, .${ANIMATING} ${RING} { animation: none; } }`,
+    );
+  });
+});
+
 describe("fs1_waiting_mark", () => {
   it("fs1_waiting_mark: a needsYou pane shows the waiting mark and label, and outranks working in one view", () => {
     const id = addView("a", "tests");
@@ -238,7 +293,7 @@ describe("fs1_waiting_mark", () => {
 });
 
 describe("fs1_click_shows_view", () => {
-  it("fs1_click_shows_view: a click shows the view and focuses its terminal; × requests the close", () => {
+  it("fs1_click_shows_view: a click shows the view and focuses its terminal; Close in its menu requests the close", () => {
     const tests = addView("a", "tests");
     render(<SubTerminalStrip tabId="a" />);
 
@@ -251,7 +306,8 @@ describe("fs1_click_shows_view", () => {
     window.addEventListener("request-close-view", on);
     try {
       act(() => useTabStore.getState().showView("a", "own"));
-      fireEvent.click(within(entries()[1]).getByRole("button", { name: "Close tests" }));
+      fireEvent.contextMenu(entries()[1]);
+      fireEvent.click(screen.getByRole("menuitem", { name: "Close tests" }));
     } finally {
       window.removeEventListener("request-close-view", on);
     }
