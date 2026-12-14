@@ -44,6 +44,10 @@ export default function DetachedApp({ tab }: DetachedAppProps) {
     if (!sp.isOpen) {
       sp.toggle();
       requestAnimationFrame(() => sp.focus());
+    } else if (sp.isFocused() && sp.isPoppedOut) {
+      // Story TH1: the terminal is behind the dialog, so it closes (the text
+      // stays) and focus goes back to the terminal.
+      sp.close();
     } else if (sp.isFocused()) {
       const xtermEl = document.querySelector(".xterm-helper-textarea") as HTMLTextAreaElement | null;
       xtermEl?.focus();

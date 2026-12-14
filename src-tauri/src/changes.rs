@@ -23,6 +23,9 @@ pub struct ChangedFile {
     pub removed: u64,
     pub binary: bool,
     pub mtime_ms: Option<u64>,
+    /// Story RC1: the file's birth time; None for a deleted file and where the
+    /// filesystem gives none.
+    pub created_ms: Option<u64>,
 }
 
 #[derive(serde::Serialize, Debug, PartialEq)]
@@ -75,6 +78,12 @@ pub(crate) fn count_lines(text: &[u8]) -> u64 {
 fn mtime_ms(path: &Path) -> Option<u64> {
     let modified = std::fs::symlink_metadata(path).ok()?.modified().ok()?;
     Some(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
+}
+
+/// Story RC1: the birth time, or None where the filesystem has none.
+fn created_ms(path: &Path) -> Option<u64> {
+    let created = std::fs::symlink_metadata(path).ok()?.created().ok()?;
+    Some(created.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
 }
 
 /// A repository-relative path that stays inside the repository.
@@ -187,6 +196,7 @@ pub fn changes_status(dir: String) -> Result<Option<Changes>, String> {
             };
             ChangedFile {
                 mtime_ms: if status == "D" { None } else { mtime_ms(&abs) },
+                created_ms: if status == "D" { None } else { created_ms(&abs) },
                 path,
                 old_path,
                 status: status.to_string(),
@@ -334,6 +344,42 @@ mod tests {
         // Asked from a folder inside the repository: the same root.
         let inner = changes_status(dir.join("src").to_string_lossy().into_owned()).unwrap().unwrap();
         assert_eq!(inner.root, c.root);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Milliseconds since the epoch, as `changes_status` gives them.
+    fn ms(t: std::time::SystemTime) -> u64 {
+        t.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+    }
+
+    #[test]
+    fn rc1_created_time() {
+        if !has_git() {
+            eprintln!("git is not installed; skipping");
+            return;
+        }
+        let dir = repo("created");
+        write(&dir, "fresh.txt", "new\n"); // untracked
+        write(&dir, "keep.txt", "a\nb\nc\nd\n"); // modified
+        std::fs::remove_file(dir.join("gone.txt")).unwrap(); // deleted
+
+        let c = changes_status(dir.to_string_lossy().into_owned()).unwrap().expect("a repository");
+        for path in ["fresh.txt", "keep.txt"] {
+            let meta = std::fs::symlink_metadata(dir.join(path)).unwrap();
+            let f = file(&c, path);
+            // The birth time where the filesystem has one (APFS, NTFS, most of
+            // Linux through statx); none where it has not.
+            assert_eq!(f.created_ms, meta.created().ok().map(ms), "{path}");
+            // The modified time is as before.
+            assert_eq!(f.mtime_ms, Some(ms(meta.modified().unwrap())), "{path}");
+        }
+        let d = file(&c, "gone.txt");
+        assert_eq!((d.created_ms, d.mtime_ms), (None, None));
+
+        // The webview reads it as `createdMs`.
+        let json = serde_json::to_value(file(&c, "fresh.txt")).unwrap();
+        assert!(json.get("createdMs").is_some(), "{json}");
+        assert!(json.get("mtimeMs").is_some(), "{json}");
         std::fs::remove_dir_all(dir).ok();
     }
 

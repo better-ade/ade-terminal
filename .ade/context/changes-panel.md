@@ -8,10 +8,12 @@ nothing in it writes to the repository, the index or the working tree.
 - `changes_status({ dir })` gives `Changes | null`. It is null when `dir` is not inside a git repository, and an error
   when `dir` is not a directory.
   - `Changes`: `{ root, name, branch, files: ChangedFile[] }`.
-  - `ChangedFile`: `{ path, oldPath, status, added, removed, binary, mtimeMs }`.
+  - `ChangedFile`: `{ path, oldPath, status, added, removed, binary, mtimeMs, createdMs }`.
     - Paths are relative to the repository.
     - `status` is `M`, `A` (added or untracked), `D` or `R`.
     - `mtimeMs` is null for a deleted file.
+    - `createdMs` (story RC1) is the working-tree file's birth time (`symlink_metadata().created()`): null for a deleted
+      file and where the filesystem gives none. The Code trail's Recent view sorts by it (`code-trail.md`).
   - It compares the working tree with HEAD (`status --porcelain=v2` and `diff --numstat -M HEAD`). Untracked files
     are counted from disk.
 - `changes_ignored({ root })` gives `string[]`: what git ignores, at most 2000 entries, relative to the repository.

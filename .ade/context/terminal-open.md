@@ -362,11 +362,29 @@ interface Tab { /* other fields unchanged */ views: Record<string, View>; viewOr
     Callers that show a view also call `focusActiveTerminal()`.
   - `useOwnFolderCwd(activeTab, folderPtyId)` (`src/hooks/useOwnFolderCwd.ts`)
     is App's `activeCwd`; `CWD_POLL_MS` lives there.
-  - `SubTerminalStrip` (`src/components/SubTerminalStrip.tsx`) is mounted by App
-    above the shown view for the active tab and renders only with a
-    sub-terminal; its entries' `aria-controls` is `SUB_TERMINAL_CONTENT_ID`
-    (`"tab-content"`), the id App gives the content area.
-    `SubTerminalAnnouncer`, from the same file, is the window's one
+  - `SubTerminalStrip` (`src/components/SubTerminalStrip.tsx`) is a vertical
+    strip at the tab's right edge (story FS1): App mounts it for the active
+    tab as the last item of the window's row, right of the docked panel
+    (Code trail, Preview, Changes, Artifact). It renders only with a
+    sub-terminal, as a `tablist` with `aria-orientation="vertical"` and a
+    fixed width, `SUB_TERMINAL_STRIP_WIDTH` (64 px, flex 0 0: the terminal
+    area gives way, not the panel). Entries: the own view, then `viewOrder`;
+    each is the agent mascot (`AgentMascot`) over a name that truncates, with
+    the tooltip as before. Its entries' `aria-controls` is
+    `SUB_TERMINAL_CONTENT_ID` (`"tab-content"`), the id App gives the content
+    area.
+  - An entry's agent state is `mostUrgent` of its view's panes in
+    `agentStatusStore.byPty` (`agent-events.md`): `working` animates the icon
+    (class `subterm-agent--animate`, never under `prefers-reduced-motion:
+    reduce`) and shows a still mark; `needsYou` shows the "waiting for you"
+    mark; `waiting`, `ready` and `finished` are a still icon; no state is a
+    still, dim icon. The entry's `aria-label` is its name, then the state
+    word (`working`, `waiting for you`, `idle`), then a typed command's
+    (`starting`, `command not typed`), comma-separated. Arrow up and down
+    (and still left and right), Home and End move the roving focus.
+  - `SubTerminalTypedNotice` (same file) is the shown sub-terminal's
+    not-typed notice (story 9); App mounts it just above the content area.
+  - `SubTerminalAnnouncer`, from the same file, is the window's one
     `aria-live="polite"` region: it watches the store for views added while not
     shown.
   - Shortcuts `prevSubTerminal` ⌘[ and `nextSubTerminal` ⌘] (Ctrl+Shift+[ / ]);

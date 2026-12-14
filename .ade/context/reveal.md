@@ -15,3 +15,5 @@ OS file manager with it selected. Nothing is opened or run.
   (`tabCwd`). Used by the tab menu and the palette command (id `reveal`).
 - `src/components/ContextMenu.tsx`: a right-click menu (`role="menu"`, items `role="menuitem"`) in the tab menu's look
   (`.ctx-menu` in `index.css`). Used by the source tab's tree and the side panel's file browser.
+- `src/components/PreviewPanel.tsx` (story RF2): both Preview headers reveal the previewed file through `revealPath`,
+  shown only when there is one: a text button popped out, an icon button docked, each named and titled `revealLabel()`.

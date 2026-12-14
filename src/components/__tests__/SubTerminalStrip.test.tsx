@@ -54,7 +54,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke, Channel: class { onme
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.0.0" }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: async () => {} }));
 
-import SubTerminalStrip, { SubTerminalAnnouncer, SUB_TERMINAL_CONTENT_ID } from "../SubTerminalStrip";
+import SubTerminalStrip, { SubTerminalAnnouncer, SubTerminalTypedNotice, SUB_TERMINAL_CONTENT_ID } from "../SubTerminalStrip";
 import { useTerminal, destroyInstance, stopIdlePolling } from "../../hooks/useTerminal";
 import { useGuardedClose } from "../../hooks/useGuardedClose";
 import ConfirmDialog from "../ConfirmDialog";
@@ -587,7 +587,8 @@ describe("story 9: the starting spinner and the not-typed mark (T9)", () => {
   it("the shown sub-terminal's not-typed notice sits above its terminal, outside the tablist", () => {
     const id = addView("a", "npm", null, true);
     status("a", id, { status: "not-typed", why: "the shell exited before the command was typed" });
-    render(<SubTerminalStrip tabId="a" />);
+    // Story FS1: the strip moved to the right edge; App mounts the notice above the terminal.
+    render(<><SubTerminalTypedNotice tabId="a" /><SubTerminalStrip tabId="a" /></>);
     const notice = screen.getByRole("status");
     expect(notice.textContent).toContain("The command (npm …) wasn't typed: the shell exited before the command was typed.");
     expect(screen.getByRole("tablist").contains(notice)).toBe(false);
@@ -600,7 +601,7 @@ describe("story 9: the starting spinner and the not-typed mark (T9)", () => {
   it("a notice shows only for the view in sight", () => {
     const id = addView("a", "npm");
     status("a", id, { status: "not-typed", why: "x" });
-    render(<SubTerminalStrip tabId="a" />);
+    render(<><SubTerminalTypedNotice tabId="a" /><SubTerminalStrip tabId="a" /></>);
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByLabelText("command not typed")).toBeTruthy();
   });

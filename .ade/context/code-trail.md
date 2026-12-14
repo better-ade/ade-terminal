@@ -61,6 +61,23 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
   `ade-trail-panel-width` (in `PERSISTED_KEYS`), first use 40% of the window, min 280 px, clamped so the terminal keeps
   320 px (`useDragWidth` options `storageKey`, `initialFraction`, `keep`). Under 700 px the trail stacks (a container
   query on `.ct-panel`).
+- **Three views (story PR1; Recent, story RC1):** `TrailPanel` shows Code trail | Pull requests | Recent (`role="tab"`,
+  Code trail first). `CodeTrailTab` stays mounted, hidden, under the other two, so its roots stay registered and its
+  watches run. Pull requests: `.ade/context/pull-requests.md`.
+- **Recent (story RC1, `src/components/codetrail/RecentFiles.tsx`):** one flat list (`role="listbox"` "Recent files")
+  of the trail's changed files. It reads no files and watches nothing of its own: `CodeTrailTab`'s `onChanges` reports
+  `{ repos: { root, name, files: ChangedFile[] }[], open }`, the latest `changes_status` of each repository the
+  trail shows (what `onStatus` got), so the list follows them live.
+  - Deleted (`D`) files are left out. Each row: the name, its folder in the repository, the repository's name when
+    there is more than one, a tag `new` (`A`: added or untracked) or `modified` (`M`, `R`), and the sort time as a
+    relative time (the full date and what it is, "Modified …" or "Created …", in its title).
+  - Sort, newest first: **Modified** (default, `mtimeMs`) | **Created** (`createdMs`; a file with none goes after,
+    by `mtimeMs`). Ties by path, then root. Remembered app-wide in localStorage `ade-trail-recent-sort`
+    (`"modified"` | `"created"`, in `PERSISTED_KEYS`).
+  - A click selects; a double click or Enter opens the file by `open`: the trail's own click (the ledger list's
+    open, else a history step), so it pops out in the trail's dialog with its marks and CT16's Side by side. ↑ ↓ Home
+    End move the selection.
+  - None: "No changed files". At most `RECENT_MAX` (500) rows; past it "+N more".
 - **The explorer fills the tab (story CT19):** no file view and no divider. `.ct-tab__side` grows (`flex: 1`) beside
   the Trace column (in the docked panel, above it): the folder line, then `.ct-tab__tree` (the explorer, which
   scrolls), then the tools row (`.ct-tab__tools`: ← →, Open path) and the prompt tray, which keep their height and stay
@@ -84,6 +101,15 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
   the rest of the linked and added repositories' changes behind a collapsed "Other changes in these repos (n)" (region
   "Other changes"; none from a repository only the ledger brings in). Opened and Open path work as before (Open path
   also searches the ledger repositories).
+- At a hub (`trail_open`'s `hub`), ledger mode ends in a "Projects" group (story HP1; `RepoSections`' `projects`:
+  CT5a's `repos` and `overflow`, front end only, no new root or command). One row per linked repository, collapsed by
+  default: name, branch, `via <file>`, change count. Touched rows (a ledger repository: the session edited it) come
+  first, marked "touched", then the rest, each part in CT5a's order. A touched row counts and lists only its changes the
+  session didn't make ("N other changes"; its section above has the session's files) and takes them from that section,
+  so it adds no watch; such a repository's changes are not repeated under "Other changes in these repos". An untouched
+  row runs its own `changes_status` and watch, as a section does, and feeds `onStatus`. Expanded, a row lists its
+  changed files; a click opens one as in ledger mode's sections. `overflow` is "N more not shown" in the group (its
+  paths in the title), never a row and never read. No group off a hub or in the folder view.
 - Registry: `TabRoots.ledger: LedgerRoots` (root -> the ledger's repo-relative files there), set by
   `TrailRegistry::set_ledger(tabId, roots)` (each root is the canonical top level of a repository whose edited folder
   passed `check_added(dir, home, false)`), searched by `access()` after the linked and added roots, kept by
@@ -241,11 +267,12 @@ type TrailFile = { text: string; marks: Marks; truncated: boolean };
   without touching the saved state, so clearing it restores the expansion.
 - **Saved state** `Tab.trailTree` / `SavedTab.trailTree` (`setTrailTree(id, map)`; saved in `trailFields` and in the
   non-terminal save; sanitised on load to boolean values): a map node id -> expanded, holding only what the user set.
-  Node ids: `repo\t<root>`, `changes\t<root>`, `opened\t<root>`, `files\t<root>`, `dir\t<root>\t<path>`. A node
+  Node ids: `repo\t<root>`, `changes\t<root>`, `opened\t<root>`, `files\t<root>`, `dir\t<root>\t<path>`, and
+  story HP1's `projects` (the group, open by default) and `project\t<root>` (a row, closed by default). A node
   not in it takes its default: a repository is open when it is the own one or holds, or has held in this view, the
   open file (every one in CT9's ledger list only; a folder with no own repository keeps its linked ones closed);
   Changes and Opened open; Files and folders closed. In the ledger list, files opened in a repository with no node
-  there sit in a top-level "Opened" group (id `opened`).
+  there sit in a top-level "Opened" group (id `opened`). "Collapse all" also closes each Projects row.
 
 ## Open path and Add repository (story CT2)
 

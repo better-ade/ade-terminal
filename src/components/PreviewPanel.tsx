@@ -12,6 +12,7 @@ import { useTabStore } from "../stores/tabStore";
 import type { editor as monacoEditor } from "monaco-editor";
 import PopupDialog from "./ui/PopupDialog";
 import { carriedLive, clearCarriedLive, dockPreview, popOutPreview, registerShownPreview, type Handover } from "../lib/previewPopOut";
+import { revealLabel, revealPath } from "../lib/reveal";
 
 // Monaco is heavy and throws on import under jsdom: keep it out of this
 // module's static graph (and chunk), loaded only when a text file is shown.
@@ -233,6 +234,11 @@ export default function PreviewPanel({ onClose, focusRequest = 0, popOut = false
     useTabStore.getState().addEditorTab(filePath);
     if (popOut) onClose();
   }, [filePath, popOut, onClose]);
+
+  // Story RF2: show the file in the OS file manager (RF1's revealPath, which
+  // only reveals and toasts on failure); the Preview stays as it is.
+  const revealName = revealLabel();
+  const revealFile = () => { void revealPath(filePath); };
 
   // Story PO1: what Dock and Pop out carry over: the file, LIVE, and the line
   // the code file's editor is on.
@@ -473,6 +479,11 @@ export default function PreviewPanel({ onClose, focusRequest = 0, popOut = false
             {badge}
             {liveButton}
             {refreshButton}
+            {filePath && (
+              <button type="button" className="ui-popup__btn" onClick={revealFile} title={revealName}>
+                {revealName}
+              </button>
+            )}
             {opensInTab && (
               <button type="button" className="ui-popup__btn" onClick={openInTab} title="Open in a tab, where it can be edited">
                 Open in a tab
@@ -546,6 +557,25 @@ export default function PreviewPanel({ onClose, focusRequest = 0, popOut = false
         <div style={{ flex: 1 }} />
         {liveButton}
         {refreshButton}
+        {filePath && (
+          <button
+            onClick={revealFile}
+            title={revealName}
+            aria-label={revealName}
+            style={{
+              background: "none",
+              border: "none",
+              color: "var(--text-muted)",
+              cursor: "pointer",
+              padding: "2px",
+              borderRadius: "var(--radius-sm)",
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M1.5 3.5C1.5 2.67 2.17 2 3 2H6.5L8 3.5H13C13.83 3.5 14.5 4.17 14.5 5V12.5C14.5 13.33 13.83 14 13 14H3C2.17 14 1.5 13.33 1.5 12.5V3.5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"/>
+            </svg>
+          </button>
+        )}
         {filePath && (
           <button
             onClick={popOutPreview}
