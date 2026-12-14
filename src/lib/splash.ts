@@ -20,5 +20,7 @@ export function hideSplash(immediately = false): void {
       el.classList.add("splash--out");
       window.setTimeout(() => el.remove(), 350);
     }));
+    // A window that is hidden or covered gets no frames: the splash must not stay over the app.
+    window.setTimeout(() => el.remove(), 1500);
   }, immediately ? 0 : timeLeft(el));
 }

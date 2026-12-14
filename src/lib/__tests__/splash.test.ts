@@ -45,7 +45,8 @@ describe("the splash's animation runs without the main thread (story SP1)", () =
 describe("hideSplash", () => {
   let splash: HTMLElement;
   const out = () => splash.classList.contains("splash--out");
-  const play = (...animations: Animation[]) => { splash.getAnimations = () => animations; };
+  // As in a browser: every animation is on a part of the splash, so only `subtree` lists them.
+  const play = (...animations: Animation[]) => { splash.getAnimations = (options) => (options?.subtree ? animations : []); };
   beforeEach(() => {
     vi.useFakeTimers();
     document.body.innerHTML = '<div id="splash"></div>';
@@ -85,6 +86,15 @@ describe("hideSplash", () => {
     hideSplash(true);
     vi.advanceTimersByTime(50);
     expect(out()).toBe(true);
+  });
+
+  it("goes away in a window that gets no frames, hidden or covered while the app loads", () => {
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    try {
+      hideSplash();
+      vi.advanceTimersByTime(1600);
+      expect(document.getElementById("splash")).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("works where animations cannot be listed, and when called twice", () => {
