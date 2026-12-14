@@ -126,7 +126,9 @@ const expanded = (el: HTMLElement) => el.getAttribute("aria-expanded");
 async function renderApp(tabId = "t1") {
   render(<CodeTrailTab tabId={tabId} folder={APP} />);
   const app = await screen.findByRole("treeitem", { name: "app" });
-  await within(app).findByRole("treeitem", { name: "src/a.ts" });
+  // In Changes: the tab's Opened (kept per tab id) may list the file until the status arrives.
+  const changes = await within(app).findByRole("treeitem", { name: "Changes" });
+  await within(changes).findByRole("treeitem", { name: "src/a.ts" });
   return app;
 }
 
