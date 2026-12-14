@@ -28,11 +28,15 @@ export default function ContextMenu({ x, y, items, onClose, focusFirst = false }
     if (focusFirst) menuRef.current?.querySelector("button")?.focus();
   }, [focusFirst]);
 
+  // One listener for the menu's life: the app's own Escape can redraw the owner
+  // during the press, and a listener swapped for the new onClose would miss it.
+  const close = useRef(onClose);
+  useLayoutEffect(() => { close.current = onClose; });
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close.current(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
 
   return (
     <>

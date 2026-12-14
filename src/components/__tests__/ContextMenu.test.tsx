@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import ContextMenu from "../ContextMenu";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -22,5 +24,32 @@ describe("ContextMenu", () => {
     const { style } = screen.getByRole("menu");
     expect([style.left, style.top]).toEqual(["40px", "60px"]);
     expect(document.activeElement).toBe(document.body);
+  });
+
+  // The app's own Escape (useKeybindings) runs first and moves the focus, so
+  // the strip redraws, with a new onClose, before the menu sees the same press.
+  it("fs2_escape_closes_while_the_owner_redraws: one press closes it", () => {
+    let redraws = 0;
+    function Owner() {
+      const [shown, setShown] = useState(false);
+      const [, redraw] = useState(0);
+      useEffect(() => {
+        const onKey = () => { redraws++; flushSync(() => redraw((n) => n + 1)); };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+      }, []);
+      return (
+        <>
+          <button onClick={() => setShown(true)}>open</button>
+          {shown && <ContextMenu x={0} y={0} items={[{ label: "Close tests", action: () => {} }]} onClose={() => setShown(false)} />}
+        </>
+      );
+    }
+    render(<Owner />);
+    fireEvent.click(screen.getByText("open"));
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(redraws).toBe(1);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });

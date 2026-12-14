@@ -51,6 +51,8 @@ Every sub-terminal has a ×, shown on hover and always on the selected entry: on
 7. `fs2_delete_opens_the_menu`: Delete closes nothing and focuses Close; Escape gives the focus back to the entry.
 8. `fs2_menu_stays_in_the_window` (`ContextMenu.test.tsx`): near the right and bottom edges the menu moves in to fit.
 9. FS1's other tests stay green, its × step now through the menu.
+10. `fs2_escape_closes_while_the_owner_redraws` (`ContextMenu.test.tsx`): one Escape closes the menu even when the app's
+    own Escape handler redraws the strip during the press (issue #222, found while taking the PR's pictures).
 
 ## Context store
 `.ade/context/terminal-open.md`: the strip's mount point, the working mark and how an entry closes. `pane-busy.md` (who
