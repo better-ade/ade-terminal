@@ -12,7 +12,7 @@ hitl: false
 
 # FS1: sub-terminals sit in a vertical strip on the right, with an agent icon
 
-Status: **Draft** (owner, 2026-12-10: "for the focus agents (the ones spawned by the orchestrator agent), put them as a
+Status: **Done** (2026-12-10, PR #210, released in 0.38.0; the gate is in `.ade/session.md`). Asked for (owner, 2026-12-10: "for the focus agents (the ones spawned by the orchestrator agent), put them as a
 vertical strip tab on the right side here and put an animating AGENT ICON"). Risk: **medium** (layout and display
 only; no new IPC, process or permission). Review: the build's quick review on the smaller model. Verification: the
 command in `docs/architecture.md`.

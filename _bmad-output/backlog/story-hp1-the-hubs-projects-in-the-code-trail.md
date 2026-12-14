@@ -12,7 +12,7 @@ hitl: false
 
 # HP1: the Code trail lists the hub's projects
 
-Status: **Draft** (owner, 2026-12-10: "add projects that was touched by this hub here", with a screenshot of the docked
+Status: **Done** (2026-12-10, PR #209, released in 0.38.0; the gate is in `.ade/session.md`). Asked for (owner, 2026-12-10: "add projects that was touched by this hub here", with a screenshot of the docked
 Code trail on a hub tab). Risk: **medium** (front end only; no new root, so the access registry is unchanged; if the
 build needs a new root or command, risk goes to **high** and the owner is asked first). Review: the build's quick review
 on the smaller model. Verification: the command in `docs/architecture.md`.
