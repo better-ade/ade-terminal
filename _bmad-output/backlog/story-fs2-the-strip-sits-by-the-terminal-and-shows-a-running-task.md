@@ -12,7 +12,7 @@ hitl: false
 
 # FS2: the sub-terminal strip sits by the terminal, shows a running task, and closes only from a menu
 
-Status: **Built, not Done** (the reviewer's gate decides). Asked for (owner, 2026-12-14, on a picture of the strip:
+Status: **Done** (2026-12-14, PR #221; the gate is in `.ade/session.md`). Asked for (owner, 2026-12-14, on a picture of the strip:
 "move this to the terminal panel (left of the preview panel)", "add an animation that it's running a task", and "remove
 the sub agent tab close and just have a right click close (defensive)" so that it isn't closed by accident).
 Risk: **medium** (layout and display only, as FS1; no new IPC, process or permission). Verification: the command in
