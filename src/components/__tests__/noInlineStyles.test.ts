@@ -48,7 +48,7 @@ describe("index.html gives style-src no nonce", () => {
     expect(link).toBeLessThan(html.indexOf("</head>"));
     expect(link).toBeLessThan(html.indexOf("<script"));
     const css = read("public/splash.css");
-    for (const rule of ["#splash {", "#splash.splash--out { opacity: 0; }", "@keyframes splash-draw", "@media (prefers-reduced-motion: reduce)"]) {
+    for (const rule of ["#splash {", "#splash.splash--out { opacity: 0; }", "@keyframes splash-turn", "@media (prefers-reduced-motion: reduce)"]) {
       expect(css).toContain(rule);
     }
   });

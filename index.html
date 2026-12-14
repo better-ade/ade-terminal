@@ -10,15 +10,16 @@
   <body>
     <div id="splash" aria-hidden="true">
       <div class="splash-inner">
-        <svg viewBox="0 0 64 64">
-          <rect width="64" height="64" rx="15" fill="#f4f3ee" />
-          <path class="edge" d="M32 9 L51.9 20.5 V43.5 L32 55 L12.1 43.5 V20.5 Z" fill="none" stroke="#111" stroke-width="3.2" stroke-linejoin="round" />
-          <circle class="node" cx="32" cy="9" r="4" fill="#111" />
-          <circle class="node n2" cx="51.9" cy="43.5" r="4" fill="#111" />
-          <circle class="node n3" cx="12.1" cy="43.5" r="4" fill="#ff5a1f" />
-          <path class="caret" d="M22 25 L30 32 L22 39" fill="none" stroke="#111" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" />
-          <rect class="cursor" x="32.5" y="36" width="10" height="4.2" rx="2.1" fill="#ff5a1f" />
-        </svg>
+        <!-- One HTML layer per moving part: see public/splash.css. -->
+        <div class="mark">
+          <div class="tile"></div>
+          <div class="part edge"><svg viewBox="0 0 64 64"><path d="M32 9 L51.9 20.5 V43.5 L32 55 L12.1 43.5 V20.5 Z" fill="none" stroke="#111" stroke-width="3.2" stroke-linejoin="round" /></svg></div>
+          <div class="part node n1"><svg viewBox="0 0 64 64"><circle cx="32" cy="9" r="4" fill="#111" /></svg></div>
+          <div class="part node n2"><svg viewBox="0 0 64 64"><circle cx="51.9" cy="43.5" r="4" fill="#111" /></svg></div>
+          <div class="part node n3"><svg viewBox="0 0 64 64"><circle cx="12.1" cy="43.5" r="4" fill="#ff5a1f" /></svg></div>
+          <div class="part caret"><svg viewBox="0 0 64 64"><path d="M22 25 L30 32 L22 39" fill="none" stroke="#111" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+          <div class="part cursor"><svg viewBox="0 0 64 64"><rect x="32.5" y="36" width="10" height="4.2" rx="2.1" fill="#ff5a1f" /></svg></div>
+        </div>
         <div class="word">ADE</div>
       </div>
     </div>
