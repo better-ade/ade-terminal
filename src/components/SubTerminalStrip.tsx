@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent } from "react";
 import { useTabStore, findAllPanes, OWN_VIEW, type View } from "../stores/tabStore";
 import { usePaneCwd } from "../stores/paneMetaStore";
 import { useAgentStatusStore, mostUrgent, type AgentState } from "../stores/agentStatusStore";
@@ -179,6 +179,26 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
     if (shown) entryRefs.current.get(shown)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [shown]);
 
+  // Story FS3: whether the scroller hides entries above or below, so the
+  // stylesheet fades that edge. Measured on scroll, resize, add and close.
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState({ above: false, below: false });
+  const measureMore = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const above = el.scrollTop > 1;
+    const below = el.scrollHeight - el.scrollTop - el.clientHeight > 1;
+    setMore((m) => (m.above === above && m.below === below ? m : { above, below }));
+  }, []);
+  useEffect(() => {
+    measureMore();
+    const el = scrollerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measureMore);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [viewOrder, measureMore]);
+
   if (!tab || !viewOrder || viewOrder.length < 2 || !shown) return null;
 
   const ownCwd = tabCwd(tab, cwds);
@@ -234,8 +254,10 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
     const view = tab.views[viewId];
     const agent = view ? viewAgentState(view, byPty) : null;
     const typed = own ? undefined : openStatusOf(openStatus, tabId, viewId)?.status;
+    // Story FS3: the own entry leads while an agent runs in it.
+    const lead = own && agent !== null;
     // The label names the view and its state; the tooltip keeps the folder.
-    const spoken = [name, agent && AGENT_WORDS[agent], typed && TYPED_WORDS[typed]].filter(Boolean).join(", ");
+    const spoken = [name, lead && "lead agent", agent && AGENT_WORDS[agent], typed && TYPED_WORDS[typed]].filter(Boolean).join(", ");
     return (
       <div
         key={viewId}
@@ -246,8 +268,9 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
         aria-controls={SUB_TERMINAL_CONTENT_ID}
         aria-label={spoken}
         tabIndex={viewId === rovingId ? 0 : -1}
-        title={title}
+        title={lead ? `${title}\nLead agent` : title}
         data-flash={flash || undefined}
+        data-lead={lead || undefined}
         style={flash ? { animation: "subterm-flash 1.2s ease-out 1" } : undefined}
         onAnimationEnd={() => setFlashing((prev) => { const next = new Set(prev); next.delete(viewId); return next; })}
         onFocus={() => setFocusId(viewId)}
@@ -258,6 +281,7 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
           if (!own) setMenu({ viewId, x: e.clientX, y: e.clientY, byKey: false });
         }}
       >
+        {lead && <span className="subterm-lead" role="img" aria-label="lead agent" />}
         {agentIcon(agent, reducedMotion)}
         <span className="subterm-name">{name}</span>
         {!own && statusMark(typed)}
@@ -280,7 +304,14 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
       >
         {entry(viewOrder[0], label, tooltip(label, ownCwd), true)}
         <div className="subterm-divider" aria-hidden="true" />
-        <div className="subterm-scroller" data-sub-scroller>
+        <div
+          ref={scrollerRef}
+          className="subterm-scroller"
+          data-sub-scroller
+          data-more-above={more.above || undefined}
+          data-more-below={more.below || undefined}
+          onScroll={measureMore}
+        >
           {viewOrder.slice(1).map((id) => {
             const view = tab.views[id];
             if (!view) return null;

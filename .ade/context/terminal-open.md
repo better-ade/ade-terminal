@@ -383,6 +383,20 @@ interface Tab { /* other fields unchanged */ views: Record<string, View>; viewOr
     word (`working`, `waiting for you`, `idle`), then a typed command's
     (`starting`, `command not typed`), comma-separated. Arrow up and down
     (and still left and right), Home and End move the roving focus.
+  - **The lead** (story FS3) is the tab's own entry (the pinned top one)
+    while its view has an agent (the state above is not null); a plain shell
+    on top is not a lead, and a sub-terminal never is. It carries `data-lead`,
+    a crown (`.subterm-lead`, `role="img"`, `aria-label="lead agent"`) in its
+    top-left corner, and a steady amber (`--yellow`) glow behind the mascot
+    that never animates; the working ring still turns over it. Its
+    `aria-label` adds `lead agent` after the name (`api, lead agent,
+    working`) and its tooltip a second line, `Lead agent`.
+  - **The scroller** (`[data-sub-scroller]`, story FS3) sets
+    `data-more-above` and `data-more-below` while entries are hidden past
+    that edge (1 px tolerance), measured on scroll, on resize
+    (`ResizeObserver`) and when `viewOrder` changes; with everything in
+    view neither is set. The stylesheet fades each flagged edge over 24 px
+    through `mask-image` (`--subterm-fade`).
   - `SubTerminalTypedNotice` (same file) is the shown sub-terminal's
     not-typed notice (story 9); App mounts it just above the content area.
   - `SubTerminalAnnouncer`, from the same file, is the window's one

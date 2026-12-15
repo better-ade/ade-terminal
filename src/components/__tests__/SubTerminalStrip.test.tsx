@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useRef } from "react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 // The real useTerminal, with xterm and the backend faked: a terminal's
 // focus() focuses its own textarea, so document.activeElement says which
@@ -59,6 +61,7 @@ import { useTerminal, destroyInstance, stopIdlePolling } from "../../hooks/useTe
 import { useGuardedClose } from "../../hooks/useGuardedClose";
 import ConfirmDialog from "../ConfirmDialog";
 import { useAgentTrackerStore } from "../../stores/agentTrackerStore";
+import { useAgentStatusStore, type AgentState } from "../../stores/agentStatusStore";
 import { useTabStore, ownViewOnly, findAllPanes, shownView, type Tab, type PaneNode } from "../../stores/tabStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { usePaneCwd } from "../../stores/paneMetaStore";
@@ -647,5 +650,89 @@ describe("story 9: the starting spinner and the not-typed mark (T9)", () => {
     render(<SubTerminalAnnouncer />);
     status("a", id, { status: "not-typed", why: "x" });
     expect(live().textContent).toBe("npm: command not typed");
+  });
+});
+
+describe("story FS3: the lead agent", () => {
+  const css = () => readFileSync(resolve(__dirname, "../SubTerminalStrip.css"), "utf8");
+  /** The declarations of the rule with exactly this selector, outside any media query. */
+  const rule = (selector: string) => {
+    const line = css().split("\n").find((l) => l.startsWith(`${selector} {`));
+    if (!line) throw new Error(`no rule for ${selector}`);
+    return line;
+  };
+  const givePty = (viewId: string, ptyId: number) =>
+    act(() => useTabStore.getState().setPtyId(tab("a").views[viewId].activePaneId, ptyId));
+  const agents = (byPty: Record<number, AgentState>) => act(() => useAgentStatusStore.setState({ byPty }));
+  const crown = (entry: HTMLElement) => entry.querySelector<HTMLElement>('[aria-label="lead agent"]');
+  afterEach(() => useAgentStatusStore.setState({ byPty: {} }));
+
+  it("fs3_lead_marked_when_own_has_agent: the own entry with an agent is the lead: a crown, and its label and tooltip say so", () => {
+    addView("a", "tests");
+    givePty("own", 7);
+    agents({ 7: "ready" });
+    render(<SubTerminalStrip tabId="a" />);
+
+    const own = entries()[0];
+    expect(own.hasAttribute("data-lead")).toBe(true);
+    const mark = crown(own)!;
+    expect(mark.getAttribute("role")).toBe("img");
+    expect(mark.parentElement).toBe(own);
+    // In the entry's top-left corner, where a sub-terminal's typed marks sit.
+    expect(css()).toMatch(/\.subterm-entry > \.subterm-lead[^{]*\{ position: absolute; top: 4px; left: 5px; \}/);
+    expect(own.getAttribute("aria-label")).toBe("api, lead agent, idle");
+    expect(own.getAttribute("title")).toBe("api — /code/api\nLead agent");
+    // Working, it is still the lead, and the label says both.
+    agents({ 7: "working" });
+    expect(entries()[0].getAttribute("aria-label")).toBe("api, lead agent, working");
+    expect(within(entries()[0]).getByRole("img", { name: "lead agent" })).toBeTruthy();
+  });
+
+  it("fs3_no_lead_without_agent: a plain shell on top is no lead, and a sub-terminal never is, agent or not", () => {
+    const working = addView("a", "working");
+    addView("a", "plain");
+    givePty("own", 7);
+    givePty(working, 8);
+    agents({ 8: "working" });
+    render(<SubTerminalStrip tabId="a" />);
+
+    /** Whether the entry carries the lead mark, its crown, and "lead agent" in its label and tooltip. */
+    const lead = (e: HTMLElement) =>
+      [e.hasAttribute("data-lead"), crown(e) !== null, /lead agent/i.test(e.getAttribute("aria-label")!), /lead agent/i.test(e.getAttribute("title")!)];
+    const NO = [false, false, false, false];
+    const YES = [true, true, true, true];
+    expect(entries().map(lead)).toEqual([NO, NO, NO]);
+    // An agent starts on top: only the own entry becomes the lead.
+    agents({ 7: "working", 8: "working" });
+    expect(entries().map(lead)).toEqual([YES, NO, NO]);
+    // It ends: the mark goes.
+    agents({ 8: "working" });
+    expect(entries().map(lead)).toEqual([NO, NO, NO]);
+  });
+
+  it("fs3_lead_glow_is_steady: an amber glow that never moves, behind a working ring that still turns", () => {
+    addView("a", "tests");
+    givePty("own", 7);
+    agents({ 7: "working" });
+    render(<SubTerminalStrip tabId="a" />);
+
+    // A working lead shows both: the glowing icon holds the ring, which still turns.
+    const icon = entries()[0].querySelector<HTMLElement>(".subterm-agent")!;
+    expect(icon.classList.contains("subterm-agent--animate")).toBe(true);
+    expect(icon.querySelector('.subterm-agent-mark[data-state="working"]')).not.toBeNull();
+    const glow = rule(".subterm-entry[data-lead] .subterm-agent");
+    expect(glow).toMatch(/box-shadow: [^;]*var\(--yellow\)/);
+    expect(glow).not.toMatch(/--accent/);
+    // Steady, with or without reduced motion: no rule for the lead moves anything or touches the ring.
+    const leadRules = css().split("\n").filter((l) => l.includes("[data-lead]") || l.includes(".subterm-lead"));
+    expect(leadRules.length).toBeGreaterThan(0);
+    for (const l of leadRules) {
+      expect(l).not.toMatch(/animation|transition/);
+      expect(l).not.toMatch(/subterm-agent-mark/);
+    }
+    expect(rule('.subterm-agent-mark[data-state="working"]')).toMatch(/border: 2px solid var\(--accent\)/);
+    expect(rule(".subterm-agent--animate .subterm-agent-mark[data-state=\"working\"]")).toMatch(/animation: subterm-spin/);
+    // The crown is amber too, never the accent.
+    expect(rule(".subterm-lead")).toMatch(/background: var\(--yellow\)/);
   });
 });

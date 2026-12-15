@@ -1,7 +1,11 @@
 /* Stories FS1, FS2: a narrow vertical strip between the terminal and the docked panel; its width is set inline (SUB_TERMINAL_STRIP_WIDTH). */
 .subterm-strip { display: flex; flex-direction: column; align-items: stretch; box-sizing: border-box; padding: 6px 4px; background: var(--bg-primary); border-left: 1px solid var(--border); gap: 2px; user-select: none; overflow: hidden; }
-.subterm-scroller { display: flex; flex-direction: column; align-items: stretch; gap: 2px; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; min-height: 0; flex: 1 1 auto; }
+.subterm-scroller { display: flex; flex-direction: column; align-items: stretch; gap: 2px; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; min-height: 0; flex: 1 1 auto; -webkit-mask-image: var(--subterm-fade, none); mask-image: var(--subterm-fade, none); }
 .subterm-scroller::-webkit-scrollbar { display: none; }
+/* Story FS3: the edge that hides entries fades over 24 px, both edges when both do (the strip sets the flags). */
+.subterm-scroller[data-more-below] { --subterm-fade: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
+.subterm-scroller[data-more-above] { --subterm-fade: linear-gradient(to top, #000 calc(100% - 24px), transparent); }
+.subterm-scroller[data-more-above][data-more-below] { --subterm-fade: linear-gradient(transparent, #000 24px, #000 calc(100% - 24px), transparent); }
 .subterm-divider { height: 1px; margin: 4px 8px; background: var(--border); flex-shrink: 0; }
 .subterm-entry { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 8px 4px 6px; border-radius: var(--radius-sm); color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--text-xs); cursor: pointer; flex-shrink: 0; position: relative; outline: none; }
 .subterm-entry:hover { background: var(--bg-tertiary); }
@@ -9,8 +13,8 @@
 .subterm-entry[aria-selected="true"]::after { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 1px; background: var(--accent); }
 .subterm-entry:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .subterm-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
-/* Story 9's spinner and mark sit in the entry's top-left corner. */
-.subterm-entry > .subterm-spinner, .subterm-entry > .subterm-not-typed { position: absolute; top: 4px; left: 5px; }
+/* Story 9's spinner and mark sit in the entry's top-left corner, as the lead's crown does on the own entry (story FS3). */
+.subterm-entry > .subterm-spinner, .subterm-entry > .subterm-not-typed, .subterm-entry > .subterm-lead { position: absolute; top: 4px; left: 5px; }
 .subterm-spinner { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--text-secondary); border-top-color: transparent; flex-shrink: 0; animation: subterm-spin 0.9s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .subterm-spinner { animation: none; } }
 .subterm-not-typed { color: var(--yellow); font-weight: 700; flex-shrink: 0; line-height: 1; }
@@ -24,6 +28,9 @@
 .subterm-agent--animate .subterm-agent-mark[data-state="working"] { border-color: color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: subterm-spin 0.9s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .subterm-agent--animate svg, .subterm-agent--animate .subterm-agent-mark[data-state="working"] { animation: none; } }
 .subterm-agent-mark[data-state="needsYou"] { background: #f85149; box-shadow: 0 0 0 1.5px var(--bg-primary), 0 0 0 3px color-mix(in srgb, #f85149 30%, transparent); }
+/* Story FS3: the lead, the own entry while an agent runs in it: a steady amber glow behind the mascot (the working ring turns over it) and a crown. */
+.subterm-entry[data-lead] .subterm-agent { border-radius: 50%; background: color-mix(in srgb, var(--yellow) 20%, transparent); box-shadow: 0 0 8px 2px color-mix(in srgb, var(--yellow) 45%, transparent); }
+.subterm-lead { width: 10px; height: 7px; background: var(--yellow); clip-path: polygon(0 100%, 0 15%, 27% 55%, 50% 0, 73% 55%, 100% 15%, 100% 100%); }
 @keyframes subterm-spin { to { transform: rotate(360deg); } }
 @keyframes subterm-flash { from { background-color: var(--accent-subtle); } to { background-color: transparent; } }
 @keyframes subterm-agent-work { 0%, 100% { transform: translateY(0) rotate(0deg); } 25% { transform: translateY(-2px) rotate(-6deg); } 75% { transform: translateY(-2px) rotate(6deg); } }
