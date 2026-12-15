@@ -329,7 +329,8 @@ describe("fs1_keys_and_roles", () => {
     const all = entries();
     expect(all.every((e) => e.getAttribute("role") === "tab")).toBe(true);
     expect(all.map((e) => e.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
-    expect(all.map((e) => e.getAttribute("aria-label"))).toEqual(["api, idle", "tests, working", "dev, waiting for you"]);
+    // The own view has an agent, so it is the lead (story FS3).
+    expect(all.map((e) => e.getAttribute("aria-label"))).toEqual(["api, lead agent, idle", "tests, working", "dev, waiting for you"]);
     expect(all.every((e) => e.getAttribute("aria-controls") === SUB_TERMINAL_CONTENT_ID)).toBe(true);
 
     act(() => all[0].focus());
@@ -401,5 +402,86 @@ describe("fs1_reduced_motion", () => {
     // The stylesheet stops the animation too.
     const css = readFileSync(resolve(__dirname, "../SubTerminalStrip.css"), "utf8");
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{[^}]*\.subterm-agent--animate[^}]*\{ animation: none; \}/);
+  });
+});
+
+describe("story FS3: more above and below", () => {
+  /** The scroller is 200 px tall and each entry 50 px, so four fit. */
+  const size = { client: 200, entry: 50 };
+  let resized: (() => void)[] = [];
+  beforeEach(() => {
+    size.client = 200;
+    resized = [];
+    const scroller = (el: Element) => el.hasAttribute("data-sub-scroller");
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true, get() { return scroller(this) ? size.client : 0; },
+    });
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true, get() { return scroller(this) ? this.children.length * size.entry : 0; },
+    });
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(cb: () => void) { resized.push(cb); }
+      observe() {}
+      disconnect() {}
+    });
+  });
+  afterEach(() => {
+    for (const key of ["clientHeight", "scrollHeight"]) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
+    vi.unstubAllGlobals();
+  });
+  const scroller = () => document.querySelector<HTMLElement>("[data-sub-scroller]")!;
+  /** [more above, more below] */
+  const flags = () => [scroller().hasAttribute("data-more-above"), scroller().hasAttribute("data-more-below")];
+  const scrollTo = (top: number) => { scroller().scrollTop = top; fireEvent.scroll(scroller()); };
+  const css = () => readFileSync(resolve(__dirname, "../SubTerminalStrip.css"), "utf8");
+  const rule = (selector: string) => {
+    const line = css().split("\n").find((l) => l.startsWith(`${selector} {`));
+    if (!line) throw new Error(`no rule for ${selector}`);
+    return line;
+  };
+
+  it("fs3_more_below_and_above: at the top more below, in the middle both, at the bottom more above; a scroll updates them", () => {
+    for (const name of ["one", "two", "three", "four", "five", "six"]) addView("a", name);
+    render(<SubTerminalStrip tabId="a" />);
+
+    // Six entries, 300 px, in 200.
+    expect(flags()).toEqual([false, true]);
+    scrollTo(50);
+    expect(flags()).toEqual([true, true]);
+    scrollTo(100);
+    expect(flags()).toEqual([true, false]);
+    scrollTo(0);
+    expect(flags()).toEqual([false, true]);
+  });
+
+  it("fs3_nothing_fades_when_it_fits: no flag while the entries fit; adding, closing and resizing update them without a scroll", () => {
+    addView("a", "one");
+    addView("a", "two");
+    render(<SubTerminalStrip tabId="a" />);
+    expect(flags()).toEqual([false, false]);
+    addView("a", "three");
+    addView("a", "four");
+    expect(flags()).toEqual([false, false]);
+    // One more than fits.
+    const five = addView("a", "five");
+    expect(flags()).toEqual([false, true]);
+    // Closed, they fit again.
+    act(() => useTabStore.getState().closeView("a", five));
+    expect(flags()).toEqual([false, false]);
+    // A shorter window hides one.
+    size.client = 150;
+    act(() => resized.forEach((cb) => cb()));
+    expect(flags()).toEqual([false, true]);
+  });
+
+  it("fs3_fade_rules: the stylesheet fades the bottom edge for more below, the top for more above, and both for both", () => {
+    const fade = (flags: string) => /--subterm-fade: ([^;]+);/.exec(rule(`.subterm-scroller${flags}`))![1];
+    expect(fade("[data-more-below]")).toBe("linear-gradient(to bottom, #000 calc(100% - 24px), transparent)");
+    expect(fade("[data-more-above]")).toBe("linear-gradient(to top, #000 calc(100% - 24px), transparent)");
+    expect(fade("[data-more-above][data-more-below]")).toBe("linear-gradient(transparent, #000 24px, #000 calc(100% - 24px), transparent)");
+    // The scroller masks with it, the WebKit spelling too, and masks nothing with no flag.
+    const base = rule(".subterm-scroller");
+    expect(base).toContain("-webkit-mask-image: var(--subterm-fade, none);");
+    expect(base).toMatch(/[^-]mask-image: var\(--subterm-fade, none\);/);
   });
 });
