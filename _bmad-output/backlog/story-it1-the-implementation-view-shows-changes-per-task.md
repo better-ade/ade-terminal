@@ -12,7 +12,7 @@ hitl: false
 
 # IT1: the Implementation view shows the code changes per task
 
-Status: **Built** (2026-12-16, on branch `ct-impl-trail`; not Done until the reviewer's gate passes). Approved
+Status: **Done** (2026-12-16). Reviewer's gate green on 6fb3160 (on origin/main 558c8d1): all 8 verification lines exit 0 (tsc clean; npm test 200 files, 1752 tests; src-tauri cargo 596 passed, 3 ignored; relay 266 passed across its suites; mobile tsc + jest 6 passed; ade-hook check clean, test 102 + 9 passed; perf startup JS 883531 of 942581 bytes). All 10 criteria map to named it1_* tests. Built (2026-12-16, on branch `ct-impl-trail`). Approved
 2026-12-16 (the owner: "yes please"). Asked for by the owner on a picture of the Code trail at a hub root, where every
 repository read "no changes": "can we add an implementation trail where it'll show the code changes made per task".
 The owner picked option B on the picker (a task is a story, from its commits) on 2026-12-16 ("pick B"). Risk:
