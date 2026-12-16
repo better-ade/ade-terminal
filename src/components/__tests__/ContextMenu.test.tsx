@@ -10,7 +10,7 @@ describe("ContextMenu", () => {
   const open = (x: number, y: number) =>
     render(<ContextMenu x={x} y={y} items={[{ label: "Close tests", action: () => {} }]} onClose={() => {}} />);
 
-  // Story FS2: with no panel docked the strip is at the window's right edge.
+  // Story FS2: an entry can sit at the window's right edge (on top since FS4, the strip's last tab with no panel docked).
   it("fs2_menu_stays_in_the_window: near the right and bottom edges it moves in to fit", () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 160, height: 40 } as DOMRect);
     open(window.innerWidth - 10, window.innerHeight - 5);

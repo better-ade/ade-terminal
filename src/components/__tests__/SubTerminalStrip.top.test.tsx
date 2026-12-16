@@ -4,10 +4,11 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 /**
- * Story FS1: a tab's views sit in a vertical strip beside the terminal, left
- * of the docked panel (story FS2), and each entry carries the agent mascot,
- * which animates while the view's agent is working. The strip's older behaviour
- * (flash, announcer, notice, closing) is in SubTerminalStrip.test.tsx.
+ * Story FS4: a tab's views sit as tabs across the top of the terminal area,
+ * as before FS1. Each entry carries the agent mascot (story FS1), which
+ * animates while the view's agent is working, its ring (FS2) and the lead's
+ * mark (FS3). The strip's older behaviour (flash, announcer, notice, closing,
+ * the lead) is in SubTerminalStrip.test.tsx.
  */
 
 const h = vi.hoisted(() => ({ cwd: "/p/app" as string | null }));
@@ -106,7 +107,16 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("fs2_strip_left_of_docked_panel", () => {
+const FOLLOWS = Node.DOCUMENT_POSITION_FOLLOWING;
+const stylesheet = () => readFileSync(resolve(__dirname, "../SubTerminalStrip.css"), "utf8");
+/** The declarations of the rule with exactly this selector, outside any media query. */
+const cssRule = (selector: string) => {
+  const line = stylesheet().split("\n").find((l) => l.startsWith(`${selector} {`));
+  if (!line) throw new Error(`no rule for ${selector}`);
+  return line;
+};
+
+describe("fs4_strip_on_top", () => {
   beforeEach(() => {
     __resetTrailResolves();
     useRightPanelStore.setState({ changes: false, preview: false, artifact: false, focusRequest: 0 });
@@ -114,7 +124,7 @@ describe("fs2_strip_left_of_docked_panel", () => {
     useTabStore.setState({ tabs: [], activeTabId: "", closedTabs: [] });
   });
 
-  it("fs2_strip_left_of_docked_panel: with a sub-terminal the strip is a vertical tablist between the terminal and the docked panel, and no strip sits above the terminal", async () => {
+  it("fs4_strip_on_top: with a sub-terminal the strip is a horizontal tablist at the top of the terminal area, and the docked panel comes right after the terminal area", async () => {
     useTabStore.getState().addTab();
     render(<App />);
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
@@ -127,26 +137,33 @@ describe("fs2_strip_left_of_docked_panel", () => {
     addView(tabId, "tests");
 
     const strip = screen.getByRole("tablist", { name: /^Terminals in / });
-    expect(strip.getAttribute("aria-orientation")).toBe("vertical");
-    // In the window's row, right after the terminal area and before the docked panel.
-    const row = strip.parentElement!;
+    expect(strip.getAttribute("aria-orientation")).toBe("horizontal");
+    // In the terminal area's column, first, above the content.
     const content = document.getElementById(SUB_TERMINAL_CONTENT_ID)!;
-    const besideTerminal = (docked: HTMLElement) => {
-      expect(row.contains(docked)).toBe(true);
-      expect(strip.previousElementSibling!.contains(content)).toBe(true);
-      expect(strip.compareDocumentPosition(docked) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    };
-    besideTerminal(panel);
-    // The same with Preview docked in its place.
-    act(() => openExclusive("preview"));
-    besideTerminal(await screen.findByRole("complementary", { name: "Preview" }));
-    // No horizontal strip: the terminal's column holds no tab list, and there is one strip.
-    expect(content.parentElement!.querySelector('[role="tablist"]')).toBeNull();
+    const column = content.parentElement!;
+    const area = column.parentElement!;
+    expect(area.style.minWidth).toBe("320px");
+    expect(strip.parentElement).toBe(column);
+    expect(column.firstElementChild).toBe(strip);
+    expect(strip.compareDocumentPosition(content) & FOLLOWS).toBeTruthy();
     expect(content.contains(strip)).toBe(false);
     expect(document.querySelectorAll(".subterm-strip")).toHaveLength(1);
+    // Nothing sits between the terminal area and the docked panel.
+    expect(area.nextElementSibling).toBe(panel);
+    // The same with Preview docked in its place.
+    act(() => openExclusive("preview"));
+    const preview = await screen.findByRole("complementary", { name: "Preview" });
+    expect(area.nextElementSibling).toBe(preview);
+    // No fixed width; a small fixed height, laid out in a row along the terminal's top edge.
+    expect(strip.style.width).toBe("");
+    const rule = cssRule(".subterm-strip");
+    expect(rule).toMatch(/flex-direction: row;/);
+    expect(Number(/[^-]height: (\d+)px;/.exec(rule)![1])).toBeLessThanOrEqual(40);
+    expect(rule).toMatch(/border-bottom: 1px solid var\(--border\);/);
+    expect(rule).not.toMatch(/border-left/);
   });
 
-  it("fs2_strip_left_of_docked_panel: the not-typed notice stays above the shown terminal, outside the strip", async () => {
+  it("fs4_strip_on_top: the strip comes first, then the not-typed notice, then the shown terminal", async () => {
     useTabStore.getState().addTab();
     render(<App />);
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
@@ -155,11 +172,48 @@ describe("fs2_strip_left_of_docked_panel", () => {
     act(() => { id = useTabStore.getState().addView(tabId, { name: "npm", cwd: null, focus: true })!; });
     act(() => useOpenStatus.setState({ byView: { [`${tabId}/${id}`]: { status: "not-typed", firstWord: "npm", line: "npm run dev", why: "x", paneId: "p" } } }));
 
+    const strip = screen.getByRole("tablist", { name: /^Terminals in / });
     const notice = screen.getByRole("status");
     const content = document.getElementById(SUB_TERMINAL_CONTENT_ID)!;
     expect(notice.parentElement).toBe(content.parentElement);
-    expect(notice.compareDocumentPosition(content) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByRole("tablist", { name: /^Terminals in / }).contains(notice)).toBe(false);
+    expect(strip.parentElement).toBe(content.parentElement);
+    expect(strip.compareDocumentPosition(notice) & FOLLOWS).toBeTruthy();
+    expect(notice.compareDocumentPosition(content) & FOLLOWS).toBeTruthy();
+    expect(strip.contains(notice)).toBe(false);
+  });
+});
+
+describe("fs4_entry_in_one_row", () => {
+  it("fs4_entry_in_one_row: each entry is one row, the mascot then the name; a long name truncates at a maximum width with its full text in the tooltip", () => {
+    const long = "a very long sub-terminal name that never fits one tab";
+    addView("a", "one", "/work/one");
+    addView("a", long, "/work/long");
+    render(<SubTerminalStrip tabId="a" />);
+
+    for (const e of entries()) {
+      const mascot = e.querySelector(".subterm-agent svg.tab-mascot")!;
+      const name = e.querySelector(".subterm-name")!;
+      expect(mascot).not.toBeNull();
+      expect(mascot.compareDocumentPosition(name) & FOLLOWS).toBeTruthy();
+    }
+    // The text is whole; the stylesheet truncates it, and the tooltip carries it.
+    const entry = entries()[2];
+    expect(entry.querySelector(".subterm-name")!.textContent).toBe(long);
+    expect(entry.getAttribute("title")).toBe(`${long} — /work/long`);
+    // One row: the mascot beside the name, not over it.
+    const row = cssRule(".subterm-entry");
+    expect(row).toMatch(/display: flex;/);
+    expect(row).toMatch(/flex-direction: row;/);
+    expect(row).toMatch(/align-items: center;/);
+    const name = cssRule(".subterm-name");
+    expect(name).toMatch(/max-width: \d+px;/);
+    expect(name).toMatch(/overflow: hidden;/);
+    expect(name).toMatch(/text-overflow: ellipsis;/);
+    expect(name).toMatch(/white-space: nowrap;/);
+    // The selected entry's accent bar runs along its bottom edge.
+    const bar = cssRule('.subterm-entry[aria-selected="true"]::after');
+    expect(bar).toMatch(/left: \d+px; right: \d+px; bottom: 0; height: 2px;/);
+    expect(bar).toMatch(/background: var\(--accent\);/);
   });
 });
 
@@ -181,7 +235,7 @@ describe("fs1_order_and_names", () => {
     expect(rule).toMatch(/overflow: hidden/);
     expect(rule).toMatch(/text-overflow: ellipsis/);
     expect(rule).toMatch(/white-space: nowrap/);
-    // The icon sits over the name.
+    // The icon comes before the name.
     const iconEl = icon(entry);
     expect(iconEl.compareDocumentPosition(entry.querySelector(".subterm-name")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(iconEl.querySelector("svg.tab-mascot")).not.toBeNull();
@@ -405,18 +459,83 @@ describe("fs1_reduced_motion", () => {
   });
 });
 
-describe("story FS3: more above and below", () => {
-  /** The scroller is 200 px tall and each entry 50 px, so four fit. */
+
+describe("fs4_keys", () => {
+  it("fs4_keys: in the horizontal strip, arrow right and left move the roving focus, and Home and End go to the ends", () => {
+    addView("a", "one");
+    addView("a", "two");
+    addView("a", "three");
+    render(<SubTerminalStrip tabId="a" />);
+    expect(screen.getByRole("tablist").getAttribute("aria-orientation")).toBe("horizontal");
+
+    act(() => entries()[0].focus());
+    fireEvent.keyDown(entries()[0], { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(entries()[0]);
+    fireEvent.keyDown(entries()[0], { key: "ArrowRight" });
+    expect(document.activeElement).toBe(entries()[1]);
+    fireEvent.keyDown(entries()[1], { key: "ArrowRight" });
+    expect(document.activeElement).toBe(entries()[2]);
+    fireEvent.keyDown(entries()[2], { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(entries()[1]);
+    expect(entries().map((e) => e.getAttribute("tabindex"))).toEqual(["-1", "0", "-1", "-1"]);
+    fireEvent.keyDown(entries()[1], { key: "End" });
+    expect(document.activeElement).toBe(entries()[3]);
+    fireEvent.keyDown(entries()[3], { key: "ArrowRight" });
+    expect(document.activeElement).toBe(entries()[3]);
+    fireEvent.keyDown(entries()[3], { key: "Home" });
+    expect(document.activeElement).toBe(entries()[0]);
+    // Up and down still move it.
+    fireEvent.keyDown(entries()[0], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(entries()[1]);
+    fireEvent.keyDown(entries()[1], { key: "ArrowUp" });
+    expect(document.activeElement).toBe(entries()[0]);
+    // Moving the focus shows nothing.
+    expect(tab("a").shownView).toBe("own");
+  });
+
+  it("fs4_keys: ⌘[ and ⌘] still switch views, and the strip on top follows", async () => {
+    useTabStore.setState({ tabs: [], activeTabId: "", closedTabs: [] });
+    useTabStore.getState().addTab();
+    render(<App />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    const tabId = useTabStore.getState().activeTabId;
+    const one = addView(tabId, "one");
+    const two = addView(tabId, "two");
+    const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+    const press = (key: "[" | "]") => act(() => {
+      fireEvent.keyDown(window, mac
+        ? { key, code: key === "[" ? "BracketLeft" : "BracketRight", metaKey: true }
+        : { key: key === "[" ? "{" : "}", code: key === "[" ? "BracketLeft" : "BracketRight", ctrlKey: true, shiftKey: true });
+    });
+    const strip = () => screen.getByRole("tablist", { name: /^Terminals in / });
+    const selected = () => entries().map((e) => e.getAttribute("aria-selected"));
+
+    expect(strip().getAttribute("aria-orientation")).toBe("horizontal");
+    press("]");
+    expect(tab(tabId).shownView).toBe(one);
+    expect(selected()).toEqual(["false", "true", "false"]);
+    press("]");
+    expect(tab(tabId).shownView).toBe(two);
+    press("[");
+    press("[");
+    expect(tab(tabId).shownView).toBe("own");
+    expect(selected()).toEqual(["true", "false", "false"]);
+    expect(focusActiveTerminal).toHaveBeenCalled();
+  });
+});
+
+describe("story FS4: more left and right", () => {
+  /** The scroller is 200 px wide and each entry 50 px, so four fit. */
   const size = { client: 200, entry: 50 };
   let resized: (() => void)[] = [];
   beforeEach(() => {
     size.client = 200;
     resized = [];
     const scroller = (el: Element) => el.hasAttribute("data-sub-scroller");
-    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
       configurable: true, get() { return scroller(this) ? size.client : 0; },
     });
-    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+    Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
       configurable: true, get() { return scroller(this) ? this.children.length * size.entry : 0; },
     });
     vi.stubGlobal("ResizeObserver", class {
@@ -426,21 +545,15 @@ describe("story FS3: more above and below", () => {
     });
   });
   afterEach(() => {
-    for (const key of ["clientHeight", "scrollHeight"]) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
+    for (const key of ["clientWidth", "scrollWidth"]) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
     vi.unstubAllGlobals();
   });
   const scroller = () => document.querySelector<HTMLElement>("[data-sub-scroller]")!;
-  /** [more above, more below] */
-  const flags = () => [scroller().hasAttribute("data-more-above"), scroller().hasAttribute("data-more-below")];
-  const scrollTo = (top: number) => { scroller().scrollTop = top; fireEvent.scroll(scroller()); };
-  const css = () => readFileSync(resolve(__dirname, "../SubTerminalStrip.css"), "utf8");
-  const rule = (selector: string) => {
-    const line = css().split("\n").find((l) => l.startsWith(`${selector} {`));
-    if (!line) throw new Error(`no rule for ${selector}`);
-    return line;
-  };
+  /** [more left, more right] */
+  const flags = () => [scroller().hasAttribute("data-more-left"), scroller().hasAttribute("data-more-right")];
+  const scrollTo = (left: number) => { scroller().scrollLeft = left; fireEvent.scroll(scroller()); };
 
-  it("fs3_more_below_and_above: at the top more below, in the middle both, at the bottom more above; a scroll updates them", () => {
+  it("fs4_more_left_and_right: at the start more right, in the middle both, at the end more left; a scroll updates them", () => {
     for (const name of ["one", "two", "three", "four", "five", "six"]) addView("a", name);
     render(<SubTerminalStrip tabId="a" />);
 
@@ -452,9 +565,11 @@ describe("story FS3: more above and below", () => {
     expect(flags()).toEqual([true, false]);
     scrollTo(0);
     expect(flags()).toEqual([false, true]);
+    // The vertical flags are gone.
+    expect(scroller().hasAttribute("data-more-above") || scroller().hasAttribute("data-more-below")).toBe(false);
   });
 
-  it("fs3_nothing_fades_when_it_fits: no flag while the entries fit; adding, closing and resizing update them without a scroll", () => {
+  it("fs4_more_left_and_right: no flag while the entries fit; adding, closing and resizing update them without a scroll", () => {
     addView("a", "one");
     addView("a", "two");
     render(<SubTerminalStrip tabId="a" />);
@@ -468,20 +583,26 @@ describe("story FS3: more above and below", () => {
     // Closed, they fit again.
     act(() => useTabStore.getState().closeView("a", five));
     expect(flags()).toEqual([false, false]);
-    // A shorter window hides one.
+    // A narrower window hides one.
     size.client = 150;
     act(() => resized.forEach((cb) => cb()));
     expect(flags()).toEqual([false, true]);
   });
 
-  it("fs3_fade_rules: the stylesheet fades the bottom edge for more below, the top for more above, and both for both", () => {
-    const fade = (flags: string) => /--subterm-fade: ([^;]+);/.exec(rule(`.subterm-scroller${flags}`))![1];
-    expect(fade("[data-more-below]")).toBe("linear-gradient(to bottom, #000 calc(100% - 24px), transparent)");
-    expect(fade("[data-more-above]")).toBe("linear-gradient(to top, #000 calc(100% - 24px), transparent)");
-    expect(fade("[data-more-above][data-more-below]")).toBe("linear-gradient(transparent, #000 24px, #000 calc(100% - 24px), transparent)");
+  it("fs4_fade_rules: the stylesheet fades the right edge for more right, the left for more left, and both for both", () => {
+    const fade = (flags: string) => /--subterm-fade: ([^;]+);/.exec(cssRule(`.subterm-scroller${flags}`))![1];
+    expect(fade("[data-more-right]")).toBe("linear-gradient(to right, #000 calc(100% - 24px), transparent)");
+    expect(fade("[data-more-left]")).toBe("linear-gradient(to left, #000 calc(100% - 24px), transparent)");
+    expect(fade("[data-more-left][data-more-right]")).toBe("linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent)");
     // The scroller masks with it, the WebKit spelling too, and masks nothing with no flag.
-    const base = rule(".subterm-scroller");
+    const base = cssRule(".subterm-scroller");
     expect(base).toContain("-webkit-mask-image: var(--subterm-fade, none);");
     expect(base).toMatch(/[^-]mask-image: var\(--subterm-fade, none\);/);
+    // It scrolls sideways, with no scrollbar.
+    expect(base).toMatch(/overflow-x: auto;/);
+    expect(base).toMatch(/overflow-y: hidden;/);
+    expect(base).toMatch(/scrollbar-width: none;/);
+    // The vertical fades are gone.
+    expect(stylesheet()).not.toMatch(/data-more-(above|below)/);
   });
 });

@@ -406,6 +406,8 @@ export default function App() {
                         <CodeTrailTab key={activeTab.id} tabId={activeTab.id} folder={activeTab.trailFolder} />
                       </Suspense>
                     : <div className="flex flex-col h-full">
+                        {/* Story FS4: the tab's views as tabs across the top of the terminal; shows only while it has a sub-terminal. */}
+                        <SubTerminalStrip key={activeTab.id} tabId={activeTab.id} />
                         {/* The shown sub-terminal's not-typed notice, just above its terminal (story 9). */}
                         <SubTerminalTypedNotice tabId={activeTab.id} />
                         <div
@@ -420,8 +422,6 @@ export default function App() {
                       </div>
           )}
         </div>
-        {/* Stories FS1, FS2: the tab's views, beside its terminal and left of any docked panel; shows only while it has a sub-terminal. */}
-        {activeTab && <SubTerminalStrip key={activeTab.id} tabId={activeTab.id} />}
         {/* The active terminal tab's Code trail, or its empty message (story CT7). */}
         <RightPanelFrame zoomed={zoomedPane} />
         {previewOpen && (

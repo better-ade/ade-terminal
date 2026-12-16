@@ -362,17 +362,20 @@ interface Tab { /* other fields unchanged */ views: Record<string, View>; viewOr
     Callers that show a view also call `focusActiveTerminal()`.
   - `useOwnFolderCwd(activeTab, folderPtyId)` (`src/hooks/useOwnFolderCwd.ts`)
     is App's `activeCwd`; `CWD_POLL_MS` lives there.
-  - `SubTerminalStrip` (`src/components/SubTerminalStrip.tsx`) is a vertical
-    strip beside the terminal (stories FS1, FS2): App mounts it for the active
-    tab right after the terminal area in the window's row, left of the docked
-    panel (Code trail, Preview, Changes, Artifact). It renders only with a
-    sub-terminal, as a `tablist` with `aria-orientation="vertical"` and a
-    fixed width, `SUB_TERMINAL_STRIP_WIDTH` (64 px, flex 0 0: the terminal
-    area gives way, not the panel). Entries: the own view, then `viewOrder`;
-    each is the agent mascot (`AgentMascot`) over a name that truncates, with
-    the tooltip as before. Its entries' `aria-controls` is
-    `SUB_TERMINAL_CONTENT_ID` (`"tab-content"`), the id App gives the content
-    area.
+  - `SubTerminalStrip` (`src/components/SubTerminalStrip.tsx`) is a row of
+    tabs across the top of the terminal area (story FS4, back where it was
+    before FS1): App mounts it for the active terminal tab first in the
+    terminal area's column, then `SubTerminalTypedNotice`, then the content.
+    Nothing sits between the terminal area and the docked panel (Code trail,
+    Preview, Changes, Artifact). It renders only with a sub-terminal, as a
+    `tablist` with `aria-orientation="horizontal"`, a small fixed height and
+    no fixed width (`SUB_TERMINAL_STRIP_WIDTH` is gone). Entries: the own
+    view, pinned at the left, a short divider, then `viewOrder` in the
+    scroller; each is one row, the agent mascot (`AgentMascot`) then a name
+    that truncates at a maximum width, with the tooltip as before. The
+    selected entry's accent bar runs along its bottom edge. Its entries'
+    `aria-controls` is `SUB_TERMINAL_CONTENT_ID` (`"tab-content"`), the id
+    App gives the content area.
   - An entry's agent state is `mostUrgent` of its view's panes in
     `agentStatusStore.byPty` (`agent-events.md`): `working` animates the icon
     (class `subterm-agent--animate`, never under `prefers-reduced-motion:
@@ -381,9 +384,9 @@ interface Tab { /* other fields unchanged */ views: Record<string, View>; viewOr
     mark; `waiting`, `ready` and `finished` are a still icon; no state is a
     still, dim icon. The entry's `aria-label` is its name, then the state
     word (`working`, `waiting for you`, `idle`), then a typed command's
-    (`starting`, `command not typed`), comma-separated. Arrow up and down
-    (and still left and right), Home and End move the roving focus.
-  - **The lead** (story FS3) is the tab's own entry (the pinned top one)
+    (`starting`, `command not typed`), comma-separated. Arrow left and right
+    (and still up and down), Home and End move the roving focus.
+  - **The lead** (story FS3) is the tab's own entry (the pinned first one)
     while its view has an agent (the state above is not null); a plain shell
     on top is not a lead, and a sub-terminal never is. It carries `data-lead`,
     a crown (`.subterm-lead`, `role="img"`, `aria-label="lead agent"`) in its
@@ -391,14 +394,16 @@ interface Tab { /* other fields unchanged */ views: Record<string, View>; viewOr
     that never animates; the working ring still turns over it. Its
     `aria-label` adds `lead agent` after the name (`api, lead agent,
     working`) and its tooltip a second line, `Lead agent`.
-  - **The scroller** (`[data-sub-scroller]`, story FS3) sets
-    `data-more-above` and `data-more-below` while entries are hidden past
-    that edge (1 px tolerance), measured on scroll, on resize
+  - **The scroller** (`[data-sub-scroller]`, stories FS3, FS4) scrolls
+    sideways with no scrollbar and sets `data-more-left` and
+    `data-more-right` while entries are hidden past that edge (1 px
+    tolerance, from `scrollLeft`), measured on scroll, on resize
     (`ResizeObserver`) and when `viewOrder` changes; with everything in
     view neither is set. The stylesheet fades each flagged edge over 24 px
     through `mask-image` (`--subterm-fade`).
   - `SubTerminalTypedNotice` (same file) is the shown sub-terminal's
-    not-typed notice (story 9); App mounts it just above the content area.
+    not-typed notice (story 9); App mounts it between the strip and the
+    content area.
   - `SubTerminalAnnouncer`, from the same file, is the window's one
     `aria-live="polite"` region: it watches the store for views added while not
     shown.
