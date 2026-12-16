@@ -702,11 +702,59 @@ pub(crate) mod tests {
     /// A program named `name` in `dir` that runs `body` with `/bin/sh`.
     #[cfg(unix)]
     pub(crate) fn fake_program(dir: &Path, name: &str, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&path, &format!("#!/bin/sh\n{body}\n"));
         path
+    }
+
+    /// Puts an executable script at `path` without this process ever holding it open for
+    /// writing: tests run in parallel, another test's fork would inherit that open file until it
+    /// execs, and Linux then refuses to run the script ("Text file busy", ETXTBSY). TF2.
+    #[cfg(unix)]
+    pub(crate) fn write_script(path: &Path, text: &str) {
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, text).unwrap();
+        let ok = std::process::Command::new("install").args(["-m", "755"]).arg(&tmp).arg(path).status().unwrap();
+        assert!(ok.success(), "install {}", path.display());
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    /// TF2: a script written by `write_script` runs every time, even while other threads keep
+    /// starting processes (each of their forks would inherit a script this process held open).
+    /// The race is Linux's (CI's runner): there, writing the script in this process failed 13 to 23
+    /// of 300 runs. On macOS each new script's first run takes about 0.2 s, so 5 runs check it there.
+    #[cfg(unix)]
+    #[test]
+    fn tf2_scripts_run_while_others_fork() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = scratch("tf2-busy");
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let forkers: Vec<_> = (0..4)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = std::process::Command::new("true").status();
+                    }
+                })
+            })
+            .collect();
+        let runs = if cfg!(target_os = "linux") { 300 } else { 5 };
+        let mut failed = Vec::new();
+        for i in 0..runs {
+            let path = dir.join(format!("s{i}"));
+            write_script(&path, "#!/bin/sh\nexit 0\n");
+            match std::process::Command::new(&path).status() {
+                Ok(s) if s.success() => {}
+                other => failed.push(format!("{i}: {other:?}")),
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        for f in forkers {
+            f.join().unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(failed.is_empty(), "{} of {runs} scripts did not run: {failed:?}", failed.len());
     }
 
     fn strings(a: &[&str]) -> Vec<String> {
