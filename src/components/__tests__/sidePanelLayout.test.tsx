@@ -106,17 +106,16 @@ describe("side panels with file browser and the Code trail frame open", () => {
 });
 
 /**
- * Stories FS1 and FS2: a tab's views sit in a narrow strip between the
- * terminal area and the docked panel. Its width is fixed, so the terminal area gives
- * way, not the panel: the Code trail keeps its width rules, and the strip
- * fits the default window with the other minimums.
+ * Story FS4: a tab's views sit as tabs across the top of the terminal area,
+ * so the strip takes no width from the window's row: the Code trail keeps its
+ * width rules, and the row's minimums fit the default window without it.
  */
-describe("fs2_docked_panel_layout", () => {
-  it("fs2_docked_panel_layout: with the Code trail docked, the strip is to its left and the panel keeps its width rules", async () => {
+describe("fs4_docked_panel_layout", () => {
+  it("fs4_docked_panel_layout: with the Code trail docked, the strip is on top of the terminal, the panel keeps its width rules and the row fits without the strip", async () => {
     Element.prototype.scrollIntoView = vi.fn();
     const { useTabStore } = await import("../../stores/tabStore");
     const { default: App } = await import("../../App");
-    const { SUB_TERMINAL_STRIP_WIDTH } = await import("../SubTerminalStrip");
+    const strips = await import("../SubTerminalStrip");
     const { TRAIL_FRAME_MIN_WIDTH } = await import("../RightPanelFrame");
     localStorage.clear();
     useTabStore.setState({ tabs: [], activeTabId: "", closedTabs: [] });
@@ -132,22 +131,22 @@ describe("fs2_docked_panel_layout", () => {
     act(() => { useTabStore.getState().addView(tabId, { name: "tests", cwd: null }); });
     const strip = screen.getByRole("tablist", { name: /^Terminals in / });
 
-    // To its left, in the same row, right after the terminal area.
-    expect(strip.parentElement).toBe(frame.parentElement);
-    expect(strip.nextElementSibling).toBe(frame);
-    expect(strip.previousElementSibling!.contains(document.getElementById("tab-content"))).toBe(true);
+    // The terminal area sits right before the frame and holds the strip, above its content.
+    const area = frame.previousElementSibling as HTMLElement;
+    const content = document.getElementById("tab-content")!;
+    expect(area.style.minWidth).toBe(`${terminalMinWidth()}px`);
+    expect(area.contains(content)).toBe(true);
+    expect(area.contains(strip)).toBe(true);
+    expect(strip.compareDocumentPosition(content) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // The panel keeps its width rules.
     expect(rules()).toEqual(before);
     expect(frame.style.flexShrink).toBe("1");
     expect(parseFloat(frame.style.minWidth)).toBe(TRAIL_FRAME_MIN_WIDTH);
-    // The strip: fixed and small; it neither shrinks nor grows.
-    expect(strip.style.width).toBe(`${SUB_TERMINAL_STRIP_WIDTH}px`);
-    expect(strip.style.flexShrink).toBe("0");
-    expect(strip.style.flexGrow).toBe("0");
-    expect(SUB_TERMINAL_STRIP_WIDTH).toBeLessThanOrEqual(72);
-    // The terminal area, the file browser, the frame and the strip fit the default window.
+    // The strip takes no width from the row, and its fixed width is gone.
+    expect(strip.style.width).toBe("");
+    expect("SUB_TERMINAL_STRIP_WIDTH" in strips).toBe(false);
+    // The terminal area, the file browser and the frame fit the default window.
     const { container: fb } = render(<FileBrowser />);
-    expect(terminalMinWidth() + parseFloat(outer(fb).style.minWidth) + TRAIL_FRAME_MIN_WIDTH + SUB_TERMINAL_STRIP_WIDTH)
-      .toBeLessThanOrEqual(DEFAULT_WINDOW);
+    expect(terminalMinWidth() + parseFloat(outer(fb).style.minWidth) + TRAIL_FRAME_MIN_WIDTH).toBeLessThanOrEqual(DEFAULT_WINDOW);
   });
 });

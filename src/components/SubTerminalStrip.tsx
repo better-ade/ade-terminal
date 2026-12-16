@@ -12,12 +12,6 @@ import "./SubTerminalStrip.css";
 
 /** The id of the content area the strip's entries control (App sets it). */
 export const SUB_TERMINAL_CONTENT_ID = "tab-content";
-/**
- * Story FS1: the strip's fixed width in px, between the terminal area and the
- * docked panel (story FS2). The terminal area gives way, not the panel
- * (sidePanelLayout.test sums it).
- */
-export const SUB_TERMINAL_STRIP_WIDTH = 64;
 /** Background adds this close together are announced as one. */
 const MERGE_MS = 1000;
 
@@ -69,7 +63,7 @@ const AGENT_WORDS: Record<AgentState, string> = {
 const TYPED_WORDS = { starting: "starting", "not-typed": "command not typed" } as const;
 
 /**
- * Story FS1: the agent mascot over the entry's name. It animates while the
+ * Story FS1: the agent mascot before the entry's name (in one row, story FS4). It animates while the
  * view's agent is working (never under reduced motion), and is dim with no
  * agent. The mark shows the state without motion: a ring around the mascot
  * while it works (turning when animated, story FS2), a dot when it waits for you.
@@ -112,10 +106,10 @@ const requestCloseView = (tabId: string, viewId: string) =>
 
 /**
  * The views of a terminal tab: its own terminal, pinned first, then each
- * sub-terminal in order, as a vertical strip beside the terminal, left of the
- * docked panel (stories FS1, FS2). Rendered only while the tab has a sub-terminal. Mounted for the tab
- * in sight whether or not it shows, so an entry added in the background
- * while it is mounted flashes once.
+ * sub-terminal in order, as tabs across the top of the terminal area (story
+ * FS4). Rendered only while the tab has a sub-terminal. Mounted for the
+ * terminal tab in sight whether or not it shows, so an entry added in the
+ * background while it is mounted flashes once.
  */
 export default function SubTerminalStrip({ tabId }: { tabId: string }) {
   const tab = useTabStore((s) => s.tabs.find((t) => t.id === tabId));
@@ -179,16 +173,16 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
     if (shown) entryRefs.current.get(shown)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [shown]);
 
-  // Story FS3: whether the scroller hides entries above or below, so the
+  // Stories FS3, FS4: whether the scroller hides entries left or right, so the
   // stylesheet fades that edge. Measured on scroll, resize, add and close.
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const [more, setMore] = useState({ above: false, below: false });
+  const [more, setMore] = useState({ left: false, right: false });
   const measureMore = useCallback(() => {
     const el = scrollerRef.current;
     if (!el) return;
-    const above = el.scrollTop > 1;
-    const below = el.scrollHeight - el.scrollTop - el.clientHeight > 1;
-    setMore((m) => (m.above === above && m.below === below ? m : { above, below }));
+    const left = el.scrollLeft > 1;
+    const right = el.scrollWidth - el.scrollLeft - el.clientWidth > 1;
+    setMore((m) => (m.left === left && m.right === right ? m : { left, right }));
   }, []);
   useEffect(() => {
     measureMore();
@@ -215,7 +209,7 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
   };
   const onKeyDown = (e: KeyboardEvent, viewId: string) => {
     const idx = viewOrder.indexOf(viewId);
-    // A vertical list: up and down move; left and right still do, as on the old strip.
+    // A horizontal list: left and right move; up and down still do, as on the vertical strip (FS1).
     const target =
       e.key === "ArrowDown" || e.key === "ArrowRight" ? viewOrder[idx + 1]
       : e.key === "ArrowUp" || e.key === "ArrowLeft" ? viewOrder[idx - 1]
@@ -297,8 +291,7 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
         className="subterm-strip"
         role="tablist"
         aria-label={`Terminals in ${label}`}
-        aria-orientation="vertical"
-        style={{ width: SUB_TERMINAL_STRIP_WIDTH, flexShrink: 0, flexGrow: 0 }}
+        aria-orientation="horizontal"
         // Focus leaving the strip: the selected entry is the way back in.
         onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusId(null); }}
       >
@@ -308,8 +301,8 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
           ref={scrollerRef}
           className="subterm-scroller"
           data-sub-scroller
-          data-more-above={more.above || undefined}
-          data-more-below={more.below || undefined}
+          data-more-left={more.left || undefined}
+          data-more-right={more.right || undefined}
           onScroll={measureMore}
         >
           {viewOrder.slice(1).map((id) => {
@@ -336,8 +329,8 @@ export default function SubTerminalStrip({ tabId }: { tabId: string }) {
 }
 
 /**
- * The view in sight's not-typed notice (story 9). App mounts it just above
- * the terminal, since the strip sits beside it (stories FS1, FS2).
+ * The view in sight's not-typed notice (story 9). App mounts it between the
+ * strip and the terminal (story FS4).
  */
 export function SubTerminalTypedNotice({ tabId }: { tabId: string }) {
   const tab = useTabStore((s) => s.tabs.find((t) => t.id === tabId));

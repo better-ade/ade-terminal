@@ -624,7 +624,7 @@ describe("story 9: the starting spinner and the not-typed mark (T9)", () => {
   it("the shown sub-terminal's not-typed notice sits above its terminal, outside the tablist", () => {
     const id = addView("a", "npm", null, true);
     status("a", id, { status: "not-typed", why: "the shell exited before the command was typed" });
-    // Story FS1: the strip moved to the right edge; App mounts the notice above the terminal.
+    // App mounts the notice between the strip and the terminal (stories FS1, FS4).
     render(<><SubTerminalTypedNotice tabId="a" /><SubTerminalStrip tabId="a" /></>);
     const notice = screen.getByRole("status");
     expect(notice.textContent).toContain("The command (npm …) wasn't typed: the shell exited before the command was typed.");
