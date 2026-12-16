@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CodeTrailTab from "./CodeTrailTab";
 import PullRequests from "./PullRequests";
 import RecentFiles, { type RecentRepo, type TrailChanges } from "./RecentFiles";
+import TaskTrail from "./TaskTrail";
 import type { Repo } from "../../lib/relatedRepos";
 import { claimKeyboard } from "../../lib/keyboardOwner";
 import { allTabPanes, useTabStore } from "../../stores/tabStore";
@@ -22,10 +23,13 @@ import { allTabPanes, useTabStore } from "../../stores/tabStore";
  * Story RC1: a third view, Recent: the trail's changed files by date, from
  * the statuses it reports (`onChanges`); the trail stays mounted under it too,
  * so its watches run and a file opens in its pop-out (a portal).
+ *
+ * Story IT1: a fourth view, Implementation, after Code trail: the code
+ * changes per task, from the same repositories, statuses and open as Recent.
  */
 const NO_REPOS: Repo[] = [];
 const NO_CHANGES: RecentRepo[] = [];
-const VIEWS = [["trail", "Code trail"], ["prs", "Pull requests"], ["recent", "Recent"]] as const;
+const VIEWS = [["trail", "Code trail"], ["tasks", "Implementation"], ["prs", "Pull requests"], ["recent", "Recent"]] as const;
 const noOpen = () => {};
 
 export default function TrailPanel({ tabId, folder, refused }: { tabId: string; folder?: string; refused?: boolean }) {
@@ -47,7 +51,7 @@ export default function TrailPanel({ tabId, folder, refused }: { tabId: string; 
   const [reported, setReported] = useState<{ tabId: string; repos: Repo[] }>({ tabId, repos: [] });
   const onRepos = useCallback((r: Repo[]) => setReported({ tabId, repos: r }), [tabId]);
   const repos = reported.tabId === tabId ? reported.repos : NO_REPOS;
-  // Story RC1: the same rule for the Recent list's files and open.
+  // Story RC1: the same rule for the Recent list's files and open (and IT1's Implementation view).
   const [changes, setChanges] = useState<{ tabId: string; changes: TrailChanges | null }>({ tabId, changes: null });
   const onChanges = useCallback((c: TrailChanges) => setChanges({ tabId, changes: c }), [tabId]);
   const recent = changes.tabId === tabId ? changes.changes : null;
@@ -70,6 +74,11 @@ export default function TrailPanel({ tabId, folder, refused }: { tabId: string; 
           <div className="ct-panel__view" hidden={view !== "trail"}>
             <CodeTrailTab key={tabId} tabId={tabId} folder={folder} ptyIds={ptyIds} onRepos={onRepos} onChanges={onChanges} />
           </div>
+          {view === "tasks" && (
+            <div className="ct-panel__view">
+              <TaskTrail key={tabId} tabId={tabId} repos={recent?.repos ?? NO_CHANGES} onOpen={recent?.open ?? noOpen} />
+            </div>
+          )}
           {view === "prs" && (
             <div className="ct-panel__view">
               <PullRequests key={tabId} tabId={tabId} repos={repos} />

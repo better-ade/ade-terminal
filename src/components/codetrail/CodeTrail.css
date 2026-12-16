@@ -224,6 +224,24 @@
 .pr-review { margin-bottom: 6px; font-size: 11px; }
 .pr-review__who { color: var(--text-muted); }
 .pr-review__body { margin: 2px 0 0; color: var(--text-secondary); white-space: pre-wrap; }
+/* Story IT1: the Implementation view, the code changes per task. */
+.it-trail { flex: 1; min-height: 0; overflow: auto; padding-bottom: 4px; }
+.it-list { list-style: none; margin: 0; padding: 0; }
+.it-list--nested { padding-left: 14px; }
+.it-note { padding: 6px 12px; }
+.it-task, .it-commit, .it-file { display: flex; width: 100%; padding: 4px 12px; background: none; border: none; text-align: left; cursor: pointer; color: var(--text-primary); }
+.it-task:hover, .it-commit:hover, .it-file:hover { background: var(--bg-hover, rgba(255, 255, 255, 0.04)); }
+.it-task:focus-visible, .it-commit:focus-visible, .it-file:focus-visible { outline: 1px solid var(--accent, #7c8fff); outline-offset: -1px; }
+.it-task { flex-direction: column; gap: 2px; }
+.it-task__head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.it-task__title { flex: 1; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.it-task__meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11px; color: var(--text-muted); }
+.it-badge { flex-shrink: 0; padding: 0 4px; font-family: var(--font-mono); font-size: 10px; color: var(--accent, #7c8fff); border: 1px solid currentColor; border-radius: var(--radius-sm); }
+.it-commit, .it-file { align-items: baseline; gap: 6px; font-size: 12px; }
+.it-sha { flex-shrink: 0; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
+.it-commit__subject, .it-file__path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.it-repo, .it-time, .it-counts { flex-shrink: 0; font-size: 10px; color: var(--text-muted); }
+.it-task__meta .it-counts, .it-task__meta .it-time { font-size: 11px; }
 
 /* Stories CT7, CT13, CT17 and CT19: the docked panel stacks the explorer above the Trace column, at every width (CT17; at
    700 px or less before). The Code trail tab, outside .ct-panel, stays side by side. Last in the file, so it wins over

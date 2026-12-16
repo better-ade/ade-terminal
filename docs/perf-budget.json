@@ -34,6 +34,7 @@
     "src/lib/artifactViewer.ts",
     "src/components/codetrail/",
     "src/lib/codeTrail.ts",
+    "src/lib/taskTrail.ts",
     "src/lib/trailHistory.ts",
     "src/lib/trailLinks.ts",
     "src/lib/linePrompt.ts",
