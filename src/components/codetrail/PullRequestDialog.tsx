@@ -5,22 +5,11 @@ import LineComments from "./LineComments";
 import PromptTray from "./PromptTray";
 import GhNote from "./GhNote";
 import { QUOTE_MAX, type LineComment } from "../../lib/linePrompt";
-import type { Marks } from "../../lib/codeTrail";
-import { asPrError, diffPr, type PrError, parseDiff, repoName, REVIEW_LABEL, viewPr, type FileDiff, type Pr, type PrView } from "../../lib/pullRequests";
+import { asPrError, diffMarks, diffPr, type PrError, parseDiff, repoName, REVIEW_LABEL, viewPr, type FileDiff, type Pr, type PrView } from "../../lib/pullRequests";
 
 const CodeView = lazy(() => import("../viewer/CodeView"));
 
 type Editor = Parameters<NonNullable<Parameters<typeof CodeView>[0]["overlay"]>>[0];
-
-/** The diff's gutter marks: green on added lines, red on removed ones. */
-function diffMarks(text: string): Marks {
-  const marks: Marks = { added: [], changed: [], removedAfter: [], deleted: false };
-  text.split("\n").forEach((l, i) => {
-    if (l.startsWith("+")) marks.added.push([i + 1, i + 1]);
-    else if (l.startsWith("-")) marks.removedAfter.push(i + 1);
-  });
-  return marks;
-}
 
 /** A pending comment, and the shown (diff) lines it was made on, for its gutter mark. */
 type Item = { comment: LineComment; shown: [number, number] };

@@ -61,9 +61,10 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
   `ade-trail-panel-width` (in `PERSISTED_KEYS`), first use 40% of the window, min 280 px, clamped so the terminal keeps
   320 px (`useDragWidth` options `storageKey`, `initialFraction`, `keep`). Under 700 px the trail stacks (a container
   query on `.ct-panel`).
-- **Three views (story PR1; Recent, story RC1):** `TrailPanel` shows Code trail | Pull requests | Recent (`role="tab"`,
-  Code trail first). `CodeTrailTab` stays mounted, hidden, under the other two, so its roots stay registered and its
-  watches run. Pull requests: `.ade/context/pull-requests.md`.
+- **Four views (story PR1; Recent, story RC1; Implementation, story IT1):** `TrailPanel` shows Code trail |
+  Implementation | Pull requests | Recent (`role="tab"`, Code trail first). `CodeTrailTab` stays mounted, hidden, under
+  the other three, so its roots stay registered and its watches run. Pull requests: `.ade/context/pull-requests.md`.
+  Implementation: "Implementation (story IT1)" below.
 - **Recent (story RC1, `src/components/codetrail/RecentFiles.tsx`):** one flat list (`role="listbox"` "Recent files")
   of the trail's changed files. It reads no files and watches nothing of its own: `CodeTrailTab`'s `onChanges` reports
   `{ repos: { root, name, files: ChangedFile[] }[], open }`, the latest `changes_status` of each repository the
@@ -405,3 +406,51 @@ type TrailHistory = { steps: TrailStep[]; at: number };   // at = -1 when empty;
   `SCRATCHPAD_APPEND_EVENT` (`"ade-scratchpad-append"`, `detail: { text }`); the scratchpad appends it after a blank line
   (or alone on an empty draft) and opens. The same is `ScratchpadHandle.append(text)`.
 - A send clears the comments; Clear drops them. `src/lib/linePrompt.ts` is in `docs/perf-budget.json` `mustBeLazy`.
+
+## Implementation (story IT1)
+
+`_bmad-output/backlog/story-it1-the-implementation-view-shows-changes-per-task.md`. The panel's Implementation view
+(`src/components/codetrail/TaskTrail.tsx`, `CommitDialog.tsx`; `src/lib/taskTrail.ts`, in `mustBeLazy`): the code
+changes per task, from the commits of the trail's repositories. Backend: `src-tauri/src/task_trail.rs`. Reads only.
+
+| Command | Args (JS) | Returns |
+|---|---|---|
+| `trail_tasks` | `{ tabId, root }` | `TaskList` `{ commits: TaskCommit[], capped }`: the window's commits, newest first (git's order); `capped` when `COMMITS_MAX` (200) came back |
+| `trail_commit_diff` | `{ tabId, root, sha }` | `CommitDiff` `{ diff, truncated }`: the commit's patch, cut at 2 MiB on a line end (`truncated`) |
+
+- `TaskCommit` `{ sha, when, subject, story, files }`: `when` is the committer time in ms; `story` the id of the
+  subject's first `(story X)` ("story" in any case; the id 1 to 32 of letters, digits, `.`, `-`), or `null`.
+  `files`: `TaskFile` `{ path, oldPath, added, removed, binary }` (`oldPath` a rename's old path, else `null`; a
+  binary file counts 0 and 0).
+- **The root rule:** only a root the tab has in full (`linked` or `added`: its own, the hub's projects, the added ones),
+  `TrailRegistry::full_root`. Anything else, a root it has only through the ledger too, is refused with
+  `"Not a repository of this Code trail: <root>"` before git runs. The view takes that refusal as "no commits" (a
+  repository the trail knows only from the session's edits), not as an error.
+- **The git calls,** only through `git::run`, only `log`, `show`, `rev-parse` (`it1_read_only`):
+  - `git log --no-merges --since=14.days -n 200 --numstat -M -z --no-color --no-ext-diff --no-textconv
+    --no-show-signature --format=%x1e%H%x00%ct%x00%s`. A repository with no commit yet (unborn `HEAD`) lists none.
+  - `trail_commit_diff`: `sha` must be 7 to 40 hex characters (else `"Not a commit: <sha>"`, no git), then
+    `git rev-parse --verify -q <sha>^{commit}` in that root (else `"Not a commit in <root>: <sha>"`), then
+    `git show --format= --patch -M --no-color --no-ext-diff --no-textconv --no-show-signature --src-prefix=a/
+    --dst-prefix=b/ <full sha>`.
+- **The window:** the last 14 days (`TASK_DAYS`), at most 200 commits per repository, merges left out.
+- **The grouping rule** (`groupTasks`, pure): one task per story id (exact id, across repositories), one per commit
+  with no story (its repository and sha). A task's commits are newest first, each with its repository (`root`, `repo`);
+  tasks are ordered by their newest commit; the title is the newest commit's subject; the totals are its files (unique
+  per repository) and the sums of its added and removed lines.
+- **The view:** it gets what Recent gets (`onChanges`: the trail's repositories, their latest statuses, `open`). It asks
+  `trail_tasks` for each repository when it shows, and again on a new status for that repository (a new files list),
+  at most once every `TASKS_REFRESH_MS` (2 s; a later status waits for it).
+  - "Not committed yet" (`role="region"`) comes first while a status has files (deleted ones too, by repository in
+    the status's order); a click opens the file by `open`.
+  - Tasks (`role="list"` "Tasks"): a row (`aria-expanded`) shows the story as a badge, the title, the repositories,
+    "N commits", `+added −removed` and its newest commit's relative time. Expanded: its commits (short sha, subject,
+    time); a commit expanded: its files with `+/−`.
+  - A file opens `CommitDialog` (`PopupDialog`, `PullRequestDialog`'s layout): the header has the short sha, the
+    repository and the time; the commit's files are on the left (`aria-label="Changed files"`, the clicked one
+    `aria-current`); the selected file's diff is on the right (`parseDiff`, `diffMarks` from `src/lib/pullRequests.ts`,
+    the file's own line numbers). A cut patch says "Showing the first 2 MB of this commit". Esc or Close closes it,
+    and focus goes back to the file's row.
+  - Notes: "Can't list <repo>'s commits: <error>" (the others still list); "Showing the last 200 commits of <repo>"
+    when capped; "No commits in the last 14 days" when every repository answered, none failed, and there are no
+    commits and nothing uncommitted.

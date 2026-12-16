@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Marks } from "./codeTrail";
 
 /**
  * Story PR1 (`.ade/context/pull-requests.md`): the open pull requests of the
@@ -123,6 +124,16 @@ export function parseDiff(diff: string): Map<string, FileDiff> {
     files.set(path, { text: body.join("\n"), lines });
   }
   return files;
+}
+
+/** A shown diff's gutter marks: green on added lines, red on removed ones (PR1; IT1's commit dialog too). */
+export function diffMarks(text: string): Marks {
+  const marks: Marks = { added: [], changed: [], removedAfter: [], deleted: false };
+  text.split("\n").forEach((l, i) => {
+    if (l.startsWith("+")) marks.added.push([i + 1, i + 1]);
+    else if (l.startsWith("-")) marks.removedAfter.push(i + 1);
+  });
+  return marks;
 }
 
 /** `2h`, `3d`: how long ago `iso` was. */

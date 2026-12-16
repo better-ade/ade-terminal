@@ -24,6 +24,7 @@ mod source;
 mod state;
 mod subagent;
 mod sync;
+mod task_trail;
 mod terminal_open;
 mod trace;
 // Story 9: the `ade open -- COMMAND` flow end to end, with real PTYs (H1 to H3).
@@ -664,6 +665,8 @@ pub fn run() {
             pull_requests::pr_list,
             pull_requests::pr_view,
             pull_requests::pr_diff,
+            task_trail::trail_tasks,
+            task_trail::trail_commit_diff,
             contracts::contracts_detect,
             contracts::contracts_tools,
             contracts::contracts_exec,

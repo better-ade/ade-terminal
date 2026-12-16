@@ -473,6 +473,15 @@ impl TrailRegistry {
         Ok(self.access(tab_id, root)?.0)
     }
 
+    /// Story IT1: `root` when the tab has it in full (linked or added). A
+    /// root it has only through its ledger is refused, as any other is.
+    pub(crate) fn full_root(&self, tab_id: &str, root: &str) -> Result<PathBuf, String> {
+        match self.access(tab_id, root)? {
+            (path, None) => Ok(path),
+            (_, Some(_)) => Err(format!("Not a repository of this Code trail: {root}")),
+        }
+    }
+
     /// `root` when it is registered for `tab_id`, and what the tab may read
     /// there: None, any file (a linked or added root); else, the root being
     /// the ledger's only, the ledger's files there.
