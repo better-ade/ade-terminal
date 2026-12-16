@@ -374,11 +374,9 @@ mod tests {
     /// A fake `gh`: logs each argument list (one line) to `log`, then runs `body`.
     #[cfg(unix)]
     fn fake_gh(dir: &Path, body: &str) -> (String, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let log = dir.join("gh.log");
         let path = dir.join("gh");
-        std::fs::write(&path, format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", log.display())).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::devtools::tests::write_script(&path, &format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", log.display()));
         (path.to_string_lossy().into_owned(), log)
     }
 

@@ -2010,15 +2010,17 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn missing_helper_asks_with_the_fix() {
-        use std::os::unix::fs::PermissionsExt;
         use std::process::Command;
         let d = std::env::temp_dir().join(format!("ade-guard-cmd-{}", std::process::id()));
         // Quotes, `$`, a backtick and spaces in the folder stay literal.
         let dir = d.join("ok dir $x `y` \"z");
         std::fs::create_dir_all(&dir).unwrap();
         let helper = dir.join("ade-hook");
-        std::fs::write(&helper, "#!/bin/sh\nprintf 'ran:%s' \"$*\"\n").unwrap();
-        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // `install` puts the script in place, so this process never holds it open for writing: a
+        // parallel test's fork would inherit that, and running it fails with "Text file busy" (TF2).
+        let tmp = dir.join("ade-hook.tmp");
+        std::fs::write(&tmp, "#!/bin/sh\nprintf 'ran:%s' \"$*\"\n").unwrap();
+        assert!(Command::new("install").args(["-m", "755"]).arg(&tmp).arg(&helper).status().unwrap().success());
 
         let sh = |cmd: &str, ep: Option<&str>| {
             let mut c = Command::new("/bin/sh");
