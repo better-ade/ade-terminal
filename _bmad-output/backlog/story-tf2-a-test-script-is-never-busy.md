@@ -1,6 +1,6 @@
 # TF2: A script a test writes is never "Text file busy"
 
-- **Status:** approved (the owner, 2026-12-16: "yes please" to writing and building this fix)
+- **Status:** Done (2026-12-16, the reviewer's gate on bb55a1f)
 - **Risk:** low (tests only; nothing in the app changes)
 
 ## Why
