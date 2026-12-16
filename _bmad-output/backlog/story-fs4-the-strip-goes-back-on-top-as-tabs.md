@@ -12,7 +12,7 @@ hitl: false
 
 # FS4: the sub-terminal strip goes back on top, as tabs
 
-Status: **Built** (2026-12-16; not Done until the reviewer runs the gate). Approved by the owner, 2026-12-16, on a
+Status: **Done** (2026-12-16). Reviewer's gate green on cb07f1b: all 8 verification lines exit 0 (tsc clean; npm test 198 files, 1739 tests; src-tauri cargo 591 passed, 3 ignored; relay 9 passed; mobile tsc + jest 6 passed; ade-hook check clean, test 102 + 9 passed; perf startup JS 883531 of 942581 bytes). With the source files reverted to 656f1c6, 9 FS4 tests fail (strip_on_top x2, docked_panel_layout, entry_in_one_row, keys x2, more_left_and_right x2, fade_rules). Built: Approved by the owner, 2026-12-16, on a
 picture of the vertical strip: "let's just put this back as a tab on the top again". Risk: **medium** (layout and
 display only, as FS1 to FS3; no new IPC, process or permission). Review: the build's quick review on the smaller
 model. Verification: the command in `docs/architecture.md`.
