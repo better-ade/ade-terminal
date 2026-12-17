@@ -5,7 +5,9 @@ import { act, render, screen, fireEvent, waitFor, within, cleanup } from "@testi
  * Story IT1: the Code trail panel's Task trail view (named so by story TT1),
  * the code changes per task (a story, from its commits). The backend's `trail_tasks` and
  * `trail_commit_diff` (`src-tauri/src/task_trail.rs`) are mocked here; each
- * describe is one acceptance criterion, named as the story names it.
+ * describe is one acceptance criterion, named as the story names it. Story TT3
+ * made the view list only tasks: IT1's "Not committed yet" and commit dialog
+ * cases went with them, and its `tt3_*` cases are here.
  */
 
 type Handler = (args: Record<string, unknown>) => unknown;
@@ -42,7 +44,7 @@ vi.mock("../../editor/monacoSetup", () => ({}));
 Element.prototype.scrollIntoView = vi.fn();
 
 import { invoke } from "@tauri-apps/api/core";
-import { stub, findMountedEditor, type FakeEditor } from "../../editor/__tests__/monacoStub";
+import { stub } from "../../editor/__tests__/monacoStub";
 import TrailPanel from "../TrailPanel";
 import TaskTrail from "../TaskTrail";
 import type { ChangedFile } from "../../../lib/changes";
@@ -92,10 +94,8 @@ const DIFF = [
 ].join("\n");
 
 const calls = (cmd: string) => vi.mocked(invoke).mock.calls.filter((c) => c[0] === cmd).map((c) => c[1]);
-const lastEditor = (): FakeEditor => stub.editors[stub.editors.length - 1];
-/** The task rows (story TT1: a click opens the review; "Show commits" beside each expands it). */
+/** The task rows (story TT1: a click opens the review). */
 const taskRows = async () => [...(await screen.findByRole("list", { name: "Tasks" })).querySelectorAll<HTMLButtonElement>(".it-task")];
-const showCommits = (row: HTMLElement) => within(row.closest("li") as HTMLElement).getByRole("button", { name: "Show commits" });
 const API = { root: "/code/api", name: "api", files: [] as ChangedFile[] };
 const WEB = { root: "/code/web", name: "web", files: [] as ChangedFile[] };
 
@@ -169,89 +169,81 @@ describe("it1_view_tab", () => {
   });
 });
 
-describe("it1_uncommitted_on_top", () => {
-  it("it1_uncommitted_on_top: \"Not committed yet\" lists the uncommitted files above the tasks; a click opens one as Recent does", async () => {
+describe("tt3_tasks_only", () => {
+  it("tt3_tasks_only: with uncommitted files and tasks, the view shows only the task rows: no \"Not committed yet\", no file path, no .it-file", async () => {
     h.changes = [
       { ...API, files: [changed("src/new.ts", "A", 3, 0), changed("src/a.ts", "M", 1, 2)] },
       { ...WEB, files: [changed("src/gone.ts", "D", 0, 4)] },
     ];
     render(<TrailPanel tabId="a" folder="/code/api" />);
     fireEvent.click(screen.getByRole("tab", { name: "Task trail" }));
-    const top = screen.getByRole("region", { name: "Not committed yet" });
-    const files = within(top).getAllByRole("button");
-    expect(files.map((b) => b.getAttribute("title"))).toEqual(["src/new.ts", "src/a.ts", "src/gone.ts"]);
-    expect(files[0].querySelector(".it-counts")?.textContent).toBe("+3 −0");
-    expect(files[2].textContent).toContain("web");
-    // Above the tasks.
-    const tasks = await screen.findByRole("list", { name: "Tasks" });
-    expect(top.compareDocumentPosition(tasks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(files[1]);
-    expect(h.opened).toEqual([{ root: "/code/api", path: "src/a.ts" }]);
+    await waitFor(async () => expect(await taskRows()).toHaveLength(2));
+    const rows = await taskRows();
+    const view = rows[0].closest(".it-trail") as HTMLElement;
+    expect(screen.queryByRole("region", { name: "Not committed yet" })).toBeNull();
+    expect(view.textContent).not.toContain("Not committed yet");
+    expect(view.querySelector(".it-file")).toBeNull();
+    // No file path: not the uncommitted ones, nor the tasks' own (those are in the review).
+    for (const path of ["src/new.ts", "src/a.ts", "src/gone.ts", "src/b.ts", "src/w.ts", "README.md"]) {
+      expect(view.textContent).not.toContain(path);
+      expect(view.querySelector(`[title="${path}"]`)).toBeNull();
+    }
+    // The task rows are the view's only controls.
+    expect(within(view).getAllByRole("button")).toEqual(rows);
   });
 
-  it("it1_uncommitted_on_top: with nothing uncommitted there is no such section", async () => {
-    render(<TaskTrail tabId="t1" repos={[API]} onOpen={() => {}} />);
-    await taskRows();
-    expect(screen.queryByRole("region", { name: "Not committed yet" })).toBeNull();
+  it("tt3_tasks_only: no row has a \"Show commits\" control or anything aria-expanded; a click on a row opens TaskReview on that task, and Enter does too", async () => {
+    render(<TaskTrail tabId="t1" repos={[API, WEB]} />);
+    await waitFor(async () => expect(await taskRows()).toHaveLength(2));
+    const [fs4, tidy] = await taskRows();
+    const view = fs4.closest(".it-trail") as HTMLElement;
+    expect(within(view).queryByRole("button", { name: "Show commits" })).toBeNull();
+    expect(within(view).queryByTitle("Show commits")).toBeNull();
+    expect(view.querySelector("[aria-expanded]")).toBeNull();
+    const reviewFiles = () =>
+      within(screen.getByRole("listbox", { name: "Task files" })).getAllByRole("option").map((o) => o.querySelector(".tr-file__path")?.textContent);
+
+    // A click: the review of that task, all its files.
+    fireEvent.click(fs4);
+    const review = await screen.findByRole("dialog", { name: /feat: the api side \(story FS4\)/ });
+    expect(reviewFiles()).toEqual(["src/a.ts", "src/b.ts", "src/w.ts"]);
+    fireEvent.keyDown(review, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(fs4);
+
+    // Enter on a focused row: the review of that task.
+    tidy.focus();
+    fireEvent.keyDown(tidy, { key: "Enter" });
+    await screen.findByRole("dialog", { name: /chore: tidy/ });
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(reviewFiles()).toEqual(["README.md"]);
   });
 });
 
-describe("it1_commit_dialog", () => {
-  it("it1_commit_dialog: a task, then a commit, shows its files; a file opens the dialog on its diff; Esc closes it and focus goes back", async () => {
-    render(<TaskTrail tabId="t1" repos={[API]} onOpen={() => {}} />);
-    await waitFor(async () => expect(await taskRows()).toHaveLength(2));
-    const [fs4] = await taskRows();
-    fireEvent.click(showCommits(fs4));
-    expect(showCommits(fs4).getAttribute("aria-expanded")).toBe("true");
-    const commitRow = within(screen.getByRole("list", { name: "Commits of FS4" })).getByRole("button");
-    expect(commitRow.textContent).toContain("a1b2c3d");
-    expect(commitRow.textContent).toContain("feat: the api side (story FS4)");
-    expect(commitRow.textContent).toContain("2h");
-    fireEvent.click(commitRow);
-    const fileList = screen.getByRole("list", { name: "Files of a1b2c3d" });
-    const fileRows = within(fileList).getAllByRole("button");
-    expect(fileRows.map((b) => [b.getAttribute("title"), b.querySelector(".it-counts")?.textContent])).toEqual([
-      ["src/a.ts", "+2 −0"], ["src/b.ts", "+1 −1"],
-    ]);
-
-    fireEvent.click(fileRows[1]);
-    const dialog = await screen.findByRole("dialog", { name: /feat: the api side/ });
-    expect(calls("trail_commit_diff")).toEqual([{ tabId: "t1", root: "/code/api", sha: API_SHA }]);
-    const head = dialog.querySelector(".pr-dialog__head") as HTMLElement;
-    expect(head.textContent).toContain("a1b2c3d");
-    expect(head.textContent).toContain("api");
-    expect(head.textContent).toContain("2h");
-    const files = await within(dialog).findByRole("list", { name: "Changed files" });
-    expect(within(files).getAllByRole("button").map((b) => [b.getAttribute("title"), b.getAttribute("aria-current")])).toEqual([
-      ["src/a.ts", null], ["src/b.ts", "true"],
-    ]);
-    await findMountedEditor();
-    await waitFor(() => expect(lastEditor().getValue()).toBe("@@ -1,1 +1,1 @@\n-b old\n+b new"));
-    expect(within(dialog).queryByText("Showing the first 2 MB of this commit")).toBeNull();
-    // Another file of the commit.
-    fireEvent.click(within(files).getByRole("button", { name: /src\/a\.ts/ }));
-    await waitFor(() => expect(lastEditor().getValue()).toBe("@@ -40,3 +40,4 @@\n keep 40\n+new 41\n+new 42\n keep 42"));
-
-    fireEvent.keyDown(dialog, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(document.activeElement).toBe(fileRows[1]);
-    // It reads only.
-    expect(new Set(vi.mocked(invoke).mock.calls.map((c) => c[0]))).toEqual(new Set(["trail_tasks", "trail_commit_diff"]));
+describe("tt3_empty_note", () => {
+  it("tt3_empty_note: with uncommitted files and no commits, the view says \"No commits in the last 14 days\"", async () => {
+    h.handlers.trail_tasks = async () => ({ commits: [], capped: false });
+    render(<TaskTrail tabId="t1" repos={[
+      { ...API, files: [changed("src/new.ts", "A", 3, 0), changed("src/a.ts", "M", 1, 2)] },
+      { ...WEB, files: [changed("src/gone.ts", "D", 0, 4)] },
+    ]} />);
+    expect(await screen.findByText("No commits in the last 14 days")).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toEqual([]);
   });
+});
 
-  it("it1_commit_dialog: Close closes it too; a cut patch says so", async () => {
-    h.handlers.trail_commit_diff = async () => ({ diff: DIFF, truncated: true });
-    render(<TaskTrail tabId="t1" repos={[API]} onOpen={() => {}} />);
-    await waitFor(async () => expect(await taskRows()).toHaveLength(2));
-    fireEvent.click(showCommits((await taskRows())[0]));
-    fireEvent.click(within(screen.getByRole("list", { name: "Commits of FS4" })).getByRole("button"));
-    const file = within(screen.getByRole("list", { name: "Files of a1b2c3d" })).getAllByRole("button")[0];
-    fireEvent.click(file);
-    const dialog = await screen.findByRole("dialog", { name: /feat: the api side/ });
-    expect(await within(dialog).findByText("Showing the first 2 MB of this commit")).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(document.activeElement).toBe(file);
+describe("tt3_no_commit_dialog", () => {
+  it("tt3_no_commit_dialog: there is no CommitDialog module, and no source imports one", () => {
+    expect(Object.keys(import.meta.glob("/src/**/CommitDialog*"))).toEqual([]);
+    const sources = import.meta.glob<string>(
+      ["/src/**/*.{ts,tsx}", "!**/__tests__/**", "!**/*.test.{ts,tsx}"],
+      { query: "?raw", import: "default", eager: true },
+    );
+    expect(Object.keys(sources)).toContain("/src/components/codetrail/TaskTrail.tsx");
+    const importers = Object.entries(sources)
+      .filter(([, text]) => /(?:from\s*|import\s*\(\s*)["'][^"']*\bCommitDialog(?:\.tsx?)?["']/.test(text))
+      .map(([path]) => path);
+    expect(importers).toEqual([]);
   });
 });
 

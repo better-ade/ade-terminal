@@ -61,10 +61,10 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
   `ade-trail-panel-width` (in `PERSISTED_KEYS`), first use 40% of the window, min 280 px, clamped so the terminal keeps
   320 px (`useDragWidth` options `storageKey`, `initialFraction`, `keep`). Under 700 px the trail stacks (a container
   query on `.ct-panel`).
-- **Four views (story PR1; Recent, story RC1; Task trail, stories IT1 and TT1):** `TrailPanel` shows Code trail |
+- **Four views (story PR1; Recent, story RC1; Task trail, stories IT1, TT1 and TT3):** `TrailPanel` shows Code trail |
   Task trail | Pull requests | Recent (`role="tab"`, Code trail first). `CodeTrailTab` stays mounted, hidden, under
   the other three, so its roots stay registered and its watches run. Pull requests: `.ade/context/pull-requests.md`.
-  Task trail: "Task trail (stories IT1 and TT1)" below.
+  Task trail: "Task trail (stories IT1, TT1 and TT3)" below.
 - **Recent (story RC1, `src/components/codetrail/RecentFiles.tsx`):** one flat list (`role="listbox"` "Recent files")
   of the trail's changed files. It reads no files and watches nothing of its own: `CodeTrailTab`'s `onChanges` reports
   `{ repos: { root, name, files: ChangedFile[] }[], open }`, the latest `changes_status` of each repository the
@@ -407,13 +407,14 @@ type TrailHistory = { steps: TrailStep[]; at: number };   // at = -1 when empty;
   (or alone on an empty draft) and opens. The same is `ScratchpadHandle.append(text)`.
 - A send clears the comments; Clear drops them. `src/lib/linePrompt.ts` is in `docs/perf-budget.json` `mustBeLazy`.
 
-## Task trail (stories IT1 and TT1)
+## Task trail (stories IT1, TT1 and TT3)
 
-`_bmad-output/backlog/story-it1-the-implementation-view-shows-changes-per-task.md` and
-`_bmad-output/backlog/story-tt1-the-task-trail-opens-a-review-of-a-tasks-files.md`. The panel's Task trail view (IT1
-called it Implementation; TT1 renamed it) (`src/components/codetrail/TaskTrail.tsx`, `CommitDialog.tsx`,
-`TaskReview.tsx`; `src/lib/taskTrail.ts`, in `mustBeLazy`): the code changes per task, from the commits of the trail's
-repositories. Backend: `src-tauri/src/task_trail.rs`. Reads only; TT1 adds no command.
+`_bmad-output/backlog/story-it1-the-implementation-view-shows-changes-per-task.md`,
+`_bmad-output/backlog/story-tt1-the-task-trail-opens-a-review-of-a-tasks-files.md` and
+`_bmad-output/backlog/story-tt3-the-task-trail-lists-only-tasks.md`. The panel's Task trail view (IT1 called it
+Implementation; TT1 renamed it) (`src/components/codetrail/TaskTrail.tsx`, `TaskReview.tsx`; `src/lib/taskTrail.ts`,
+in `mustBeLazy`): the code changes per task, from the commits of the trail's repositories. Backend:
+`src-tauri/src/task_trail.rs`. Reads only; TT1 and TT3 add no command.
 
 | Command | Args (JS) | Returns |
 |---|---|---|
@@ -440,24 +441,18 @@ repositories. Backend: `src-tauri/src/task_trail.rs`. Reads only; TT1 adds no co
   with no story (its repository and sha). A task's commits are newest first, each with its repository (`root`, `repo`);
   tasks are ordered by their newest commit; the title is the newest commit's subject; the totals are its files (unique
   per repository) and the sums of its added and removed lines.
-- **The view:** it gets what Recent gets (`onChanges`: the trail's repositories, their latest statuses, `open`). It asks
+- **The view:** it gets the trail's repositories and their latest statuses, as Recent does (`onChanges`). It asks
   `trail_tasks` for each repository when it shows, and again on a new status for that repository (a new files list),
   at most once every `TASKS_REFRESH_MS` (2 s; a later status waits for it).
-  - "Not committed yet" (`role="region"`) comes first while a status has files (deleted ones too, by repository in
-    the status's order); a click opens the file by `open`.
-  - Tasks (`role="list"` "Tasks"): a row (`.it-task`) shows the story as a badge, the title, the repositories,
-    "N commits", `+added −removed` and its newest commit's relative time. A click (or Enter) on it opens `TaskReview`
-    (TT1, below). Beside it, "Show commits" (`aria-expanded`) expands it: its commits (short sha, subject, time); a
-    commit expanded: its files with `+/−`.
-  - A file opens `CommitDialog` (`PopupDialog`, `PullRequestDialog`'s layout): the header has the short sha, the
-    repository and the time; the commit's files are on the left (`aria-label="Changed files"`, the clicked one
-    `aria-current`); the selected file's diff is on the right (`parseDiff`, `diffMarks` from `src/lib/pullRequests.ts`,
-    the file's own line numbers). A cut patch says "Showing the first 2 MB of this commit". Esc or Close closes it,
-    and focus goes back to the file's row.
+  - **It lists only tasks (story TT3):** no file, no commit and nothing that expands. Uncommitted files are in the
+    Code trail and Recent; a task's commits show in its review, each part under its commit's short sha and subject.
+  - Tasks (`role="list"` "Tasks"): a row (`.it-task`, a button) shows the story as a badge, the title, the
+    repositories, "N commits", `+added −removed` and its newest commit's relative time. A click or Enter on it opens
+    `TaskReview` (TT1, below).
   - Notes: "Can't list <repo>'s commits: <error>" (the others still list); "Showing the last 200 commits of <repo>"
     when capped; "No commits in the last 14 days" when every repository answered, none failed, and there are no
-    commits and nothing uncommitted.
-- **The review (story TT1, `TaskReview`, lazy; `PopupDialog`, `CommitDialog`'s layout; reads only).**
+    tasks, whether or not files are uncommitted.
+- **The review (story TT1, `TaskReview`, lazy; `PopupDialog`, `PullRequestDialog`'s layout; reads only).**
   - `taskFiles(task)` (pure): each file the task touched, once per repository and path, as `TaskFileIn` `{ root, repo,
     path, oldPath, added, removed, binary, commits: { commit, path, binary }[] }`. Lines are summed; `binary` if any
     commit saw it as binary; `commits` oldest first, each with the path the file had in it. A file renamed within the
