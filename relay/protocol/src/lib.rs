@@ -14,6 +14,7 @@ mod enc;
 mod labels;
 mod names;
 mod noise;
+mod pairing;
 mod qr;
 mod routed;
 mod sas;
@@ -29,6 +30,7 @@ pub use noise::{
     noise_prologue, read_hs1, FrameError, HandshakeError, Hs1Read, Initiator, Opened, Session,
     StaticKeypair, HS1_LEN, HS2_LEN, MAX_COUNTER, MAX_PLAINTEXT, NONCE_CEILING, SESSION_ID_LEN,
 };
+pub use pairing::{commit_hash, Reason, RecordFields, Sealed, SlotState};
 pub use qr::{build_pair_code, parse_pair_code, PairCode, PairCodeError};
 pub use routed::{Routed, RoutedKind};
 pub use sas::{sas_code, SasInputs};
@@ -128,10 +130,77 @@ pub enum Control {
     /// Mac → relay → phone (story 7b, ADR 0005): ask for a new handshake. `peer` is the
     /// recipient when sent, and the sender when the relay delivers it.
     Rehandshake { peer: DeviceKey },
+    // Pairing (story 5a): "Pairing: commit, then reveal" in the spec.
+    /// Mac → relay: open a slot, ending the Mac's previous one.
+    SlotOpen {},
+    /// Relay → Mac: the new slot, with the seconds it has left.
+    Slot { slot: Bytes<16>, ttl_s: u64 },
+    /// Phone → relay → Mac, step 4. The relay adds `ttl_s` when it delivers it.
+    PairCommit {
+        slot: Bytes<16>,
+        sealed: Sealed,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ttl_s: Option<u64>,
+    },
+    /// Mac → relay → phone, step 5. The relay adds `ttl_s` when it delivers it.
+    PairNonce {
+        slot: Bytes<16>,
+        sealed: Sealed,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ttl_s: Option<u64>,
+    },
+    /// Phone → relay → Mac, step 6.
+    PairReveal { slot: Bytes<16>, sealed: Sealed },
+    /// Mac → relay, step 8: the record fields (`slot` among them), `sig_m` and `sig_p`.
+    PairConfirm {
+        /// Boxed, so a `Control` stays small.
+        #[serde(flatten)]
+        record: Box<RecordFields>,
+        sig_m: Bytes<64>,
+        sig_p: Bytes<64>,
+    },
+    /// Mac → relay: the user declined. Always answered with `pair_state`.
+    PairDecline { slot: Bytes<16> },
+    /// Relay → phone: a stored pair, re-sent at each login until acked.
+    Paired {
+        /// Boxed, so a `Control` stays small.
+        #[serde(flatten)]
+        record: Box<RecordFields>,
+        sig_m: Bytes<64>,
+        pair_id: PairId,
+    },
+    /// Phone → relay: the phone accepted the pair.
+    PairedAck { pair_id: PairId },
+    /// Relay → Mac: the pair is stored.
+    PairConfirmed { pair_id: PairId },
+    /// Relay → phone: the Mac declined.
+    PairDeclined { slot: Bytes<16> },
+    /// Mac or phone → relay: end the attempt. Always answered with `pair_state`.
+    PairAbort { slot: Bytes<16> },
+    /// Mac or phone → relay: ask. Answered with `pair_state`.
+    PairStatus { slot: Bytes<16> },
+    /// Relay → asker. `reason` only with `ended`.
+    PairState {
+        slot: Bytes<16>,
+        state: SlotState,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<Reason>,
+    },
+    /// Relay → a party: the slot ended without that party asking.
+    PairEnded { slot: Bytes<16>, reason: Reason },
+    /// Relay → sender: a commit, nonce, reveal or confirm was not taken.
+    PairRefused { slot: Bytes<16>, reason: Reason },
+    /// Relay → Mac and phone: a new pair replaced the old one (pairing again).
+    PairReplaced {
+        old_pair_id: PairId,
+        pair_id: PairId,
+    },
+    /// Either device → relay, and relay → the other device: the pair is gone.
+    Unpair { pair_id: PairId },
 }
 
 /// Every `t` in `Control`, so an unknown one can be told apart from a malformed one.
-const KNOWN_TYPES: [&str; 7] = [
+const KNOWN_TYPES: [&str; 25] = [
     "challenge",
     "login",
     "welcome",
@@ -139,6 +208,24 @@ const KNOWN_TYPES: [&str; 7] = [
     "rate_limited",
     "control_limited",
     "rehandshake",
+    "slot_open",
+    "slot",
+    "pair_commit",
+    "pair_nonce",
+    "pair_reveal",
+    "pair_confirm",
+    "pair_decline",
+    "paired",
+    "paired_ack",
+    "pair_confirmed",
+    "pair_declined",
+    "pair_abort",
+    "pair_status",
+    "pair_state",
+    "pair_ended",
+    "pair_refused",
+    "pair_replaced",
+    "unpair",
 ];
 
 /// What the relay reads of a control message before it acts on it (story 7b): `t`, and
@@ -408,6 +495,7 @@ mod tests {
                 peer: Bytes([0; 32]),
             },
         ];
+        let all: Vec<Control> = all.into_iter().chain(pairing_examples()).collect();
         assert_eq!(all.len(), KNOWN_TYPES.len());
         for (msg, t) in all.iter().zip(KNOWN_TYPES) {
             assert!(msg.to_json().contains(&format!("\"t\":\"{t}\"")), "{t}");
@@ -546,6 +634,224 @@ mod tests {
         ] {
             assert_eq!(ControlHead::read(text), None, "{text:?}");
         }
+    }
+
+    fn record() -> RecordFields {
+        RecordFields {
+            mac_id: Bytes([2; 32]),
+            mac_static: Bytes([3; 32]),
+            phone_id: Bytes([4; 32]),
+            phone_static: Bytes([5; 32]),
+            slot: Bytes([1; 16]),
+            paired_at: 1_767_225_600_000,
+        }
+    }
+
+    /// One of each pairing message (story 5a), in `KNOWN_TYPES` order.
+    fn pairing_examples() -> Vec<Control> {
+        let slot = Bytes([1; 16]);
+        let sealed = Sealed(vec![9; 57]);
+        vec![
+            Control::SlotOpen {},
+            Control::Slot { slot, ttl_s: 300 },
+            Control::PairCommit {
+                slot,
+                sealed: sealed.clone(),
+                ttl_s: Some(300),
+            },
+            Control::PairNonce {
+                slot,
+                sealed: sealed.clone(),
+                ttl_s: None,
+            },
+            Control::PairReveal { slot, sealed },
+            Control::PairConfirm {
+                record: Box::new(record()),
+                sig_m: Bytes([6; 64]),
+                sig_p: Bytes([7; 64]),
+            },
+            Control::PairDecline { slot },
+            Control::Paired {
+                record: Box::new(record()),
+                sig_m: Bytes([6; 64]),
+                pair_id: Bytes([8; 16]),
+            },
+            Control::PairedAck {
+                pair_id: Bytes([8; 16]),
+            },
+            Control::PairConfirmed {
+                pair_id: Bytes([8; 16]),
+            },
+            Control::PairDeclined { slot },
+            Control::PairAbort { slot },
+            Control::PairStatus { slot },
+            Control::PairState {
+                slot,
+                state: SlotState::Ended,
+                reason: Some(Reason::Disconnected),
+            },
+            Control::PairEnded {
+                slot,
+                reason: Reason::Expired,
+            },
+            Control::PairRefused {
+                slot,
+                reason: Reason::Taken,
+            },
+            Control::PairReplaced {
+                old_pair_id: Bytes([10; 16]),
+                pair_id: Bytes([8; 16]),
+            },
+            Control::Unpair {
+                pair_id: Bytes([8; 16]),
+            },
+        ]
+    }
+
+    #[test]
+    fn pairing_messages_round_trip_with_their_wire_names() {
+        for msg in pairing_examples() {
+            round_trip(msg);
+        }
+        assert_eq!(
+            Control::SlotOpen {}.to_json(),
+            "{\"v\":1,\"t\":\"slot_open\"}"
+        );
+        // `ttl_s` is only in a delivered commit or nonce, and `reason` only with `ended`.
+        let sent = Control::PairCommit {
+            slot: Bytes([1; 16]),
+            sealed: Sealed(vec![0xfb, 0xff]),
+            ttl_s: None,
+        };
+        assert_eq!(
+            sent.to_json(),
+            format!(
+                "{{\"v\":1,\"t\":\"pair_commit\",\"slot\":\"{}\",\"sealed\":\"-_8\"}}",
+                b64(&[1; 16])
+            )
+        );
+        let open = Control::PairState {
+            slot: Bytes([1; 16]),
+            state: SlotState::Open,
+            reason: None,
+        };
+        assert!(!open.to_json().contains("reason"));
+        assert!(open.to_json().contains("\"state\":\"open\""));
+        round_trip(open);
+        // The record fields sit at the top level, `slot` once.
+        let text = pairing_examples()[5].to_json();
+        for field in [
+            "\"t\":\"pair_confirm\"",
+            "\"mac_id\"",
+            "\"mac_static\"",
+            "\"phone_id\"",
+            "\"phone_static\"",
+            "\"paired_at\":1767225600000",
+            "\"sig_m\"",
+            "\"sig_p\"",
+        ] {
+            assert!(text.contains(field), "{field} in {text}");
+        }
+        assert_eq!(text.matches("\"slot\"").count(), 1, "{text}");
+        // An empty seal is valid on the wire; a padded one isn't.
+        round_trip(Control::PairReveal {
+            slot: Bytes([1; 16]),
+            sealed: Sealed(vec![]),
+        });
+        let padded = format!(
+            "{{\"v\":1,\"t\":\"pair_reveal\",\"slot\":\"{}\",\"sealed\":\"AA==\"}}",
+            b64(&[1; 16])
+        );
+        assert!(matches!(
+            Control::from_json(&padded),
+            Err(DecodeError::Malformed(_))
+        ));
+        // Every reason has its wire name.
+        for (reason, name) in [
+            (Reason::Unknown, "unknown"),
+            (Reason::Expired, "expired"),
+            (Reason::Taken, "taken"),
+            (Reason::Cancelled, "cancelled"),
+            (Reason::Declined, "declined"),
+            (Reason::Disconnected, "disconnected"),
+            (Reason::Unpaired, "unpaired"),
+        ] {
+            let text = Control::PairEnded {
+                slot: Bytes([1; 16]),
+                reason,
+            }
+            .to_json();
+            assert!(text.contains(&format!("\"reason\":\"{name}\"")), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_record_and_its_pair_id_are_rebuilt_from_the_fields() {
+        let r = record();
+        let want = enc(
+            PAIR_RECORD_LABEL,
+            &[
+                &[2; 32],
+                &[3; 32],
+                &[4; 32],
+                &[5; 32],
+                &[1; 16],
+                &1_767_225_600_000u64.to_be_bytes(),
+            ],
+        );
+        assert_eq!(r.record(), want);
+        use sha2::Digest;
+        let digest = sha2::Sha256::digest(&want);
+        assert_eq!(r.pair_id().0[..], digest[..16]);
+        let mut later = r;
+        later.paired_at += 1;
+        assert_ne!(later.pair_id(), r.pair_id());
+    }
+
+    #[test]
+    fn sig_m_and_sig_p_sign_their_own_fields() {
+        let mac = ed25519_dalek::SigningKey::from_bytes(&[11; 32]);
+        let phone = ed25519_dalek::SigningKey::from_bytes(&[12; 32]);
+        let mut r = record();
+        r.mac_id = Bytes(mac.verifying_key().to_bytes());
+        r.phone_id = Bytes(phone.verifying_key().to_bytes());
+        let sig_m = r.sign_m(&mac);
+        let sig_p = r.sign_p(&phone);
+        assert!(r.verify_m(&sig_m));
+        assert!(r.verify_p(&sig_p));
+        assert!(!r.verify_m(&sig_p));
+        assert!(!r.verify_p(&sig_m));
+        // sig_M covers paired_at; sig_P doesn't, since the phone signs before it exists.
+        let mut later = r;
+        later.paired_at += 1;
+        assert!(!later.verify_m(&sig_m));
+        assert!(later.verify_p(&sig_p));
+        assert_eq!(
+            sig_p.0,
+            sign(
+                &phone,
+                PAIR_PHONE_SIG_LABEL,
+                &[
+                    &r.slot.0,
+                    &r.mac_id.0,
+                    &r.mac_static.0,
+                    &r.phone_id.0,
+                    &r.phone_static.0
+                ]
+            )
+        );
+    }
+
+    #[test]
+    fn the_commit_hash_is_over_the_raw_name_bytes() {
+        let h = commit_hash(&[1; 32], &[2; 32], b"Pixel \xff", &[3; 32]);
+        use sha2::Digest;
+        let want = sha2::Sha256::digest(enc(
+            PAIR_COMMIT_HASH_LABEL,
+            &[&[1; 32], &[2; 32], b"Pixel \xff", &[3; 32]],
+        ));
+        assert_eq!(h[..], want[..]);
+        assert_ne!(h, commit_hash(&[1; 32], &[2; 32], b"Pixel ", &[3; 32]));
     }
 
     #[test]

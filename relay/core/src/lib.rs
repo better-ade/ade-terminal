@@ -8,10 +8,15 @@
 //! error is exported as `SessionStoreError`, since `StoreError` is 7a's.
 //!
 //! Story 7b: the limiters (`limits`) and the `ControlHandler` seam (`control`).
+//!
+//! Story 5a: pairing (`pairing`), the relay's side as a `ControlHandler` and the Mac's.
 
 pub mod clock;
 pub mod control;
 pub mod limits;
+#[cfg(test)]
+mod memory_store;
+pub mod pairing;
 mod session;
 pub mod store;
 
@@ -20,6 +25,10 @@ pub use control::{ControlHandler, ControlOutcome, IgnoreControl};
 pub use limits::{
     ip_key, ControlLimiter, FrameLimiter, HourWindow, KeyedLimits, Limiter, Limits, NewKeyLimiter,
     SlotLimiter, TokenBucket,
+};
+pub use pairing::{
+    MacPair, MacPairBook, MacPairEvent, MacPairOut, MacPairState, MacPairStore, MacPairing,
+    MemoryMacPairStore, PendingPair, Rejection, RelayPairing,
 };
 pub use session::{
     next_counter_value, Hs1Counters, LastSent, MacAction, MacSessions, MemoryHs1Counters,
