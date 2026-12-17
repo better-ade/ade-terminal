@@ -49,6 +49,8 @@ Every method returns `Result<_, StoreError>`. `StoreError` is `RoleConflict` or
 | `insert_pair(&PairRecord)` | `()`. Both devices must exist (foreign keys) |
 | `pair(pair_id)` | `Option<PairRecord>` |
 | `set_acked(pair_id)` / `delete_pair(pair_id)` | `bool`, false if no such pair |
+| `pair_records_of(id)` | `Vec<PairRecord>`: every pair naming `id`, as Mac or phone, oldest first (story 5a; `pair_records_of_lists_every_pair_naming_the_key_oldest_first`) |
+| `ack_pair(pair_id)` | `Option<Vec<PairId>>`: marks the pair acked and, in the same transaction, deletes every other acked pair between the same Mac and phone keys, returning their ids; `None` if no such pair. Unacked pairs are left alone (story 5a, "Pairing again"; `ack_pair_keeps_one_acked_pair_per_mac_and_phone`) |
 | `put_push_token(phone, token, env, now)` | `()`. One token per phone: replaces |
 | `cleanup(now, cutoff, online)` | `CleanupCounts` (below) |
 | `counts()` | `StoreCounts{devices, pairs, pairs_acked, push_tokens}` |
@@ -113,5 +115,5 @@ relay that has shut down holds no reference to the store. `SqliteStore` is one
 fails; the rest work) and `hold_nth(method, n) -> Held` (the nth call runs on the store,
 keeps its result, signals `Held::started()`, and returns it only on `Held::release()`;
 dropping `Held` releases it);
-`until(what, cond)` polls up to 5 s. Method names are the `Store` method names (`METHODS`).
+`until(what, cond)` polls up to 5 s. Story 5a added `pair_records_of` and `ack_pair` to `METHODS`. Method names are the `Store` method names (`METHODS`).
 `CaptureLog` is a `LogSink` that keeps every rendered line.

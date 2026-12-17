@@ -17,6 +17,3 @@
 - source_plan: `_bmad-output/initiative-phone-remote/epic-phone-watch/story-relay-limits-routing-and-replacement-plan.md`
   summary: No per-key login limit: a key that can log in may reconnect without limit, and each login costs two steps in the peer task (ADR 0006). Owner deferred it on 2026-10-16; revisit with real traffic on Fly (story 11 or later).
   evidence: ADR 0006 review. The same load already fell on the store lock before ADR 0006; the per-IP new-key limit covers unknown keys only.
-- source_plan: `_bmad-output/initiative-phone-remote/epic-phone-watch/story-relay-limits-routing-and-replacement-plan.md`
-  summary: For story 5a: only a current connection's leave ends a Mac's pairing slot. A leave from a replaced connection (`on_leave` with `current: false`) must not end a slot the new connection opened. Owner decision, 2026-10-16.
-  evidence: ADR 0006 review; `on_leave` takes `current: bool` in 7b's plan.

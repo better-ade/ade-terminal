@@ -36,7 +36,7 @@ use axum::Router;
 use relay_core::{
     admit, cleanup_cutoff, verify_login, Admit, Challenge, CleanupCounts, Clock, ConnId,
     ControlHandler, ControlLimiter, FrameLimiter, Identity, IgnoreControl, Limits, LoginError,
-    NewKeyLimiter, Outbound, Presence, Store, StoreError, SystemClock,
+    NewKeyLimiter, Outbound, Presence, RelayPairing, Store, StoreError, SystemClock,
 };
 use relay_protocol::{Control, ControlHead, DeviceKey, Routed};
 use tokio::sync::mpsc::error::TrySendError;
@@ -132,6 +132,9 @@ pub struct Config {
     /// How often the 90-day cleanup runs (1 h by default). It runs first one interval
     /// after start.
     pub cleanup_interval: Duration,
+    /// How often the control handler's `tick` runs (1 s by default): story 5a's slot
+    /// expiry. It runs first one interval after start.
+    pub tick_interval: Duration,
     /// The frame, control, slot and new-key limits (the spec's by default).
     pub limits: Limits,
     /// Where a connection's IP comes from, for the new-key limit.
@@ -150,7 +153,7 @@ pub struct Config {
 impl Config {
     /// A config with the spec's ping times (every 15 s, gone after 30 s) and limits, the
     /// system clock, logs on stderr, no `/metrics`, an hourly cleanup, the socket's IP,
-    /// no control handler and a queue of 192.
+    /// a tick every second, no control handler and a queue of 192.
     pub fn new(listen: SocketAddr, hosts: Vec<String>, store: Arc<dyn Store>) -> Self {
         Config {
             listen,
@@ -162,12 +165,20 @@ impl Config {
             log: Arc::new(StderrLog),
             metrics_token: None,
             cleanup_interval: Duration::from_secs(60 * 60),
+            tick_interval: Duration::from_secs(1),
             limits: Limits::default(),
             client_ip: ClientIp::Socket,
             control: Arc::new(IgnoreControl),
             queue: DEFAULT_QUEUE,
             writer_gate: WriterGate::new(),
         }
+    }
+
+    /// The same config, its control handler story 5a's pairing (`RelayPairing`), over
+    /// this config's limits and clock. Set them first.
+    pub fn with_pairing(mut self) -> Self {
+        self.control = Arc::new(RelayPairing::new(&self.limits, self.clock.clone()));
+        self
     }
 }
 
@@ -419,6 +430,15 @@ impl Hub {
         done.await.is_ok()
     }
 
+    /// Runs the control handler's tick off the async workers and delivers what it sends.
+    async fn run_tick(&self) {
+        let now = self.config.clock.now_ms();
+        let handler = self.config.control.clone();
+        if let Ok(out) = self.store.call(move |_| Ok(handler.tick(now))).await {
+            self.live().deliver(out, &*self.config.log);
+        }
+    }
+
     /// Prunes the limiters, touches every online device, then deletes the devices unseen
     /// for 90 days with their pairs and push tokens. Sends nothing: peers reconcile at
     /// `welcome`, and routing needs both ends' sets to agree (ADR 0006).
@@ -460,6 +480,9 @@ fn check_config(config: &Config) -> std::io::Result<()> {
     }
     if config.cleanup_interval.is_zero() {
         return invalid("cleanup_interval must be above zero");
+    }
+    if config.tick_interval.is_zero() {
+        return invalid("tick_interval must be above zero");
     }
     if config.queue == 0 {
         return invalid("queue must be above zero");
@@ -547,7 +570,7 @@ impl Relay {
     }
 }
 
-/// Starts the relay: the HTTP server, the peer task and the cleanup timer.
+/// Starts the relay: the HTTP server, the peer task and the cleanup and tick timer.
 pub async fn serve(config: Config) -> std::io::Result<Relay> {
     check_config(&config)?;
     let listener = tokio::net::TcpListener::bind(config.listen).await?;
@@ -599,18 +622,25 @@ pub async fn serve(config: Config) -> std::io::Result<Relay> {
     })
 }
 
-/// Runs the cleanup one interval after start, then every interval, until the relay
-/// stops. A run in progress finishes first.
+/// Runs the cleanup one interval after start, then every interval, and the control
+/// handler's tick likewise on its own interval, until the relay stops. A run in progress
+/// finishes first.
 async fn cleanup_timer(hub: Arc<Hub>) {
     let every = hub.config.cleanup_interval;
     let mut ticker = interval_at(Instant::now() + every, every);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let tick_every = hub.config.tick_interval;
+    let mut ticks = interval_at(Instant::now() + tick_every, tick_every);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut stop = hub.stop.clone();
     loop {
         tokio::select! {
             _ = stopped(&mut stop) => return,
             _ = ticker.tick() => {
                 hub.run_cleanup().await;
+            }
+            _ = ticks.tick() => {
+                hub.run_tick().await;
             }
         }
     }
@@ -1209,6 +1239,18 @@ mod tests {
         fn delete_pair(&self, id: &relay_protocol::PairId) -> Result<bool, StoreError> {
             self.inner.delete_pair(id)
         }
+        fn pair_records_of(
+            &self,
+            id: &DeviceKey,
+        ) -> Result<Vec<relay_core::PairRecord>, StoreError> {
+            self.inner.pair_records_of(id)
+        }
+        fn ack_pair(
+            &self,
+            id: &relay_protocol::PairId,
+        ) -> Result<Option<Vec<relay_protocol::PairId>>, StoreError> {
+            self.inner.ack_pair(id)
+        }
         fn put_push_token(
             &self,
             phone: &DeviceKey,
@@ -1310,6 +1352,97 @@ mod tests {
         let mut no_limit = config(store, 100, 1000);
         no_limit.limits.frame_burst = 0;
         assert!(serve(no_limit).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_tick_interval_must_be_positive_and_defaults_to_a_second() {
+        let (_dir, store) = store();
+        let mut c = config(store, 100, 1000);
+        assert_eq!(c.tick_interval, Duration::from_secs(1));
+        c.tick_interval = Duration::ZERO;
+        assert_eq!(
+            serve(c).await.err().map(|e| e.kind()),
+            Some(std::io::ErrorKind::InvalidInput)
+        );
+    }
+
+    /// A handler that records each tick's time.
+    #[derive(Default)]
+    struct TickProbe(Mutex<Vec<u64>>);
+
+    impl ControlHandler for TickProbe {
+        fn on_login(&self, _: &dyn Store, _: &Identity) -> Vec<Control> {
+            Vec::new()
+        }
+        fn control(
+            &self,
+            _: &dyn Store,
+            _: &Identity,
+            _: &ControlHead,
+            _: &str,
+            _: u64,
+        ) -> Result<relay_core::ControlOutcome, StoreError> {
+            Ok(Default::default())
+        }
+        fn on_leave(
+            &self,
+            _: &dyn Store,
+            _: &Identity,
+            _: bool,
+        ) -> Result<relay_core::ControlOutcome, StoreError> {
+            Ok(Default::default())
+        }
+        fn tick(&self, now: u64) -> Vec<Outbound> {
+            self.0.lock().unwrap().push(now);
+            Vec::new()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_control_handler_ticks_on_its_timer_with_the_relays_time() {
+        let (_dir, store) = store();
+        let clock = Arc::new(ManualClock::new());
+        let probe = Arc::new(TickProbe::default());
+        let mut c = config(store, 100, 1000);
+        c.clock = clock.clone();
+        c.control = probe.clone();
+        c.tick_interval = Duration::from_millis(100);
+        let relay = serve(c).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(probe.0.lock().unwrap().is_empty(), "ticked at start");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let ticks = probe.0.lock().unwrap().clone();
+        assert!(ticks.len() >= 2, "{ticks:?}");
+        assert!(ticks.iter().all(|t| *t == clock.now_ms()));
+        relay.shutdown().await;
+        let after = probe.0.lock().unwrap().len();
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(
+            probe.0.lock().unwrap().len(),
+            after,
+            "ticked after shutdown"
+        );
+    }
+
+    #[tokio::test]
+    async fn with_pairing_installs_the_relays_pairing_handler() {
+        let (_dir, store) = store();
+        let c = config(store, 100, 1000).with_pairing();
+        let who = Identity {
+            id: relay_protocol::Bytes([5; 32]),
+            role: Role::Mac,
+        };
+        let text = Control::SlotOpen {}.to_json();
+        let head = ControlHead::read(&text).unwrap();
+        let out = c
+            .control
+            .control(&*c.store, &who, &head, &text, c.clock.now_ms())
+            .unwrap()
+            .out;
+        assert!(matches!(
+            out.as_slice(),
+            [(_, Control::Slot { ttl_s: 300, .. })]
+        ));
     }
 
     #[tokio::test]

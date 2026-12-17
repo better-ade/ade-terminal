@@ -24,7 +24,7 @@ use relay_server::{LogEvent, LogSink};
 pub const INJECTED: StoreError = StoreError::Failed("injected");
 
 /// Every `Store` method `CountingStore` counts, by name.
-pub const METHODS: [&str; 11] = [
+pub const METHODS: [&str; 13] = [
     "peers_of",
     "device",
     "register",
@@ -33,6 +33,8 @@ pub const METHODS: [&str; 11] = [
     "pair",
     "set_acked",
     "delete_pair",
+    "pair_records_of",
+    "ack_pair",
     "put_push_token",
     "cleanup",
     "counts",
@@ -290,6 +292,16 @@ impl Store for CountingStore {
     fn delete_pair(&self, pair_id: &PairId) -> Result<bool, StoreError> {
         let n = self.enter("delete_pair")?;
         self.finish("delete_pair", n, self.inner.delete_pair(pair_id))
+    }
+
+    fn pair_records_of(&self, id: &DeviceKey) -> Result<Vec<PairRecord>, StoreError> {
+        let n = self.enter("pair_records_of")?;
+        self.finish("pair_records_of", n, self.inner.pair_records_of(id))
+    }
+
+    fn ack_pair(&self, pair_id: &PairId) -> Result<Option<Vec<PairId>>, StoreError> {
+        let n = self.enter("ack_pair")?;
+        self.finish("ack_pair", n, self.inner.ack_pair(pair_id))
     }
 
     fn put_push_token(

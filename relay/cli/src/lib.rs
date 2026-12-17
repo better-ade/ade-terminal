@@ -38,6 +38,8 @@ pub enum Event {
     },
     /// The Mac `peer` asks for a new handshake (story 7b).
     Rehandshake { peer: DeviceKey },
+    /// A pairing message (story 5a): `slot`, `pair_*`, `paired` or `unpair`.
+    Pairing(Control),
     /// The relay closed the connection, with its close code and reason (0 and empty
     /// when it gave none). A refused login is 4401 `login_refused`.
     Closed { code: u16, reason: String },
@@ -141,7 +143,7 @@ impl Client {
         })
     }
 
-    /// The next `welcome`, `presence` or close. A `v: 1` message of a type this client
+    /// The next `welcome`, `presence`, limit answer, pairing message or close. A `v: 1` message of a type this client
     /// doesn't know is skipped. Reading also answers the relay's pings; a client that
     /// stops reading stops answering them.
     pub async fn next_event(&mut self) -> Result<Event, ClientError> {
@@ -185,6 +187,7 @@ impl Client {
                             retry_ms,
                         }),
                         Ok(Control::Rehandshake { peer }) => Ok(Event::Rehandshake { peer }),
+                        Ok(msg) if is_pairing(&msg) => Ok(Event::Pairing(msg)),
                         _ => Err(ClientError::Protocol),
                     };
                 }
@@ -208,6 +211,15 @@ impl Client {
         Ok(())
     }
 
+    /// Sends any control message (story 5a: the pairing steps).
+    pub async fn send(&mut self, msg: &Control) -> Result<(), ClientError> {
+        if self.closed {
+            return Err(ClientError::Disconnected);
+        }
+        self.ws.send(Message::text(msg.to_json())).await?;
+        Ok(())
+    }
+
     /// Closes the connection cleanly, waiting at most `CLOSE_WAIT` for the relay.
     pub async fn close(self) {
         self.close_within(CLOSE_WAIT).await
@@ -222,6 +234,31 @@ impl Client {
         })
         .await;
     }
+}
+
+/// A message of story 5a's pairing.
+fn is_pairing(msg: &Control) -> bool {
+    matches!(
+        msg,
+        Control::SlotOpen { .. }
+            | Control::Slot { .. }
+            | Control::PairCommit { .. }
+            | Control::PairNonce { .. }
+            | Control::PairReveal { .. }
+            | Control::PairConfirm { .. }
+            | Control::PairDecline { .. }
+            | Control::Paired { .. }
+            | Control::PairedAck { .. }
+            | Control::PairConfirmed { .. }
+            | Control::PairDeclined { .. }
+            | Control::PairAbort { .. }
+            | Control::PairStatus { .. }
+            | Control::PairState { .. }
+            | Control::PairEnded { .. }
+            | Control::PairRefused { .. }
+            | Control::PairReplaced { .. }
+            | Control::Unpair { .. }
+    )
 }
 
 /// Reads an Ed25519 key from `path` (32 bytes as unpadded base64url), creating one if
@@ -456,6 +493,69 @@ mod tests {
                 peer: Bytes([4; 32])
             }
         );
+    }
+
+    /// Story 5a: the pairing messages are events, so the CLI can act as a phone.
+    #[tokio::test]
+    async fn pairing_messages_are_events() {
+        let slot = Bytes([7; 16]);
+        let sent = vec![
+            Control::Slot { slot, ttl_s: 300 },
+            Control::PairNonce {
+                slot,
+                sealed: relay_protocol::Sealed(vec![1, 2, 3]),
+                ttl_s: Some(299),
+            },
+            Control::PairEnded {
+                slot,
+                reason: relay_protocol::Reason::Cancelled,
+            },
+            Control::PairReplaced {
+                old_pair_id: Bytes([1; 16]),
+                pair_id: Bytes([2; 16]),
+            },
+            Control::Unpair {
+                pair_id: Bytes([2; 16]),
+            },
+        ];
+        let script = sent.clone();
+        let url = scripted(|mut ws| async move {
+            challenge_and_login(&mut ws).await;
+            for msg in script {
+                ws.send(Message::text(msg.to_json())).await.unwrap();
+            }
+            let _ = ws.next().await;
+        })
+        .await;
+        let mut client = Client::connect(&url, Role::Phone, &key()).await.unwrap();
+        for msg in sent {
+            assert_eq!(client.next_event().await.unwrap(), Event::Pairing(msg));
+        }
+    }
+
+    #[tokio::test]
+    async fn send_sends_any_control_message() {
+        let (got_tx, got_rx) = tokio::sync::oneshot::channel();
+        let url = scripted(|mut ws| async move {
+            challenge_and_login(&mut ws).await;
+            loop {
+                if let Some(Ok(Message::Text(text))) = ws.next().await {
+                    let _ = got_tx.send(text.to_string());
+                    return;
+                }
+            }
+        })
+        .await;
+        let mut client = Client::connect(&url, Role::Phone, &key()).await.unwrap();
+        let msg = Control::PairAbort {
+            slot: Bytes([9; 16]),
+        };
+        client.send(&msg).await.unwrap();
+        let text = tokio::time::timeout(Duration::from_secs(5), got_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(Control::from_json(&text).unwrap(), msg);
     }
 
     #[tokio::test]

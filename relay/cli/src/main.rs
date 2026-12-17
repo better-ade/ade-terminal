@@ -91,6 +91,7 @@ async fn main() {
                 println!("control_limited {msg} retry_ms {retry_ms}")
             }
             Ok(Event::Rehandshake { peer }) => println!("rehandshake {}", b64(&peer.0)),
+            Ok(Event::Pairing(msg)) => println!("{}", msg.to_json()),
             Ok(Event::Closed { code, reason }) => {
                 println!("closed {code} {reason}");
                 std::process::exit(if code == 4401 { 3 } else { 0 });
