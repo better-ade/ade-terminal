@@ -12,7 +12,7 @@ hitl: false
 
 # TT3: the Task trail lists only tasks
 
-Status: **Approved** (2026-12-17, the owner: "yes please", to write and build TT3).
+Status: **Done** (2026-12-17, reviewer's gate green on 5375caf).
 
 The owner, 2026-12-17, on 0.44.0: "why is the task trail still showing files? it should just show tasks".
 Their definition, from TT1: "task trail is a list of task done and when the user clicks on it, it'll pull all related
@@ -61,3 +61,20 @@ The Task trail shows files in two places, both kept from IT1.
 
 ## Out of scope
 A row for uncommitted work. Any change to `TaskReview`, `trail_tasks` or the other views.
+
+## Verification (reviewer, 2026-12-17, on 5375caf over origin/main 203484b)
+Local (the reviewer, in this worktree; the disk is nearly full so no `npm ci` or cargo):
+- `npx tsc --noEmit`: exit 0.
+- `npm test`: exit 0; 202 files, 1769 tests passed. (One earlier run printed one unhandled error from `rightPanel.test.ts` with all tests passing; the rerun had none.)
+- `npm run perf:check`: exit 0; startup JS 883564 of 942581 bytes.
+
+From CI on PR #236 (run 50019967124): Backend (cargo test), Backend on Windows, Frontend (typecheck, test, build), Linux
+installer, Mobile (typecheck, test, export), Relay (cargo test) and Windows installer all pass. Backend on macOS was
+cancelled once (no runner in 15 min; not a pass); the reviewer re-ran that job and it passed (2m22s). The `ade-hook` test
+runs in the Backend jobs (`ci.yml`). The cargo, relay, mobile and ade-hook lines were not run locally.
+
+AC to test: 1 and 2 `tt3_tasks_only` (two cases), 3 `tt3_empty_note`, 4 `tt3_no_commit_dialog` plus the suite.
+Review (medium): in scope (no `TaskReview` or `trail_tasks` change; only the `TaskReview` test case rewritten). Enter's
+`preventDefault` stops the button's own click, so Enter plus click does not fire twice; focus returns to the row. No removed
+CSS is used by `TaskReview`. No material finding. Low: `TaskReview.tsx:64` comment still says "in `CommitDialog`'s layout";
+`onOpen` is an unused optional prop.
