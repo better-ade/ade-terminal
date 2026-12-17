@@ -12,7 +12,7 @@ hitl: false
 
 # TT4: search the Task trail
 
-Status: **Approved** (2026-12-17, the owner: "add a task search on the task trail").
+Status: **Done** (2026-12-17, the reviewer's gate green on febb159; Approved 2026-12-17, the owner: "add a task search on the task trail").
 
 Risk: **medium**. It is a front-end filter over tasks the view already holds. It adds no IPC command, write, process
 or secret.
@@ -64,3 +64,17 @@ first, with no way to narrow the list. The Explorer already has a filter box: `R
 ## Out of scope
 Searching diffs or history older than the window, highlighting matches, keeping the query, any change to
 `TaskReview` or `trail_tasks`.
+
+## Verification
+Run by the reviewer on febb15903ae414a0e0c664e8c591b63055b5c097 (on origin/main dd95a3b), 2026-12-17, each line from the repository root as in `docs/architecture.md`. The coordinator installed mobile's dependencies (`npm ci` in `mobile/`, 818 packages) before line 5.
+1. `npx tsc --noEmit`: exit 0.
+2. `npm test`: exit 0; 202 files, 1778 tests passed.
+3. `cd src-tauri && cargo test`: exit 0; 597 passed, 3 ignored.
+4. `cd relay && cargo test`: exit 0.
+5. `cd mobile && npx tsc --noEmit && npx jest`: exit 0; tsc clean; 1 suite, 6 tests passed.
+6. `cd src-tauri && cargo check -p ade-hook`: exit 0.
+7. `cd src-tauri && cargo test -p ade-hook`: exit 0; 102 and 9 passed (the timing test passed first time).
+8. `npm run perf:check`: exit 0; startup JS 883564 of 942581 bytes.
+
+AC to test, all confirmed: 1 `tt4_task_matches`, 2 `tt4_search_filters`, 3 `tt4_search_no_match`, 4 `tt4_search_escape`, 5 `tt4_search_opens_review`; 6 the contract names TT4 in `.ade/context/code-trail.md`.
+Review (medium, one pass): no high or medium finding. Low: the sticky box colour was not checked in every theme. Builder's three choices (Esc only clears a non-empty box, sticky box, `role="status"` no-match note) accepted. Outside the story: the Explorer's "Filter files" box has no Esc handling.
