@@ -203,7 +203,7 @@ export default function TaskReview({ tabId, task, onClose }: { tabId: string; ta
                     onChange={(e) => setTick(f, e.currentTarget.checked)}
                     onClick={(e) => e.stopPropagation()}
                   />
-                  <span className="pr-dialog__path tr-file__path">{f.path}</span>
+                  <span className="pr-dialog__path tr-file__path"><bdi dir="ltr">{f.path}</bdi></span>
                   {many && <span className="it-repo">{f.repo}</span>}
                   <span className="pr-dialog__counts">{f.binary ? "binary" : `+${f.added} −${f.removed}`}</span>
                 </li>
