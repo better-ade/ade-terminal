@@ -61,10 +61,10 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
   `ade-trail-panel-width` (in `PERSISTED_KEYS`), first use 40% of the window, min 280 px, clamped so the terminal keeps
   320 px (`useDragWidth` options `storageKey`, `initialFraction`, `keep`). Under 700 px the trail stacks (a container
   query on `.ct-panel`).
-- **Four views (story PR1; Recent, story RC1; Implementation, story IT1):** `TrailPanel` shows Code trail |
-  Implementation | Pull requests | Recent (`role="tab"`, Code trail first). `CodeTrailTab` stays mounted, hidden, under
+- **Four views (story PR1; Recent, story RC1; Task trail, stories IT1 and TT1):** `TrailPanel` shows Code trail |
+  Task trail | Pull requests | Recent (`role="tab"`, Code trail first). `CodeTrailTab` stays mounted, hidden, under
   the other three, so its roots stay registered and its watches run. Pull requests: `.ade/context/pull-requests.md`.
-  Implementation: "Implementation (story IT1)" below.
+  Task trail: "Task trail (stories IT1 and TT1)" below.
 - **Recent (story RC1, `src/components/codetrail/RecentFiles.tsx`):** one flat list (`role="listbox"` "Recent files")
   of the trail's changed files. It reads no files and watches nothing of its own: `CodeTrailTab`'s `onChanges` reports
   `{ repos: { root, name, files: ChangedFile[] }[], open }`, the latest `changes_status` of each repository the
@@ -407,11 +407,13 @@ type TrailHistory = { steps: TrailStep[]; at: number };   // at = -1 when empty;
   (or alone on an empty draft) and opens. The same is `ScratchpadHandle.append(text)`.
 - A send clears the comments; Clear drops them. `src/lib/linePrompt.ts` is in `docs/perf-budget.json` `mustBeLazy`.
 
-## Implementation (story IT1)
+## Task trail (stories IT1 and TT1)
 
-`_bmad-output/backlog/story-it1-the-implementation-view-shows-changes-per-task.md`. The panel's Implementation view
-(`src/components/codetrail/TaskTrail.tsx`, `CommitDialog.tsx`; `src/lib/taskTrail.ts`, in `mustBeLazy`): the code
-changes per task, from the commits of the trail's repositories. Backend: `src-tauri/src/task_trail.rs`. Reads only.
+`_bmad-output/backlog/story-it1-the-implementation-view-shows-changes-per-task.md` and
+`_bmad-output/backlog/story-tt1-the-task-trail-opens-a-review-of-a-tasks-files.md`. The panel's Task trail view (IT1
+called it Implementation; TT1 renamed it) (`src/components/codetrail/TaskTrail.tsx`, `CommitDialog.tsx`,
+`TaskReview.tsx`; `src/lib/taskTrail.ts`, in `mustBeLazy`): the code changes per task, from the commits of the trail's
+repositories. Backend: `src-tauri/src/task_trail.rs`. Reads only; TT1 adds no command.
 
 | Command | Args (JS) | Returns |
 |---|---|---|
@@ -443,9 +445,10 @@ changes per task, from the commits of the trail's repositories. Backend: `src-ta
   at most once every `TASKS_REFRESH_MS` (2 s; a later status waits for it).
   - "Not committed yet" (`role="region"`) comes first while a status has files (deleted ones too, by repository in
     the status's order); a click opens the file by `open`.
-  - Tasks (`role="list"` "Tasks"): a row (`aria-expanded`) shows the story as a badge, the title, the repositories,
-    "N commits", `+added −removed` and its newest commit's relative time. Expanded: its commits (short sha, subject,
-    time); a commit expanded: its files with `+/−`.
+  - Tasks (`role="list"` "Tasks"): a row (`.it-task`) shows the story as a badge, the title, the repositories,
+    "N commits", `+added −removed` and its newest commit's relative time. A click (or Enter) on it opens `TaskReview`
+    (TT1, below). Beside it, "Show commits" (`aria-expanded`) expands it: its commits (short sha, subject, time); a
+    commit expanded: its files with `+/−`.
   - A file opens `CommitDialog` (`PopupDialog`, `PullRequestDialog`'s layout): the header has the short sha, the
     repository and the time; the commit's files are on the left (`aria-label="Changed files"`, the clicked one
     `aria-current`); the selected file's diff is on the right (`parseDiff`, `diffMarks` from `src/lib/pullRequests.ts`,
@@ -454,3 +457,24 @@ changes per task, from the commits of the trail's repositories. Backend: `src-ta
   - Notes: "Can't list <repo>'s commits: <error>" (the others still list); "Showing the last 200 commits of <repo>"
     when capped; "No commits in the last 14 days" when every repository answered, none failed, and there are no
     commits and nothing uncommitted.
+- **The review (story TT1, `TaskReview`, lazy; `PopupDialog`, `CommitDialog`'s layout; reads only).**
+  - `taskFiles(task)` (pure): each file the task touched, once per repository and path, as `TaskFileIn` `{ root, repo,
+    path, oldPath, added, removed, binary, commits: { commit, path, binary }[] }`. Lines are summed; `binary` if any
+    commit saw it as binary; `commits` oldest first, each with the path the file had in it. A file renamed within the
+    task is listed under its newest path, `oldPath` the path before the task's first rename (shown in the row's
+    title). Ordered by repository (the task's `repos` order), then by path (byte order).
+  - Header: the story badge and the task's title (the dialog's name), the repositories, "N files", "R of N reviewed",
+    and Previous, Next, **Reviewed and next**. The ends stop (Previous and Next are disabled there; Reviewed and next
+    on the last file ticks it and stays).
+  - Left: `role="listbox"` "Task files", one `role="option"` per file (roving `tabIndex`, focused on open) with a
+    "Reviewed" checkbox, the path, the repository when the task has more than one, and `+/−` (or "binary"). The first
+    file is selected; ↑ and ↓ move the selection and stop at the ends.
+  - Right: the selected file's part of each of its commits, oldest first, as one read-only text in `CodeView`: a line
+    `<short sha> <subject>`, then the part (`parseDiff`, `diffMarks`; the gutter shows the part's own line numbers),
+    a blank line between parts. In a part's place: "Binary file" (the commit's numstat said binary; no patch asked),
+    "Can't load <short sha>: <error>" (its `trail_commit_diff` failed), "Showing the first 2 MB of this commit" above
+    a cut patch's part. Each commit's patch is asked once per open dialog, only when a selected file needs it.
+  - Ticks: app-wide, localStorage `ade-task-reviewed` (`TASK_REVIEWED_KEY`, in `PERSISTED_KEYS`), a JSON list of
+    `reviewKey`s: `<root>\0<path>\0<newest sha that touched the file in the task>`. A new commit to the file in the
+    task gives a new key, so its tick clears. A change re-reads the list first, so another window's ticks stay.
+  - Esc or Close closes it; focus goes back to the task row.

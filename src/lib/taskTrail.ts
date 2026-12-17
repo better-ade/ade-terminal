@@ -114,3 +114,75 @@ export function groupTasks(repos: readonly RepoCommits[]): Task[] {
     return { key, story: newest.story, title: newest.subject, when: newest.when, commits, repos, files: files.size, added, removed };
   });
 }
+
+/** Story TT1: one commit's part of a task's file: the commit, the path the file had in it, and whether git saw it as binary. */
+export interface TaskFilePart {
+  commit: TaskCommitIn;
+  path: string;
+  binary: boolean;
+}
+
+/** Story TT1: a file a task touched, once per repository and path. */
+export interface TaskFileIn {
+  root: string;
+  repo: string;
+  /** Its newest path. */
+  path: string;
+  /** The path it had before the task first renamed it, or null. */
+  oldPath: string | null;
+  added: number;
+  removed: number;
+  /** Any of its commits saw it as binary. */
+  binary: boolean;
+  /** The task's commits that touched it, oldest first. */
+  commits: TaskFilePart[];
+}
+
+/** Story TT1: the review's ticks, app-wide (`PERSISTED_KEYS`): a JSON list of `reviewKey`s. */
+export const TASK_REVIEWED_KEY = "ade-task-reviewed";
+
+/** Story TT1: a tick's key: the repository, the path, and the newest sha that touched the file in the task. */
+export const reviewKey = (f: TaskFileIn) => `${f.root}\0${f.path}\0${f.commits[f.commits.length - 1]?.commit.sha ?? ""}`;
+
+const byBytes = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Story TT1: every file `task` touched, once per repository and path, with
+ * its summed lines and the commits that touched it, oldest first. A file
+ * renamed within the task is listed under its newest path. Ordered by
+ * repository (the task's order), then by path.
+ */
+export function taskFiles(task: Task): TaskFileIn[] {
+  const files = new Map<string, TaskFileIn>();
+  // The task's commits are newest first; a file's story is told oldest first.
+  for (let i = task.commits.length - 1; i >= 0; i--) {
+    const c = task.commits[i];
+    for (const f of c.files) {
+      const key = `${c.root}\0${f.path}`;
+      let file = files.get(key);
+      if (!file && f.oldPath !== null) {
+        // Renamed here: the file this task already has under its old path moves to the new one.
+        const from = `${c.root}\0${f.oldPath}`;
+        const before = files.get(from);
+        if (before) {
+          files.delete(from);
+          before.oldPath ??= before.path;
+          before.path = f.path;
+          if (before.oldPath === before.path) before.oldPath = null;
+          files.set(key, before);
+          file = before;
+        }
+      }
+      if (!file) {
+        file = { root: c.root, repo: c.repo, path: f.path, oldPath: f.oldPath, added: 0, removed: 0, binary: false, commits: [] };
+        files.set(key, file);
+      }
+      file.added += f.added;
+      file.removed += f.removed;
+      file.binary ||= f.binary;
+      file.commits.push({ commit: c, path: f.path, binary: f.binary });
+    }
+  }
+  const order = new Map(task.repos.map((r, i) => [r.root, i]));
+  return [...files.values()].sort((a, b) => (order.get(a.root) ?? 0) - (order.get(b.root) ?? 0) || byBytes(a.path, b.path));
+}

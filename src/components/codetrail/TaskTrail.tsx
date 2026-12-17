@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import CommitDialog from "./CommitDialog";
 import type { RecentRepo } from "./RecentFiles";
 import type { TrailPick } from "./RepoSections";
 import { relativeTime } from "../../lib/changes";
 import {
   COMMITS_MAX, groupTasks, listTasks, shortSha, TASK_DAYS, TASKS_REFRESH_MS,
-  type RepoCommits, type TaskCommitIn, type TaskList,
+  type RepoCommits, type Task, type TaskCommitIn, type TaskList,
 } from "../../lib/taskTrail";
+
+const TaskReview = lazy(() => import("./TaskReview"));
 
 /** What `trail_tasks` gave a repository: its list, or why it failed. */
 type Result = { list: TaskList } | { error: string };
@@ -27,13 +29,15 @@ const counts = (added: number, removed: number) => `+${added} −${removed}`;
 const commitKey = (c: TaskCommitIn) => `${c.root}\0${c.sha}`;
 
 /**
- * Story IT1 (`.ade/context/code-trail.md`, "Implementation"): the Code trail
- * panel's Implementation view, the code changes per task. It asks
+ * Story IT1 (`.ade/context/code-trail.md`, "Task trail"): the Code trail
+ * panel's Task trail view (story TT1 named it), the code changes per task. It asks
  * `trail_tasks` for each repository the trail reports, and again when the
  * trail reports a new status for it, at most once every `TASKS_REFRESH_MS`.
  * The uncommitted files come first ("Not committed yet") and open through the
- * trail (`onOpen`), as Recent's do. A task expands to its commits, a commit to
- * its files; a file opens `CommitDialog` on that commit. Reads only.
+ * trail (`onOpen`), as Recent's do. A click on a task opens `TaskReview` on
+ * all its files (story TT1); its "Show commits" control expands it to its
+ * commits, a commit to its files, and a file opens `CommitDialog` on that
+ * commit. Reads only.
  */
 export default function TaskTrail({
   tabId, repos, onOpen,
@@ -42,6 +46,7 @@ export default function TaskTrail({
   const [openTasks, setOpenTasks] = useState<ReadonlySet<string>>(new Set());
   const [openCommits, setOpenCommits] = useState<ReadonlySet<string>>(new Set());
   const [dialog, setDialog] = useState<{ commit: TaskCommitIn; path: string } | null>(null);
+  const [review, setReview] = useState<Task | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const asked = useRef(new Map<string, Asked>());
   const alive = useRef(true);
@@ -106,15 +111,16 @@ export default function TaskTrail({
     }
   }, [repos, tabId]);
 
-  // Once the dialog is gone, focus goes back to the file's row.
+  // Once a dialog is gone, focus goes back to the row that opened it.
+  const shown = dialog !== null || review !== null;
   useEffect(() => {
-    if (dialog) {
+    if (shown) {
       wasOpen.current = true;
     } else if (wasOpen.current) {
       wasOpen.current = false;
       opener.current?.focus();
     }
-  }, [dialog]);
+  }, [shown]);
 
   const tasks = useMemo(() => {
     const lists: RepoCommits[] = repos.flatMap((r) => {
@@ -171,18 +177,38 @@ export default function TaskTrail({
           const open = openTasks.has(t.key);
           return (
             <li key={t.key}>
-              <button type="button" className="it-task" aria-expanded={open} onClick={() => toggle(setOpenTasks, t.key)}>
-                <span className="it-task__head">
-                  {t.story && <span className="it-badge">{t.story}</span>}
-                  <span className="it-task__title">{t.title}</span>
-                </span>
-                <span className="it-task__meta">
-                  <span className="it-task__repos">{t.repos.map((r) => r.name).join(", ")}</span>
-                  <span>{t.commits.length === 1 ? "1 commit" : `${t.commits.length} commits`}</span>
-                  <span className="it-counts">{counts(t.added, t.removed)}</span>
-                  <span className="it-time" title={new Date(t.when).toLocaleString()}>{relativeTime(t.when, now)}</span>
-                </span>
-              </button>
+              <div className="it-task-row">
+                <button
+                  type="button"
+                  className="it-task__more"
+                  aria-label="Show commits"
+                  title="Show commits"
+                  aria-expanded={open}
+                  onClick={() => toggle(setOpenTasks, t.key)}
+                >
+                  {open ? "▾" : "▸"}
+                </button>
+                <button
+                  type="button"
+                  className="it-task"
+                  title="Review the task's files"
+                  onClick={(e) => {
+                    opener.current = e.currentTarget;
+                    setReview(t);
+                  }}
+                >
+                  <span className="it-task__head">
+                    {t.story && <span className="it-badge">{t.story}</span>}
+                    <span className="it-task__title">{t.title}</span>
+                  </span>
+                  <span className="it-task__meta">
+                    <span className="it-task__repos">{t.repos.map((r) => r.name).join(", ")}</span>
+                    <span>{t.commits.length === 1 ? "1 commit" : `${t.commits.length} commits`}</span>
+                    <span className="it-counts">{counts(t.added, t.removed)}</span>
+                    <span className="it-time" title={new Date(t.when).toLocaleString()}>{relativeTime(t.when, now)}</span>
+                  </span>
+                </button>
+              </div>
               {open && (
                 <ul className="it-list it-list--nested" aria-label={`Commits of ${t.story ?? t.title}`}>
                   {t.commits.map((c) => {
@@ -237,6 +263,17 @@ export default function TaskTrail({
           path={dialog.path}
           onClose={() => setDialog(null)}
         />
+      )}
+      {review && (
+        <Suspense fallback={null}>
+          <TaskReview
+            key={review.key}
+            tabId={tabId}
+            // The task as listed now (a new commit shows), or as it was clicked if it has left the list.
+            task={tasks.find((t) => t.key === review.key) ?? review}
+            onClose={() => setReview(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

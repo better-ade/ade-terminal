@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupTasks, type TaskCommit, type TaskFile } from "../taskTrail";
+import { groupTasks, taskFiles, type TaskCommit, type TaskFile } from "../taskTrail";
 
 /** Story IT1: the pure grouping of the trail's commits into tasks. */
 
@@ -63,5 +63,80 @@ describe("it1_group_tasks", () => {
     // api's src/a.rs (twice) and src/b.rs, web's src/a.rs: three files; the lines all count.
     expect([pr1.files, pr1.added, pr1.removed]).toEqual([3, 17, 3]);
     expect([tasks[1].files, tasks[1].added, tasks[1].removed]).toEqual([1, 3, 0]);
+  });
+});
+
+/** Story TT1: a task's files, each once, for its review. */
+describe("task_files_once", () => {
+  const moved = (oldPath: string, path: string, added: number, removed: number): TaskFile => ({ path, oldPath, added, removed, binary: false });
+  const binary = (path: string): TaskFile => ({ path, oldPath: null, added: 0, removed: 0, binary: true });
+
+  it("task_files_once: a file three of the task's commits touched is listed once, its totals summed, its commits oldest first", () => {
+    const [task] = groupTasks([
+      { root: "/code/api", name: "api", commits: [
+        commit("a3", 3000, "fix: again (story T1)", "T1", [file("src/a.ts", 1, 1)]),
+        commit("a2", 2000, "fix: more (story T1)", "T1", [file("src/a.ts", 2, 0), file("src/b.ts", 1, 0)]),
+        commit("a1", 1000, "feat: start (story T1)", "T1", [file("src/a.ts", 5, 0)]),
+      ] },
+    ]);
+    const files = taskFiles(task);
+    expect(files.map((f) => [f.root, f.repo, f.path, f.oldPath, f.added, f.removed, f.binary])).toEqual([
+      ["/code/api", "api", "src/a.ts", null, 8, 1, false],
+      ["/code/api", "api", "src/b.ts", null, 1, 0, false],
+    ]);
+    expect(files[0].commits.map((p) => [p.commit.sha, p.path])).toEqual([["a1", "src/a.ts"], ["a2", "src/a.ts"], ["a3", "src/a.ts"]]);
+    expect(files[1].commits.map((p) => p.commit.sha)).toEqual(["a2"]);
+  });
+
+  it("task_files_once: a file is binary if any commit saw it as binary", () => {
+    const [task] = groupTasks([
+      { root: "/r", name: "r", commits: [
+        commit("s2", 2000, "y (story T1)", "T1", [binary("logo.png")]),
+        commit("s1", 1000, "x (story T1)", "T1", [file("logo.png", 3, 0)]),
+      ] },
+    ]);
+    const [logo] = taskFiles(task);
+    expect([logo.path, logo.binary, logo.added]).toEqual(["logo.png", true, 3]);
+    expect(logo.commits.map((p) => [p.commit.sha, p.binary])).toEqual([["s1", false], ["s2", true]]);
+  });
+
+  it("task_files_once: two repositories with the same path give two files, by repository in the task's order, then by path", () => {
+    const [task] = groupTasks([
+      { root: "/code/api", name: "api", commits: [
+        commit("a2", 4000, "api again (story T1)", "T1", [file("src/z.ts", 1, 0), file("src/a.ts", 1, 0)]),
+      ] },
+      { root: "/code/web", name: "web", commits: [
+        commit("w1", 3000, "web (story T1)", "T1", [file("src/a.ts", 2, 2), file("README.md", 1, 0)]),
+      ] },
+    ]);
+    expect(task.repos.map((r) => r.name)).toEqual(["api", "web"]);
+    expect(taskFiles(task).map((f) => [f.repo, f.path, f.added, f.removed])).toEqual([
+      ["api", "src/a.ts", 1, 0],
+      ["api", "src/z.ts", 1, 0],
+      ["web", "README.md", 1, 0],
+      ["web", "src/a.ts", 2, 2],
+    ]);
+  });
+
+  it("task_files_once: a rename within the task is listed under the newest path, its old path kept, each part with the path it had", () => {
+    const [task] = groupTasks([
+      { root: "/r", name: "r", commits: [
+        commit("s3", 3000, "edit (story T1)", "T1", [file("src/new.ts", 1, 0)]),
+        commit("s2", 2000, "move (story T1)", "T1", [moved("src/old.ts", "src/new.ts", 0, 0)]),
+        commit("s1", 1000, "add (story T1)", "T1", [file("src/old.ts", 4, 0)]),
+      ] },
+    ]);
+    const files = taskFiles(task);
+    expect(files.map((f) => [f.path, f.oldPath, f.added, f.removed])).toEqual([["src/new.ts", "src/old.ts", 5, 0]]);
+    expect(files[0].commits.map((p) => [p.commit.sha, p.path])).toEqual([["s1", "src/old.ts"], ["s2", "src/new.ts"], ["s3", "src/new.ts"]]);
+    // Renamed in the task's only commit that touched it: its old path is the commit's.
+    const [one] = groupTasks([{ root: "/r", name: "r", commits: [commit("m1", 1, "mv (story T2)", "T2", [moved("a.ts", "b.ts", 1, 1)])] }]);
+    expect(taskFiles(one).map((f) => [f.path, f.oldPath])).toEqual([["b.ts", "a.ts"]]);
+    // Two renames: the path it had before the first.
+    const [twice] = groupTasks([{ root: "/r", name: "r", commits: [
+      commit("t2", 2, "mv again (story T3)", "T3", [moved("b.ts", "c.ts", 0, 0)]),
+      commit("t1", 1, "mv (story T3)", "T3", [moved("a.ts", "b.ts", 0, 0)]),
+    ] }]);
+    expect(taskFiles(twice).map((f) => [f.path, f.oldPath, f.commits.length])).toEqual([["c.ts", "a.ts", 2]]);
   });
 });

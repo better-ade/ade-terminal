@@ -88,7 +88,7 @@ describe("pr1_list_session_repos: the panel's two views", () => {
     render(<TrailPanel tabId="a" folder="/code/api" />);
     const tabs = screen.getByRole("tablist", { name: "Right panel view" });
     expect(within(tabs).getAllByRole("tab").map((t) => [t.textContent, t.getAttribute("aria-selected")]))
-      .toEqual([["Code trail", "true"], ["Implementation", "false"], ["Pull requests", "false"], ["Recent", "false"]]);
+      .toEqual([["Code trail", "true"], ["Task trail", "false"], ["Pull requests", "false"], ["Recent", "false"]]);
     expect(given.invoked).toEqual([]);
     fireEvent.click(screen.getByRole("tab", { name: "Pull requests" }));
     expect(await screen.findByRole("region", { name: "o/api" })).toBeTruthy();
@@ -124,7 +124,7 @@ describe("rc1_third_view: the panel's third view, Recent", () => {
     given.opened = [];
     render(<TrailPanel tabId="a" folder="/code/api" />);
     const tabs = screen.getByRole("tablist", { name: "Right panel view" });
-    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Code trail", "Implementation", "Pull requests", "Recent"]);
+    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Code trail", "Task trail", "Pull requests", "Recent"]);
     expect(screen.queryByRole("listbox", { name: "Recent files" })).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: "Recent" }));
@@ -141,5 +141,14 @@ describe("rc1_third_view: the panel's third view, Recent", () => {
     expect(screen.queryByRole("listbox", { name: "Recent files" })).toBeNull();
     expect(screen.getByText("trail a", { selector: "button" }).closest("[hidden]")).toBeNull();
     given.changes = [];
+  });
+});
+
+describe("view_is_called_task_trail: story TT1 renames IT1's view", () => {
+  it("view_is_called_task_trail: the tabs read Code trail, Task trail, Pull requests, Recent", () => {
+    render(<TrailPanel tabId="a" folder="/code/api" />);
+    const tabs = screen.getByRole("tablist", { name: "Right panel view" });
+    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Code trail", "Task trail", "Pull requests", "Recent"]);
+    expect(screen.queryByRole("tab", { name: "Implementation" })).toBeNull();
   });
 });

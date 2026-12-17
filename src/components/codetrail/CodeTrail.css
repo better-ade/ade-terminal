@@ -224,7 +224,7 @@
 .pr-review { margin-bottom: 6px; font-size: 11px; }
 .pr-review__who { color: var(--text-muted); }
 .pr-review__body { margin: 2px 0 0; color: var(--text-secondary); white-space: pre-wrap; }
-/* Story IT1: the Implementation view, the code changes per task. */
+/* Story IT1: the Task trail view (TT1 named it; Implementation before), the code changes per task. */
 .it-trail { flex: 1; min-height: 0; overflow: auto; padding-bottom: 4px; }
 .it-list { list-style: none; margin: 0; padding: 0; }
 .it-list--nested { padding-left: 14px; }
@@ -242,6 +242,21 @@
 .it-commit__subject, .it-file__path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .it-repo, .it-time, .it-counts { flex-shrink: 0; font-size: 10px; color: var(--text-muted); }
 .it-task__meta .it-counts, .it-task__meta .it-time { font-size: 11px; }
+/* Story TT1: the Task trail. A row opens the review; "Show commits" beside it expands it. */
+.it-task-row { display: flex; align-items: stretch; }
+.it-task-row .it-task { flex: 1; min-width: 0; padding-left: 2px; }
+.it-task__more { flex-shrink: 0; width: 20px; padding: 0; background: none; border: none; color: var(--text-muted); font-size: 10px; cursor: pointer; }
+.it-task__more:hover { color: var(--text-primary); }
+.it-task__more:focus-visible { outline: 1px solid var(--accent, #7c8fff); outline-offset: -1px; }
+.tr-title { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
+.tr-nav { display: flex; gap: 6px; margin-left: auto; }
+.tr-btn { background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px 8px; font-size: 11px; color: var(--text-secondary); cursor: pointer; }
+.tr-btn:hover:not(:disabled) { color: var(--text-primary); }
+.tr-btn:disabled { opacity: 0.5; cursor: default; }
+.tr-file { align-items: center; }
+.tr-file[aria-selected="true"] { background: var(--bg-active, rgba(124, 143, 255, 0.12)); }
+.tr-file:focus-visible { outline: 1px solid var(--accent, #7c8fff); outline-offset: -1px; }
+.tr-file__tick { flex-shrink: 0; margin: 0; cursor: pointer; }
 
 /* Stories CT7, CT13, CT17 and CT19: the docked panel stacks the explorer above the Trace column, at every width (CT17; at
    700 px or less before). The Code trail tab, outside .ct-panel, stays side by side. Last in the file, so it wins over
