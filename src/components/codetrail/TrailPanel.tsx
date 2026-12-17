@@ -24,12 +24,13 @@ import { allTabPanes, useTabStore } from "../../stores/tabStore";
  * the statuses it reports (`onChanges`); the trail stays mounted under it too,
  * so its watches run and a file opens in its pop-out (a portal).
  *
- * Story IT1: a fourth view, Implementation, after Code trail: the code
- * changes per task, from the same repositories, statuses and open as Recent.
+ * Story IT1: a fourth view, after Code trail: the code changes per task,
+ * from the same repositories, statuses and open as Recent. Story TT1 named it
+ * Task trail.
  */
 const NO_REPOS: Repo[] = [];
 const NO_CHANGES: RecentRepo[] = [];
-const VIEWS = [["trail", "Code trail"], ["tasks", "Implementation"], ["prs", "Pull requests"], ["recent", "Recent"]] as const;
+const VIEWS = [["trail", "Code trail"], ["tasks", "Task trail"], ["prs", "Pull requests"], ["recent", "Recent"]] as const;
 const noOpen = () => {};
 
 export default function TrailPanel({ tabId, folder, refused }: { tabId: string; folder?: string; refused?: boolean }) {
@@ -51,7 +52,7 @@ export default function TrailPanel({ tabId, folder, refused }: { tabId: string; 
   const [reported, setReported] = useState<{ tabId: string; repos: Repo[] }>({ tabId, repos: [] });
   const onRepos = useCallback((r: Repo[]) => setReported({ tabId, repos: r }), [tabId]);
   const repos = reported.tabId === tabId ? reported.repos : NO_REPOS;
-  // Story RC1: the same rule for the Recent list's files and open (and IT1's Implementation view).
+  // Story RC1: the same rule for the Recent list's files and open (and the Task trail, stories IT1 and TT1).
   const [changes, setChanges] = useState<{ tabId: string; changes: TrailChanges | null }>({ tabId, changes: null });
   const onChanges = useCallback((c: TrailChanges) => setChanges({ tabId, changes: c }), [tabId]);
   const recent = changes.tabId === tabId ? changes.changes : null;

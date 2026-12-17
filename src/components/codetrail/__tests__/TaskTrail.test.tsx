@@ -2,8 +2,8 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vite
 import { act, render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
 
 /**
- * Story IT1: the Code trail panel's Implementation view, the code changes per
- * task (a story, from its commits). The backend's `trail_tasks` and
+ * Story IT1: the Code trail panel's Task trail view (named so by story TT1),
+ * the code changes per task (a story, from its commits). The backend's `trail_tasks` and
  * `trail_commit_diff` (`src-tauri/src/task_trail.rs`) are mocked here; each
  * describe is one acceptance criterion, named as the story names it.
  */
@@ -93,7 +93,9 @@ const DIFF = [
 
 const calls = (cmd: string) => vi.mocked(invoke).mock.calls.filter((c) => c[0] === cmd).map((c) => c[1]);
 const lastEditor = (): FakeEditor => stub.editors[stub.editors.length - 1];
-const taskRows = async () => within(await screen.findByRole("list", { name: "Tasks" })).getAllByRole("button", { expanded: false });
+/** The task rows (story TT1: a click opens the review; "Show commits" beside each expands it). */
+const taskRows = async () => [...(await screen.findByRole("list", { name: "Tasks" })).querySelectorAll<HTMLButtonElement>(".it-task")];
+const showCommits = (row: HTMLElement) => within(row.closest("li") as HTMLElement).getByRole("button", { name: "Show commits" });
 const API = { root: "/code/api", name: "api", files: [] as ChangedFile[] };
 const WEB = { root: "/code/web", name: "web", files: [] as ChangedFile[] };
 
@@ -114,16 +116,16 @@ afterEach(() => {
 });
 
 describe("it1_view_tab", () => {
-  it("it1_view_tab: the views are Code trail, Implementation, Pull requests and Recent; Implementation lists the tasks", async () => {
+  it("it1_view_tab: the views are Code trail, Task trail, Pull requests and Recent; Task trail lists the tasks", async () => {
     h.changes = [API, WEB];
     render(<TrailPanel tabId="a" folder="/code/api" />);
     const tabs = screen.getByRole("tablist", { name: "Right panel view" });
-    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Code trail", "Implementation", "Pull requests", "Recent"]);
+    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Code trail", "Task trail", "Pull requests", "Recent"]);
     // Nothing is asked until the view shows.
     expect(calls("trail_tasks")).toEqual([]);
 
-    fireEvent.click(screen.getByRole("tab", { name: "Implementation" }));
-    expect(screen.getByRole("tab", { name: "Implementation" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: "Task trail" }));
+    expect(screen.getByRole("tab", { name: "Task trail" }).getAttribute("aria-selected")).toBe("true");
     await waitFor(() => expect(calls("trail_tasks")).toEqual([{ tabId: "a", root: "/code/api" }, { tabId: "a", root: "/code/web" }]));
     await waitFor(async () => expect(await taskRows()).toHaveLength(2));
     const [fs4, tidy] = await taskRows();
@@ -174,7 +176,7 @@ describe("it1_uncommitted_on_top", () => {
       { ...WEB, files: [changed("src/gone.ts", "D", 0, 4)] },
     ];
     render(<TrailPanel tabId="a" folder="/code/api" />);
-    fireEvent.click(screen.getByRole("tab", { name: "Implementation" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Task trail" }));
     const top = screen.getByRole("region", { name: "Not committed yet" });
     const files = within(top).getAllByRole("button");
     expect(files.map((b) => b.getAttribute("title"))).toEqual(["src/new.ts", "src/a.ts", "src/gone.ts"]);
@@ -199,8 +201,8 @@ describe("it1_commit_dialog", () => {
     render(<TaskTrail tabId="t1" repos={[API]} onOpen={() => {}} />);
     await waitFor(async () => expect(await taskRows()).toHaveLength(2));
     const [fs4] = await taskRows();
-    fireEvent.click(fs4);
-    expect(fs4.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(showCommits(fs4));
+    expect(showCommits(fs4).getAttribute("aria-expanded")).toBe("true");
     const commitRow = within(screen.getByRole("list", { name: "Commits of FS4" })).getByRole("button");
     expect(commitRow.textContent).toContain("a1b2c3d");
     expect(commitRow.textContent).toContain("feat: the api side (story FS4)");
@@ -241,7 +243,7 @@ describe("it1_commit_dialog", () => {
     h.handlers.trail_commit_diff = async () => ({ diff: DIFF, truncated: true });
     render(<TaskTrail tabId="t1" repos={[API]} onOpen={() => {}} />);
     await waitFor(async () => expect(await taskRows()).toHaveLength(2));
-    fireEvent.click((await taskRows())[0]);
+    fireEvent.click(showCommits((await taskRows())[0]));
     fireEvent.click(within(screen.getByRole("list", { name: "Commits of FS4" })).getByRole("button"));
     const file = within(screen.getByRole("list", { name: "Files of a1b2c3d" })).getAllByRole("button")[0];
     fireEvent.click(file);
