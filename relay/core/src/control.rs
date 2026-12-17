@@ -60,6 +60,13 @@ pub trait ControlHandler: Send + Sync {
         who: &Identity,
         current: bool,
     ) -> Result<ControlOutcome, StoreError>;
+
+    /// Called about once a second with the time (Unix ms), off the async workers and
+    /// with no store (story 5a: slot expiry). It writes no pairs; its messages go to
+    /// online devices. The default sends nothing.
+    fn tick(&self, _now: u64) -> Vec<Outbound> {
+        Vec::new()
+    }
 }
 
 /// The default handler: sends nothing and changes nothing, so every pairing message is
@@ -130,6 +137,12 @@ mod tests {
         fn delete_pair(&self, _: &PairId) -> Result<bool, StoreError> {
             panic!("touched the store")
         }
+        fn pair_records_of(&self, _: &DeviceKey) -> Result<Vec<PairRecord>, StoreError> {
+            panic!("touched the store")
+        }
+        fn ack_pair(&self, _: &PairId) -> Result<Option<Vec<PairId>>, StoreError> {
+            panic!("touched the store")
+        }
         fn put_push_token(
             &self,
             _: &DeviceKey,
@@ -166,5 +179,6 @@ mod tests {
                 Ok(ControlOutcome::default())
             );
         }
+        assert!(h.tick(0).is_empty());
     }
 }

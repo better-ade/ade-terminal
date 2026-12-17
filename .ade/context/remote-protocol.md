@@ -8,7 +8,9 @@ login, control-message and relay entries. Story 3 added the labels, signatures, 
 (`@ade/protocol`), pinned to the shared vectors in `packages/protocol/vectors/`. Story 4
 added the Noise IK sessions, the binary envelope and the session machines (see Sessions).
 Story 7b added the limits, routing, `rehandshake`, replacement's 4409 and the
-`ControlHandler` seam (see Limits and routing).
+`ControlHandler` seam (see Limits and routing). Story 5a added pairing in Rust: the
+pairing messages, the relay's `RelayPairing`, the Mac's `MacPairing` and the CLI's
+pairing events (see Pairing).
 
 ## `enc`
 
@@ -413,6 +415,29 @@ refuses it with a capacity error, which the relay closes with the same 1009
 | `rate_limited` | relay → device | `peer`: 32 bytes (the refused frame's recipient); `retry_ms`: u64 (story 7b) |
 | `control_limited` | relay → device | `msg`: the refused message's `t`; `slot` (16 bytes), `pair_id` (16 bytes), `peer` (32 bytes), each only when the refused message carried a well-formed one, and left out of the JSON otherwise; `retry_ms`: u64 (story 7b; `peer` is the owner's 2026-10-16 amendment, ADR 0005) |
 | `rehandshake` | Mac → relay → phone | `peer`: 32 bytes, the recipient when sent and the sender when delivered (story 7b; the owner's 2026-10-16 amendment of the spec's `rehandshake {}`, ADR 0005) |
+| `slot_open` | Mac → relay | none (story 5a) |
+| `slot` | relay → Mac | `slot`: 16 bytes; `ttl_s`: u64, seconds left |
+| `pair_commit` | phone → relay → Mac | `slot`; `sealed`: bytes of any length, forwarded unread; `ttl_s`: added by the relay on delivery, left out when sent |
+| `pair_nonce` | Mac → relay → phone | `slot`; `sealed`; `ttl_s` as in `pair_commit` |
+| `pair_reveal` | phone → relay → Mac | `slot`; `sealed` |
+| `pair_confirm` | Mac → relay | the record fields at the top level: `mac_id`, `mac_static`, `phone_id`, `phone_static` (32 bytes each), `slot`, `paired_at` (u64, Unix ms, the Mac's clock); `sig_m`, `sig_p`: 64 bytes |
+| `pair_confirmed` | relay → Mac | `pair_id`: 16 bytes |
+| `pair_decline` | Mac → relay | `slot` |
+| `pair_declined` | relay → phone | `slot` |
+| `pair_abort` | Mac or phone → relay | `slot` |
+| `pair_status` | Mac or phone → relay | `slot` |
+| `pair_state` | relay → asker | `slot`; `state`: `"open"`, `"paired"` or `"ended"`; `reason`: only with `ended`, left out otherwise |
+| `pair_ended` | relay → a party | `slot`; `reason` |
+| `pair_refused` | relay → sender | `slot`; `reason` |
+| `paired` | relay → phone | the record fields as in `pair_confirm`; `sig_m`; `pair_id` |
+| `paired_ack` | phone → relay | `pair_id` |
+| `pair_replaced` | relay → Mac and phone | `old_pair_id`, `pair_id`: 16 bytes each |
+| `unpair` | either device → relay → the other | `pair_id` |
+
+`reason` is one of `"unknown"`, `"expired"`, `"taken"`, `"cancelled"`, `"declined"`,
+`"disconnected"`, `"unpaired"` (`relay_protocol::Reason`). In Rust, `pair_confirm`'s and
+`paired`'s record is a `Box<RecordFields>`, flattened on the wire, so `Control` stays
+small (`pairing_messages_round_trip_with_their_wire_names`).
 
 ## Login
 
@@ -644,7 +669,11 @@ who, current) -> Result<ControlOutcome, StoreError>`, once for every connection 
 joined, a replaced one included (`current: false`). The `current` flag exists so that 5a
 can end a Mac's pairing slot only on a current connection's leave; that rule is 5a's
 (`deferred-work.md`) (`on_leave_is_told_whether_its_connection_was_current`). The default,
-`IgnoreControl`, ignores everything. After a `control` call: an empty `refresh` delivers
+`IgnoreControl`, ignores everything. Story 5a added `tick(now) -> Vec<Outbound>`: called
+every `Config::tick_interval` (default 1 s; zero is refused at start) with no store and
+outside the `Live` lock; it writes no pairs, its messages go to online devices, and the
+default sends nothing (`the_tick_interval_must_be_positive_and_defaults_to_a_second`).
+After a `control` call: an empty `refresh` delivers
 `out` at once; a non-empty one sends `Refresh {refresh, out}` and waits for it before
 reading the next message (`a_writer_waits_for_its_refresh`); an `Err` (a panic is
 `Failed("store_task")`) sends `Refresh [sender]`, waits, then closes 1011
@@ -663,3 +692,93 @@ returning deleted key's own set refuses the route
 **Close codes:** 4401 `login_refused`, 4409 `replaced`, 4429 `too_many_new_keys`, 1009
 `message_too_big`, 1011 `internal_error` (a store error at login, a failed refresh read, a
 failed handler call).
+
+## Pairing (story 5a)
+
+The spec's "Pairing: commit, then reveal", in Rust. Tests: `relay_core::pairing`'s
+`relay_tests` (the relay) and `mac_tests` (both sides together, in memory), and
+`relay/e2e/tests/pairing_e2e.rs` (a real relay, the CLI's `Client` as the phone, core's
+`MacPairing` as the Mac). Constants (`relay_core::pairing`): `SLOT_TTL_MS` 300,000,
+`ENDED_KEPT_MS` one hour, `STATUS_GAP_MS` 5,000, `ASK_EVERY_MS` 60,000.
+
+**The relay** (`relay_core::RelayPairing`, a `ControlHandler`;
+`relay_server::Config::with_pairing()` installs it over the config's limits and clock, so
+set those first; the server's `main` uses it). Slots live in memory behind one lock held
+for the whole call, store calls included, so one slot's messages are handled one at a
+time. Pairs live in the store.
+- `slot_open` (Mac only): `SlotLimiter` first (refused: `control_limited {msg:
+  "slot_open", retry_ms}`); then the Mac's previous open slot ends `cancelled` and its
+  phone gets `pair_ended`; one open slot per Mac. Answer: `slot {slot, ttl_s: 300}`.
+- A slot lives 300 s from `slot_open`, then 300 s from the commit. The relay adds
+  `ttl_s` to the delivered `pair_commit` and `pair_nonce`. Expiry is checked on every
+  message for that slot and at each tick; a committed slot's expiry sends `pair_ended
+  expired` to both parties, an uncommitted one's sends nothing.
+- An ended slot keeps its Mac, phone and reason for an hour, then is forgotten
+  (`unknown`). A restart forgets every slot.
+- Parties: the Mac that opened the slot, and the phone whose commit holds it. A
+  non-party's `pair_nonce`, `pair_reveal` or `pair_confirm` gets `pair_refused unknown`;
+  its `pair_abort`, `pair_status` or `pair_decline` gets `pair_state ended unknown` and
+  changes nothing. A second commit (any phone) gets `pair_refused taken`.
+- A message for an ended slot gets that slot's reason: a paired slot gives `taken` while
+  its pair is stored and `unpaired` after.
+- A current connection's leave ends each slot it is a party to, before the reveal reached
+  the Mac, as `disconnected`, and tells the other party (`pair_ended`). A replaced
+  connection's leave ends nothing. So a commit while the Mac is offline is refused.
+- `pair_confirm` (Mac only, `mac_id` the sender): a stored pair with that `pair_id` and
+  this Mac gets `pair_confirmed` again, even after the slot is gone. Otherwise the slot
+  must be the sender's and open, both keys registered in their roles, `phone_id` the
+  committed phone (else `taken`), and `sig_m` and `sig_p` must verify (else `unknown`).
+  Then the pair is stored unacked, the slot ends paired, the phone gets `paired`, the Mac
+  `pair_confirmed`, and `refresh` names both keys (ADR 0006).
+- `pair_decline` (the Mac) and `pair_abort` (either party) end an open slot (`declined`
+  sends the phone `pair_declined`; `cancelled` sends the other party `pair_ended`). Both,
+  and `pair_status`, are always answered with `pair_state`, read from the pairs table
+  first: a stored pair on that slot answers `pair_confirmed` (Mac) or `paired` (phone),
+  then `pair_state paired`.
+- `pair_status` and `pair_abort`: at most one per sender and slot every 5 s, checked
+  before any lookup; a faster one gets `control_limited {msg, slot, retry_ms}`.
+- At a phone's login, each of its unacked pairs is sent `paired` again, before `welcome`.
+- `paired_ack` (the pair's phone): `Store::ack_pair`; each acked pair it replaced (same
+  Mac and phone keys) is deleted and `pair_replaced {old_pair_id, pair_id}` goes to both
+  keys, never `unpair`.
+- `unpair` from either side of a stored pair deletes it and sends `unpair` to the other
+  side. Unknown or foreign ids change nothing, so a replayed old `unpair` leaves a newer
+  pair alone.
+
+**The Mac** (`relay_core::MacPairing`, pure; story 8 wires it into `src-tauri`).
+`MacPairing::new(relay_url, key, statics, name, Arc<dyn MacPairStore>)`. The caller
+passes the time (Unix ms), sends each returned `MacPairOut.send` in order on its relay
+connection, and shows `MacPairOut.events` (`MacPairEvent`: `ShowCode`, `ShowSas {code,
+phone_name}`, `Paired`, `Ended {slot, reason}`, `PendingDropped`, `Rejected(Rejection)`,
+`NoLongerPaired`, `SlotLimited {retry_ms}`, `StateError`). Calls: `open_view`,
+`close_view`, `confirm`, `on_disconnect`, `unpair_phone(phone)`,
+`discard_pending(pair_id)`, `tick(now)` (about once a second), `on_control(msg, now)`
+(every pairing message, `welcome` and `control_limited`), `book()`.
+- State: `MacPairStore { load, save }` holds a `MacPairState`, a `MacPairBook {pairs,
+  pending}` per relay URL and identity key, so identities sharing one file keep their own
+  pairs. Every change loads, changes one book and saves; a failed save sends nothing and
+  shows `StateError`. `MemoryMacPairStore` is the in-memory one.
+- A wrong secret, a reveal that doesn't match its commit (H over the name's raw bytes) or
+  a bad `sig_p`: `pair_abort`, then `slot_open`, and `Rejected`.
+- A shown code lives the `slot`'s `ttl_s`, counted from when `slot` came; once it runs
+  out with no commit, `tick` sends `slot_open` and the next `slot` redraws the code (no
+  message ends an uncommitted slot).
+- The phone's name is decoded lossily and cleaned (`name_from_bytes`); empty shows
+  `"iPhone"`. A name never refuses a pairing.
+- `confirm` saves the pending pair, then sends `pair_confirm`; the pending confirm is
+  sent again after each `welcome` and every 60 s while connected. `pair_confirmed`
+  promotes it; `pair_refused` or `pair_ended` drops it.
+- Closing the view sends `pair_decline` after the reveal and `pair_abort` before it;
+  either is re-sent after each `welcome` until a `pair_state` answers. A reconnect with no
+  reveal aborts the old slot and opens a new one. `control_limited` re-sends the message
+  after `retry_ms`.
+- `welcome` reconciles: a held pair the relay doesn't list goes (silently when another
+  pair with that phone key remains, else `NoLongerPaired`); a listed pending pair is
+  promoted; a listed pair the Mac doesn't hold is sent `unpair`.
+- `pair_replaced` drops the old pair silently. `unpair_phone` sends one `unpair` per pair
+  with that phone and discards its pending pairs.
+
+**The CLI** (`relay_cli`): `Client::next_event` returns `Event::Pairing(Control)` for
+any pairing message (`pairing_messages_are_events`), and `Client::send(&Control)` sends
+any control message (`send_sends_any_control_message`). The `relay-cli` binary prints a
+pairing event as its JSON.

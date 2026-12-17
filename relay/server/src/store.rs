@@ -92,6 +92,24 @@ fn time(row: &Row, i: usize) -> rusqlite::Result<u64> {
     Ok(u64::try_from(t).unwrap_or(0))
 }
 
+/// The columns `pair_row` reads, in its order.
+const PAIR_COLUMNS: &str =
+    "pair_id, mac, phone, mac_static, phone_static, slot, paired_at, sig_m, acked";
+
+fn pair_row(r: &Row) -> rusqlite::Result<PairRecord> {
+    Ok(PairRecord {
+        pair_id: bytes(r, 0)?,
+        mac: bytes(r, 1)?,
+        phone: bytes(r, 2)?,
+        mac_static: bytes(r, 3)?,
+        phone_static: bytes(r, 4)?,
+        slot: bytes(r, 5)?,
+        paired_at: time(r, 6)?,
+        sig_m: bytes(r, 7)?,
+        acked: r.get(8)?,
+    })
+}
+
 fn role_of(text: &str) -> Result<Role, StoreError> {
     match text {
         "mac" => Ok(Role::Mac),
@@ -302,26 +320,63 @@ impl Store for SqliteStore {
     fn pair(&self, pair_id: &PairId) -> Result<Option<PairRecord>, StoreError> {
         self.conn()
             .query_row(
-                "SELECT pair_id, mac, phone, mac_static, phone_static, slot, paired_at, sig_m,
-                        acked
-                 FROM pairs WHERE pair_id = ?1",
+                &format!("SELECT {PAIR_COLUMNS} FROM pairs WHERE pair_id = ?1"),
                 [&pair_id.0[..]],
-                |r| {
-                    Ok(PairRecord {
-                        pair_id: bytes(r, 0)?,
-                        mac: bytes(r, 1)?,
-                        phone: bytes(r, 2)?,
-                        mac_static: bytes(r, 3)?,
-                        phone_static: bytes(r, 4)?,
-                        slot: bytes(r, 5)?,
-                        paired_at: time(r, 6)?,
-                        sig_m: bytes(r, 7)?,
-                        acked: r.get(8)?,
-                    })
-                },
+                pair_row,
             )
             .optional()
             .map_err(code)
+    }
+
+    fn pair_records_of(&self, id: &DeviceKey) -> Result<Vec<PairRecord>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare_cached(&format!(
+                "SELECT {PAIR_COLUMNS} FROM pairs WHERE mac = ?1 OR phone = ?1 ORDER BY rowid"
+            ))
+            .map_err(code)?;
+        let rows = stmt.query_map([&id.0[..]], pair_row).map_err(code)?;
+        rows.collect::<Result<_, _>>().map_err(code)
+    }
+
+    fn ack_pair(&self, pair_id: &PairId) -> Result<Option<Vec<PairId>>, StoreError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction().map_err(code)?;
+        let keys: Option<(Vec<u8>, Vec<u8>)> = tx
+            .query_row(
+                "SELECT mac, phone FROM pairs WHERE pair_id = ?1",
+                [&pair_id.0[..]],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(code)?;
+        let Some((mac, phone)) = keys else {
+            return Ok(None);
+        };
+        let old: Vec<PairId> = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT pair_id FROM pairs
+                     WHERE mac = ?1 AND phone = ?2 AND acked = 1 AND pair_id != ?3
+                     ORDER BY rowid",
+                )
+                .map_err(code)?;
+            let rows = stmt
+                .query_map(params![mac, phone, &pair_id.0[..]], |r| bytes(r, 0))
+                .map_err(code)?;
+            rows.collect::<Result<_, _>>().map_err(code)?
+        };
+        for id in &old {
+            tx.execute("DELETE FROM pairs WHERE pair_id = ?1", [&id.0[..]])
+                .map_err(code)?;
+        }
+        tx.execute(
+            "UPDATE pairs SET acked = 1 WHERE pair_id = ?1",
+            [&pair_id.0[..]],
+        )
+        .map_err(code)?;
+        tx.commit().map_err(code)?;
+        Ok(Some(old))
     }
 
     fn set_acked(&self, pair_id: &PairId) -> Result<bool, StoreError> {
@@ -588,6 +643,63 @@ mod tests {
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))
             .unwrap();
         assert_eq!(mode, "wal");
+    }
+
+    #[test]
+    fn pair_records_of_lists_every_pair_naming_the_key_oldest_first() {
+        let (_dir, path) = temp();
+        let s = SqliteStore::open(&path).unwrap();
+        let (mac, phone, other) = (key(1), key(2), key(3));
+        s.register(&mac, Role::Mac, NOW).unwrap();
+        s.register(&phone, Role::Phone, NOW).unwrap();
+        s.register(&other, Role::Phone, NOW).unwrap();
+        s.insert_pair(&pair(9, mac, phone)).unwrap();
+        s.insert_pair(&pair(4, mac, other)).unwrap();
+        s.insert_pair(&pair(7, mac, phone)).unwrap();
+        let ids = |k: &DeviceKey| -> Vec<PairId> {
+            s.pair_records_of(k)
+                .unwrap()
+                .iter()
+                .map(|p| p.pair_id)
+                .collect()
+        };
+        assert_eq!(ids(&mac), vec![pid(9), pid(4), pid(7)]);
+        assert_eq!(ids(&phone), vec![pid(9), pid(7)]);
+        assert_eq!(ids(&other), vec![pid(4)]);
+        assert_eq!(ids(&key(5)), Vec::<PairId>::new());
+        assert_eq!(s.pair_records_of(&phone).unwrap()[0], pair(9, mac, phone));
+    }
+
+    #[test]
+    fn ack_pair_keeps_one_acked_pair_per_mac_and_phone() {
+        let (_dir, path) = temp();
+        let s = SqliteStore::open(&path).unwrap();
+        let (mac, phone, other) = (key(1), key(2), key(3));
+        for (k, role) in [(mac, Role::Mac), (phone, Role::Phone), (other, Role::Phone)] {
+            s.register(&k, role, NOW).unwrap();
+        }
+        assert_eq!(s.ack_pair(&pid(1)).unwrap(), None, "not stored");
+        s.insert_pair(&pair(1, mac, phone)).unwrap();
+        s.insert_pair(&pair(2, mac, other)).unwrap();
+        assert!(s.set_acked(&pid(2)).unwrap());
+        assert_eq!(s.ack_pair(&pid(1)).unwrap(), Some(vec![]));
+        assert!(s.pair(&pid(1)).unwrap().unwrap().acked);
+        // Acking again is a no-op.
+        assert_eq!(s.ack_pair(&pid(1)).unwrap(), Some(vec![]));
+        // A second pair stays, not acked, beside the first until it is acked.
+        s.insert_pair(&pair(3, mac, phone)).unwrap();
+        s.insert_pair(&pair(4, mac, phone)).unwrap();
+        assert_eq!(s.pair_records_of(&phone).unwrap().len(), 3);
+        // Its ack deletes the other acked pair between the same keys, and only that one.
+        assert_eq!(s.ack_pair(&pid(3)).unwrap(), Some(vec![pid(1)]));
+        assert_eq!(s.pair(&pid(1)).unwrap(), None);
+        assert!(s.pair(&pid(3)).unwrap().unwrap().acked);
+        assert!(!s.pair(&pid(4)).unwrap().unwrap().acked, "un-acked stays");
+        assert!(
+            s.pair(&pid(2)).unwrap().unwrap().acked,
+            "another phone's stays"
+        );
+        assert_eq!(s.counts().unwrap().pairs_acked, 2);
     }
 
     #[test]

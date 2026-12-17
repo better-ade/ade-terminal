@@ -85,7 +85,7 @@ pub struct StoreCounts {
 }
 
 /// The relay's storage. Every call is short and synchronous; the server makes each one
-/// off its async workers. Story 5a extends it with what pairing needs.
+/// off its async workers. Story 5a added `pair_records_of` and `ack_pair`.
 pub trait Store: PairDirectory + Send + Sync {
     /// The stored device, if any.
     fn device(&self, id: &DeviceKey) -> Result<Option<DeviceRecord>, StoreError>;
@@ -109,6 +109,14 @@ pub trait Store: PairDirectory + Send + Sync {
 
     /// Deletes a pair. False if the pair isn't stored.
     fn delete_pair(&self, pair_id: &PairId) -> Result<bool, StoreError>;
+
+    /// Every stored pair naming `id`, as Mac or phone, oldest first (story 5a).
+    fn pair_records_of(&self, id: &DeviceKey) -> Result<Vec<PairRecord>, StoreError>;
+
+    /// Marks a pair acked and, in the same transaction, deletes every other acked pair
+    /// between the same Mac and phone keys, so at most one acked pair remains (story 5a,
+    /// "Pairing again"). Returns the deleted ids, or `None` if the pair isn't stored.
+    fn ack_pair(&self, pair_id: &PairId) -> Result<Option<Vec<PairId>>, StoreError>;
 
     /// Stores a phone's push token, replacing any earlier one: one per phone.
     fn put_push_token(

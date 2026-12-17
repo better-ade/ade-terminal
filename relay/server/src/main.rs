@@ -45,6 +45,7 @@ async fn main() {
     let mut config = Config::new(settings.listen, settings.hosts, Arc::new(store));
     config.metrics_token = settings.metrics_token;
     config.client_ip = settings.client_ip;
+    let config = config.with_pairing();
     let relay = match serve(config).await {
         Ok(relay) => {
             eprintln!("relay: listening on {}", relay.addr);
