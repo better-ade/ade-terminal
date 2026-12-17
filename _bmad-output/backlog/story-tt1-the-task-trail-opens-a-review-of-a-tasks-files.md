@@ -12,7 +12,7 @@ hitl: false
 
 # TT1: the Task trail opens a review of everything a task changed
 
-Status: **Built** (2026-12-17, on branch `tt1-task-trail`); the reviewer's gate is pending. **Approved 2026-12-17** (the owner: "yes please", to TT1 on the e2e review page).
+Status: **Done** (2026-12-17, reviewer's gate green on d3c370f, on origin/main c8145ae). **Approved 2026-12-17** (the owner: "yes please", to TT1 on the e2e review page).
 
 The owner asked for it on 2026-12-17:
 - "do we have the implementation trail? let's call that task tail"
@@ -86,3 +86,29 @@ The coordinator applied these defaults; the owner can change them.
 - Comments or line notes from the review that are sent to the tab's agent.
 - Files the task left uncommitted (they stay under "Not committed yet").
 - A task made from something other than a story id.
+
+## Verification (reviewer, 2026-12-17, d3c370f, after `npm ci` at the root and in `mobile/`)
+
+| Line | Result |
+|---|---|
+| `npx tsc --noEmit` | exit 0, clean |
+| `npm test` | exit 0; 201 files, 1766 tests passed (no flake) |
+| `cd src-tauri && cargo test` | exit 0; 597 passed, 3 ignored |
+| `cd relay && cargo test` | exit 0; 11, 2 and 86 passed |
+| `cd mobile && npx tsc --noEmit && npx jest` | exit 0; 6 passed |
+| `cd src-tauri && cargo check -p ade-hook && cargo test -p ade-hook` | exit 0; 102 + 9 passed |
+| `npm run perf:check` | exit 0; startup JS 883564 of 942581 bytes |
+
+Tests: all 8 criteria map to named tests that assert the behaviour. On a scratch copy, three breaks each failed a
+test: patches refetched (`diff_for_the_whole_task`); the tick keyed by the oldest sha (`reviewed_ticks`, newer commit
+clears the tick); Next not stopping and ArrowDown wrapping (`next_and_previous`).
+
+Quick review (medium): no high or medium finding. Patches are cached by root and sha and the view is derived from
+that cache, so moving quickly between files cannot show a stale diff; a late reply after close is dropped. The tick
+key includes the newest sha; localStorage parse errors and non-array values fall back to none; a failed write is
+swallowed. Esc and focus return go through PopupDialog and TaskTrail's opener.
+
+Findings (low, not blocking):
+- `TaskReview.tsx:197-203`: every file's checkbox has the same accessible name "Reviewed"; a screen reader can't tell
+  which file it ticks (the option's name is not part of it). Suggest `Reviewed: <path>`.
+- `TaskReview.tsx:186-211`: the file list is not virtualised; a task with thousands of files renders them all.
