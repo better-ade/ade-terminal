@@ -74,7 +74,7 @@ export default function TabSwitcher({ onClose }: { onClose: () => void }) {
               <span className="tab-switcher__color" style={{ background: it.tab.color ?? "transparent" }} />
               <span className="tab-switcher__num">{it.index + 1}</span>
               <span className="tab-switcher__name">{it.label}</span>
-              {it.cwd && <span className="tab-switcher__path" title={it.cwd}>{home(it.cwd)}</span>}
+              {it.cwd && <span className="tab-switcher__path" title={it.cwd}><bdi dir="ltr">{home(it.cwd)}</bdi></span>}
               {it.project && it.cwd !== it.project && <span className="tab-switcher__project">{baseName(it.project)}</span>}
               {it.busy ? (
                 <span className="tab-switcher__status" data-state="busy" title="Producing output">working</span>

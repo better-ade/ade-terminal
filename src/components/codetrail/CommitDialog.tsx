@@ -76,7 +76,7 @@ export default function CommitDialog({
                       aria-current={f.path === selected ? "true" : undefined}
                       onClick={() => setSelected(f.path)}
                     >
-                      <span className="pr-dialog__path">{f.path}</span>
+                      <span className="pr-dialog__path"><bdi dir="ltr">{f.path}</bdi></span>
                       <span className="pr-dialog__counts">{f.binary ? "binary" : `+${f.added} −${f.removed}`}</span>
                     </button>
                   </li>
