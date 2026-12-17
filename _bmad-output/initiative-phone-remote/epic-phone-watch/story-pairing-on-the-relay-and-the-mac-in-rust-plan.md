@@ -3,7 +3,7 @@ title: 'Pairing on the relay and the Mac, in Rust'
 type: 'feature'
 ticket: '5a'
 created: '2026-12-17'
-status: 'in-review'
+status: 'done'
 baseline_revision: 'c8145ae' # origin/main when 5a started (2, 3, 4, 7a and 7b merged)
 route: 'full'
 route_source: 'auto'
@@ -239,3 +239,52 @@ gate):** each line from the repository root, after `npm ci` at the root and in `
 - `cd src-tauri && cargo test -p ade-hook`: 102 + 9 passed; exit 0.
 - `npm run perf:check`: startup JS 883531 bytes (budget 942581); exit 0.
 - Also: `cargo fmt --check` in `relay/` is clean; clippy as in Implementation Notes.
+
+**Reviewer's run (2026-12-17, on 5fc8496, clean tree):** `npm ci` at the root and in
+`mobile/` (exit 0 each), then each line from the repository root.
+- `npx tsc --noEmit`: no output; exit 0.
+- `npm test`: Test Files 200 passed (200), Tests 1752 passed (1752); exit 0.
+- `cd src-tauri && cargo test`: 597 passed, 0 failed, 3 ignored; exit 0.
+- `cd relay && cargo test`: cli 13 + 2, core 153, e2e 14, limits_and_routing 32,
+  pairing_e2e 5, storage 11, protocol 72, server 38 + 9; 0 failed; exit 0.
+- `cd relay && cargo test --locked`: the same counts; exit 0.
+- `cd mobile && npx tsc --noEmit && npx jest`: 1 suite, 6 tests passed; exit 0.
+- `cd src-tauri && cargo check -p ade-hook`: Finished; exit 0.
+- `cd src-tauri && cargo test -p ade-hook`: 102 + 9 passed; exit 0.
+- `npm run perf:check`: startup JS 883531 bytes (budget 942581); exit 0.
+
+**Tests.** Items A to H and the Rust parts of K, L and M each map to named tests in
+`relay_tests.rs` and `mac_tests.rs`; the e2e file covers a pairing, a refused commit, a
+cancel, a re-pair and a lost ack (with `paired` before `welcome`). Mutation spot-check on
+a scratch copy (29 mutations, `cargo test -p relay-core --lib pairing`): 25 caught by a
+named test, among them dropping either signature check, the confirm's Mac and phone
+checks, the party checks on nonce, reveal, abort, decline, ack and unpair, the gap, the
+limiter, one open slot per Mac, expiry on the tick, the commit's deadline, H over the
+raw bytes, the Mac's `sig_P` check and the book key per identity. One is equivalent (the
+idempotent confirm's `p.mac == who.id`, already implied by `record.mac_id == who.id`).
+Three survive, all low (findings 2 to 4).
+
+**Review (high: thorough plus one adversarial pass).** Nothing pairs without the Mac's
+confirm, both signatures and the committed phone; a third device, a hostile phone, the
+network or a replay can't pair, take a slot, unpair another's pair or revive a deleted
+one; the relay never sees `s`; a name or an oversized message crashes neither side;
+only a hostile relay can hold a pending pair (as the spec says). Refused and cancelled
+attempts store nothing; two identities in one state file keep their own pairs. Builder's
+readings 1 to 4 and the Design Notes' `unknown` for a bad signature: agreed. Findings,
+all low, none blocking:
+1. `mac.rs:300` and `:554`: ADE opening, closing and re-opening its view inside one round
+   trip shows the first slot, which the relay already cancelled; the phone gets
+   `pair_refused cancelled` until the 300 s redraw (reproduced in a scratch test). Story 8
+   should adopt only the reply to the last `slot_open`, or not call `open_view` twice.
+2. `relay.rs:357`: the confirm's "no commit yet" refusal has no test (a mutation
+   survives); reachable only with a `sig_P` the phone made for that slot.
+3. `mac.rs:555`: the `Opening` guard in `on_slot` has no test (a mutation survives).
+4. `mac.rs:480`: welcome's promotion is untested on its own; the re-sent confirm also
+   promotes, so the behaviour holds.
+5. `mac.rs:451`: `pair_replaced` drops the old pair without checking the Mac holds the
+   new one, so a bad relay can remove a pair with no "no longer paired".
+6. `mac.rs:529`: a `control_limited` `pair_confirm`, `pair_nonce`, `unpair` or
+   `slot_open` isn't re-sent after `retry_ms` (spec, Limits), and welcome's burst isn't
+   paced to 10/s; each recovers by the 60 s ask, the next welcome or the phone's abort.
+7. `relay.rs:464` and `:558`: a phone's `pair_decline` gets the true state outside the
+   5 s gap, so a party can poll at the 10/s control rate.
