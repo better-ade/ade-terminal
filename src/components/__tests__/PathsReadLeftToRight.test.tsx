@@ -5,7 +5,8 @@ import { render, screen, waitFor, within, cleanup } from "@testing-library/react
  * Story TT2: four lists cut a long path at its start with `direction: rtl`,
  * which moves a path's leading `.`, `_` or `~` to its other end. Each puts
  * the path in a `<bdi dir="ltr">` inside its span, so it reads as written.
- * Each test is one acceptance criterion, named as the story names it.
+ * Each test is one acceptance criterion, named as the story names it. Story
+ * TT3 removed one of the four, the commit dialog, and its test.
  */
 
 type Handler = (args: Record<string, unknown>) => unknown;
@@ -29,7 +30,6 @@ Element.prototype.scrollIntoView = vi.fn();
 import { invoke } from "@tauri-apps/api/core";
 import { stub } from "../editor/__tests__/monacoStub";
 import TaskReview from "../codetrail/TaskReview";
-import CommitDialog from "../codetrail/CommitDialog";
 import PullRequestDialog from "../codetrail/PullRequestDialog";
 import TabSwitcher from "../TabSwitcher";
 import { groupTasks, type TaskCommit } from "../../lib/taskTrail";
@@ -86,15 +86,6 @@ describe("task_review_path", () => {
     await waitFor(() => expect(stub.editors.length).toBeGreaterThan(0));
     const [option] = within(list).getAllByRole("option");
     readsLeftToRight(option.querySelector(".tr-file__path"), PATH);
-  });
-});
-
-describe("commit_dialog_path", () => {
-  it("commit_dialog_path: the commit dialog's file list shows a path that starts with a dot left to right", async () => {
-    render(<CommitDialog tabId="t1" commit={{ ...COMMIT, root: "/code/api", repo: "api" }} path={PATH} onClose={() => {}} />);
-    const list = await screen.findByRole("list", { name: "Changed files" });
-    await waitFor(() => expect(stub.editors.length).toBeGreaterThan(0));
-    readsLeftToRight(list.querySelector(".pr-dialog__path"), PATH);
   });
 });
 

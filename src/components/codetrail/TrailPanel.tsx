@@ -25,8 +25,8 @@ import { allTabPanes, useTabStore } from "../../stores/tabStore";
  * so its watches run and a file opens in its pop-out (a portal).
  *
  * Story IT1: a fourth view, after Code trail: the code changes per task,
- * from the same repositories, statuses and open as Recent. Story TT1 named it
- * Task trail.
+ * from the same repositories and statuses as Recent. Story TT1 named it
+ * Task trail; story TT3 made it list only tasks.
  */
 const NO_REPOS: Repo[] = [];
 const NO_CHANGES: RecentRepo[] = [];
@@ -77,7 +77,7 @@ export default function TrailPanel({ tabId, folder, refused }: { tabId: string; 
           </div>
           {view === "tasks" && (
             <div className="ct-panel__view">
-              <TaskTrail key={tabId} tabId={tabId} repos={recent?.repos ?? NO_CHANGES} onOpen={recent?.open ?? noOpen} />
+              <TaskTrail key={tabId} tabId={tabId} repos={recent?.repos ?? NO_CHANGES} />
             </div>
           )}
           {view === "prs" && (

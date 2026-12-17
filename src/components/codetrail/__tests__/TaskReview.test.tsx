@@ -132,20 +132,12 @@ beforeEach(() => {
 });
 
 describe("click_opens_review", () => {
-  it("click_opens_review: a click on a task row opens the review with every file and the first selected; Show commits still expands", async () => {
+  it("click_opens_review: a click on a task row opens the review with every file and the first selected", async () => {
     render(<TaskTrail tabId="t1" repos={[API, WEB]} onOpen={() => {}} />);
     const [row, loose] = await taskRows();
     expect(loose.textContent).toContain("chore: tidy");
-    // IT1's commits and files: through the row's own "Show commits" control.
-    const more = within(row.closest("li") as HTMLElement).getByRole("button", { name: "Show commits" });
-    expect(more.getAttribute("aria-expanded")).toBe("false");
+    // Story TT3: the row is the task's only control; nothing expands it.
     expect(row.hasAttribute("aria-expanded")).toBe(false);
-    fireEvent.click(more);
-    expect(more.getAttribute("aria-expanded")).toBe("true");
-    const commitRows = within(screen.getByRole("list", { name: "Commits of T1" })).getAllByRole("button");
-    expect(commitRows.map((b) => b.querySelector(".it-sha")?.textContent)).toEqual([A3, W1, A2, A1].map(short));
-    fireEvent.click(commitRows[0]);
-    expect(within(screen.getByRole("list", { name: `Files of ${short(A3)}` })).getAllByRole("button").map((b) => b.getAttribute("title"))).toEqual(["src/a.ts"]);
     expect(screen.queryByRole("dialog")).toBeNull();
 
     // A click on the row opens the review.
