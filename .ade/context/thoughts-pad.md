@@ -29,6 +29,8 @@ Built in story TH1 (`_bmad-output/backlog/story-th1-the-thoughts-pad-pops-out.md
 - **The shortcut (`SHORTCUTS.scratchpad`, ⌘J / Ctrl+Shift+J) and the palette's "Toggle Scratchpad"** open the pad
   where it was last, docked or popped out. Popped out and focused, the shortcut closes it (the terminal is behind
   the dialog); docked and focused, it moves focus to the terminal, as before.
+- **The window event `toggle-scratchpad`** (story TB1) runs that same toggle in the main window: App listens for it,
+  and the tab bar's "Scratch pad" button dispatches it. DetachedApp has no tab bar and does not listen for it.
 - Where it was is not saved across launches: the app always starts with the pad docked.
 - A separate OS window for the pad is out of scope (no new window or capability).
 
