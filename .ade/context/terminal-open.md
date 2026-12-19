@@ -192,7 +192,8 @@ editor); the CLI gives up at 15 s. Rust never spawns or kills a terminal for
   `paneBusy(paneId)` is non-null for any of its panes; a tab when any view
   is. Panes with neither an instance nor a `ptyId` (a restored sub-terminal
   not yet shown) are skipped. `useGuardedClose` applies it to the tab-close
-  confirm (U4), `requestCloseView` (the strip's menu, ⌘W) and Close Others.
+  confirm (U4), `requestCloseView` (the strip's menu, ⌘W), Close All Focus
+  Agents (story FC1) and Close Others.
 - **Insert command** is enabled only when `paneBusy` is null **and**
   `pty_line_editor_ready` is true for the pane's PTY; both are checked again
   on click, and it writes the line without Enter. A shell without a line
@@ -422,17 +423,36 @@ interface Tab { /* other fields unchanged */ views: Record<string, View>; viewOr
     sub-terminal through `useKeybindings`' `requestCloseView` action;
     `requestClosePane` on a sub-terminal's only pane (⌘⇧W, the palette's Close
     Pane) calls it too.
+  - **Close All Focus Agents** (story FC1): a terminal tab's context menu
+    item, right after New Sub-terminal, disabled while the tab has no
+    sub-terminal (`viewOrder.length <= 1`); other tab types don't show it.
+    Every sub-terminal counts as a focus agent (`spawnedBy` is lost on
+    restore), so it closes every view but `own`; the tab stays, its own
+    terminal shown and focused (`focusActiveTerminal`); other tabs are
+    untouched. Not in the palette.
+    - It reaches `useGuardedClose` by the window event `request-close-views`
+      `{ tabId }`. The views are taken when it is asked; one opened while the
+      confirm is up stays.
+    - None running: they close at once, no dialog. Any running: **one**
+      confirm, never one per agent: title `Close 3 focus agents?` (`Close 1
+      focus agent?`), message in the tab-close confirm's words (`2 are running
+      a program (claude, claude). Closing ends them.`), button `Close all`.
+      Cancel closes none. The own view's program is not named: it stays.
+    - `closeViews(tabId, viewIds)` (store) closes them in one update: it kills
+      each pane as `closeView` does, with one import of `useTerminal`, shows
+      `own` when the view in sight closes, and ignores `own` and unknown ids.
+      Only `useGuardedClose` calls it.
   - `CloseConfirm.confirmLabel` is the confirm button (App passes it to
     `ConfirmDialog`; absent = "Close Anyway"). "Close" for a sub-terminal,
-    "Close all" for a tab with sub-terminals.
+    "Close all" for a tab with sub-terminals and for Close All Focus Agents.
   - `viewRunning(view)` and `runningSubTerminals(tab)` (exported from
     `useGuardedClose.ts`) are the one "running" rule, reused by the tab bar's
     count badge (`[data-subterm-badge]`, title "N sub-terminals: x running",
     recounted on add, close and menu open).
 - **Killing.** `destroyInstance(paneId, storePtyId?)` kills by the store's
   `ptyId` when the pane has no instance; `closeTab` passes it for every pane
-  of every view, `closeView` for every pane of its view, and `closePane` for
-  the pane it closes.
+  of every view, `closeView` for every pane of its view, `closeViews` for
+  every pane of each of its views, and `closePane` for the pane it closes.
 - **Attention** is keyed by `tabId/viewId`.
 - **Names.**
   - `--name`, if given.

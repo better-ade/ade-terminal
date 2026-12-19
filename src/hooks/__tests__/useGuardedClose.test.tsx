@@ -22,7 +22,7 @@ vi.mock("../useTerminal", () => ({
 
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { useGuardedClose, runningSubTerminals } from "../useGuardedClose";
-import { paneBusy, destroyInstance } from "../useTerminal";
+import { paneBusy, destroyInstance, focusActiveTerminal } from "../useTerminal";
 import { useTabStore, ownViewOnly, findAllPanes, loadSession, type Tab, type PaneNode } from "../../stores/tabStore";
 import { usePaneCwd } from "../../stores/paneMetaStore";
 
@@ -155,6 +155,138 @@ describe("closing a sub-terminal", () => {
     await act(async () => { await api.requestCloseView("a", one.viewId); });
     expect(tab("a")!.shownView).toBe("own");
     expect(tab("a")!.viewOrder).toEqual(["own"]);
+  });
+});
+
+describe("Close All Focus Agents (story FC1)", () => {
+  /** The tab menu's item: the request-close-views event for one tab. */
+  const closeFocusAgents = async (tabId: string) => {
+    act(() => { window.dispatchEvent(new CustomEvent("request-close-views", { detail: { tabId } })); });
+    await flush();
+  };
+
+  it("fc1_closes_all_sub_terminals", async () => {
+    const one = addSub("a", "claude");
+    // A split sub-terminal: both of its panes are killed.
+    const two = addSub("a", "dev server");
+    act(() => useTabStore.getState().splitPane("a", two.paneId, "vertical"));
+    const twoSecond = findAllPanes(tab("a")!.views[two.viewId].root)[1];
+    act(() => useTabStore.getState().setPtyId(twoSecond.id, 51));
+    t.instances.add(twoSecond.id);
+    // The last one is in sight.
+    const three = addSub("a", "claude", { focus: true });
+    expect(tab("a")!.shownView).toBe(three.viewId);
+    vi.mocked(focusActiveTerminal).mockClear();
+    render(<Host />);
+
+    await closeFocusAgents("a");
+
+    expect(dialogOpen()).toBe(false);
+    // The tab stays, with only its own terminal, shown and focused.
+    expect(tab("a")).toBeDefined();
+    expect(tab("a")!.viewOrder).toEqual(["own"]);
+    expect(Object.keys(tab("a")!.views)).toEqual(["own"]);
+    expect(tab("a")!.shownView).toBe("own");
+    expect(findAllPanes(tab("a")!.views.own.root).map((p) => p.id)).toEqual(["a1"]);
+    expect(useTabStore.getState().activeTabId).toBe("a");
+    expect(focusActiveTerminal).toHaveBeenCalled();
+    // Every pane of every sub-terminal is killed; the own terminal is not.
+    await vi.waitFor(() => expect(destroyInstance).toHaveBeenCalledTimes(4));
+    expect(vi.mocked(destroyInstance).mock.calls).toEqual([[one.paneId, 50], [two.paneId, 50], [twoSecond.id, 51], [three.paneId, 50]]);
+  });
+
+  it("fc1_confirms_once_when_running", async () => {
+    const one = addSub("a", "claude: auth");
+    const idle = addSub("a", "tests");
+    const three = addSub("a", "claude: billing");
+    t.running.set(one.paneId, "claude");
+    t.running.set(three.paneId, "claude");
+    // The own terminal runs too, but it is not closed, so it is not named.
+    t.running.set("a1", "vim");
+    render(<Host />);
+
+    await closeFocusAgents("a");
+
+    // One confirm, never one per agent.
+    expect(screen.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+    expect(screen.getByText("Close 3 focus agents?")).toBeTruthy();
+    expect(screen.getByText("2 are running a program (claude, claude). Closing ends them.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Close Anyway" })).toBeNull();
+    expect(tab("a")!.viewOrder).toHaveLength(4);
+
+    // An agent opened, and shown, while the confirm is up was not counted: it
+    // stays, and the own terminal is shown.
+    const late = addSub("a", "claude: late", { focus: true });
+    fireEvent.click(screen.getByRole("button", { name: "Close all" }));
+
+    expect(dialogOpen()).toBe(false);
+    expect(tab("a")!.viewOrder).toEqual(["own", late.viewId]);
+    expect(tab("a")!.shownView).toBe("own");
+    await vi.waitFor(() => expect(destroyInstance).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(destroyInstance).mock.calls).toEqual([[one.paneId, 50], [idle.paneId, 50], [three.paneId, 50]]);
+
+    // One sub-terminal, running: the singular forms.
+    cleanup();
+    const only = addSub("b", "claude");
+    t.running.set(only.paneId, "claude");
+    render(<Host />);
+    await closeFocusAgents("b");
+    expect(screen.getByText("Close 1 focus agent?")).toBeTruthy();
+    expect(screen.getByText("1 is running a program (claude). Closing ends it.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close all" }));
+    expect(tab("b")!.viewOrder).toEqual(["own"]);
+  });
+
+  it("fc1_cancel_keeps_all", async () => {
+    const one = addSub("a", "claude");
+    const two = addSub("a", "claude", { focus: true });
+    t.running.set(one.paneId, "claude");
+    render(<Host />);
+    const before = tab("a");
+
+    await closeFocusAgents("a");
+    expect(screen.getByText("Close 2 focus agents?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(dialogOpen()).toBe(false);
+    expect(tab("a")).toBe(before);
+    expect(tab("a")!.viewOrder).toEqual(["own", one.viewId, two.viewId]);
+    expect(tab("a")!.shownView).toBe(two.viewId);
+    await flush();
+    expect(destroyInstance).not.toHaveBeenCalled();
+  });
+
+  it("fc1_other_tabs_untouched", async () => {
+    const mine = addSub("a", "claude");
+    const theirs = addSub("b", "claude", { focus: true });
+    const theirIdle = addSub("b", "tests");
+    // Only another tab's agent runs: this tab's close asks nothing.
+    t.running.set(theirs.paneId, "claude");
+    act(() => useTabStore.getState().setActiveTab("a"));
+    render(<Host />);
+    const otherBefore = tab("b");
+
+    await closeFocusAgents("a");
+
+    expect(dialogOpen()).toBe(false);
+    expect(tab("a")!.viewOrder).toEqual(["own"]);
+    expect(tab("b")).toBe(otherBefore);
+    expect(tab("b")!.viewOrder).toEqual(["own", theirs.viewId, theirIdle.viewId]);
+    expect(tab("c")!.viewOrder).toEqual(["own"]);
+    await vi.waitFor(() => expect(destroyInstance).toHaveBeenCalledWith(mine.paneId, 50));
+    expect(destroyInstance).toHaveBeenCalledTimes(1);
+
+    // Confirmed while this tab runs one too: the other tab's still stay.
+    const again = addSub("a", "claude");
+    t.running.set(again.paneId, "claude");
+    await closeFocusAgents("a");
+    expect(screen.getByText("Close 1 focus agent?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close all" }));
+    expect(tab("a")!.viewOrder).toEqual(["own"]);
+    expect(tab("b")!.viewOrder).toEqual(["own", theirs.viewId, theirIdle.viewId]);
+    expect(tab("b")!.shownView).toBe(theirs.viewId);
+    await vi.waitFor(() => expect(destroyInstance).toHaveBeenCalledTimes(2));
+    expect(destroyInstance).toHaveBeenLastCalledWith(again.paneId, 50);
   });
 });
 

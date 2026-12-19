@@ -100,6 +100,61 @@ describe("New Sub-terminal", () => {
   });
 });
 
+describe("Close All Focus Agents (story FC1)", () => {
+  it("fc1_menu_item", () => {
+    const asked: unknown[] = [];
+    const onAsk = (e: Event) => asked.push((e as CustomEvent).detail);
+    window.addEventListener("request-close-views", onAsk);
+    try {
+      useTabStore.setState({
+        tabs: [
+          makeTab("a", "a1"),
+          makeTab("b", "b1"),
+          makeTab("editor", "e1", { type: "editor", editorFilePath: "/x.ts" }),
+          makeTab("browser", "w1", { type: "browser", browserUrl: "http://localhost" }),
+          makeTab("fleet", "f1", { type: "fleet" }),
+          makeTab("contracts", "c1", { type: "contracts", contractsRoot: "/c" }),
+        ],
+      });
+      act(() => { useTabStore.getState().addView("a", { name: "claude", cwd: null }); });
+      act(() => { useTabStore.getState().addView("a", { name: "claude", cwd: null }); });
+      render(<TabBar />);
+
+      // A terminal tab with sub-terminals: right after New Sub-terminal, enabled.
+      openMenu("a");
+      const item = menuItem("Close All Focus Agents") as HTMLButtonElement;
+      expect(item).not.toBeNull();
+      expect(menuItem("New Sub-terminal")!.nextElementSibling).toBe(item);
+      expect(item.disabled).toBe(false);
+      // Choosing it asks the guarded close for that tab, and closes the menu.
+      fireEvent.click(item);
+      expect(asked).toEqual([{ tabId: "a" }]);
+      expect(menuItem("Rename")).toBeNull();
+      // Nothing closes from the menu itself: the guarded close decides.
+      expect(tab("a").viewOrder).toHaveLength(3);
+
+      // A terminal tab with no sub-terminals: shown, disabled.
+      openMenu("b");
+      const none = menuItem("Close All Focus Agents") as HTMLButtonElement;
+      expect(none).not.toBeNull();
+      expect(menuItem("New Sub-terminal")!.nextElementSibling).toBe(none);
+      expect(none.disabled).toBe(true);
+      fireEvent.click(menuItem("Rename")!);
+
+      // Other tab types don't show it.
+      for (const id of ["editor", "browser", "fleet", "contracts"]) {
+        openMenu(id);
+        expect(menuItem("Rename"), id).not.toBeNull(); // the menu is open
+        expect(menuItem("Close All Focus Agents"), id).toBeNull();
+        fireEvent.click(menuItem("Rename")!);
+      }
+      expect(asked).toEqual([{ tabId: "a" }]);
+    } finally {
+      window.removeEventListener("request-close-views", onAsk);
+    }
+  });
+});
+
 describe("Move to New Window", () => {
   it("Move to New Window is hidden for a tab with sub-terminals", () => {
     useTabStore.getState().addView("a", { name: "tests", cwd: null });
