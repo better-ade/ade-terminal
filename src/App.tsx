@@ -328,6 +328,13 @@ export default function App() {
     }
   }, []);
 
+  // Story TB1: the tab bar's Scratch pad button. Its own effect, not the
+  // `toggles` list above: toggleScratchpad is declared after that effect.
+  useEffect(() => {
+    window.addEventListener("toggle-scratchpad", toggleScratchpad);
+    return () => window.removeEventListener("toggle-scratchpad", toggleScratchpad);
+  }, [toggleScratchpad]);
+
   const toggleAgentPicker = useCallback(() => setAgentPickerOpen((prev) => !prev), []);
   const toggleFileBrowser = useCallback(() => useFileBrowserStore.getState().toggle(), []);
   const sendScratchpad = useCallback(() => scratchpadRef.current?.send(), []);

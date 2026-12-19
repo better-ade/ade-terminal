@@ -418,6 +418,31 @@ export default function TabBar() {
         </svg>
       </button>
 
+      {/* Story TB1: the scratch pad and the vault, one click away. */}
+      <button
+        className="tabbar-icon-btn"
+        onClick={() => window.dispatchEvent(new CustomEvent("toggle-scratchpad"))}
+        title={`Scratch pad (${shortcutLabel("scratchpad")})`}
+        aria-label="Scratch pad"
+      >
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M3.5 1.5h6l3 3v10h-9z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+          <path d="M9.5 1.5v3h3M5.5 8h5M5.5 10.5h5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+
+      <button
+        className="tabbar-icon-btn"
+        onClick={() => window.dispatchEvent(new CustomEvent("open-secrets"))}
+        title={`Secrets vault (${shortcutLabel("integrations")}, then Secrets)`}
+        aria-label="Secrets vault"
+      >
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="5" cy="10.5" r="3" stroke="currentColor" strokeWidth="1.2" />
+          <path d="M7.2 8.3L13.5 2M11 4.5l1.8 1.8M9.5 6l1.3 1.3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+        </svg>
+      </button>
+
       <button
         className="tabbar-icon-btn"
         onClick={() => window.dispatchEvent(new CustomEvent("toggle-shortcuts"))}
