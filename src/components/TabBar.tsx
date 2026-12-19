@@ -23,6 +23,11 @@ function requestCloseTab(tabId: string) {
   window.dispatchEvent(new CustomEvent("request-close-tab", { detail: { tabId } }));
 }
 
+// Every sub-terminal of the tab (story FC1); useGuardedClose confirms first.
+function requestCloseViews(tabId: string) {
+  window.dispatchEvent(new CustomEvent("request-close-views", { detail: { tabId } }));
+}
+
 interface MenuItem {
   label: string;
   action: () => void;
@@ -142,8 +147,12 @@ export default function TabBar() {
     // A connection's tab duplicates on the same connection (story DT1c).
     { label: "Duplicate", action: () => { if (menuTab) addTab(DEFAULT_NAME.test(menuTab.name) ? menuTab.name : menuTab.name + " (copy)", info[menuIdx]?.cwd ?? undefined, { connection: allTabPanes(menuTab).find((p) => p.connection)?.connection }); } },
     // Terminal tabs only: a sub-terminal named "Terminal" in the tab's own folder, shown, since the user asked.
+    // Then every sub-terminal closed through the guarded close, one confirm when any runs (story FC1).
     ...(menuTab && (!menuTab.type || menuTab.type === "terminal")
-      ? [{ label: "New Sub-terminal", action: () => { addView(menuTab.id, { name: "Terminal", cwd: info[menuIdx]?.cwd ?? null, focus: true }); } }]
+      ? [
+          { label: "New Sub-terminal", action: () => { addView(menuTab.id, { name: "Terminal", cwd: info[menuIdx]?.cwd ?? null, focus: true }); } },
+          { label: "Close All Focus Agents", action: () => requestCloseViews(menuTab.id), disabled: menuTab.viewOrder.length <= 1 },
+        ]
       : []),
     // A detached window can't carry sub-terminals yet (story 5).
     ...(menuTab && menuTab.viewOrder.length > 1

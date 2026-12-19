@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTabStore, allTabPanes, findAllPanes, viewOfPane, OWN_VIEW, type Pane, type Tab, type View } from "../stores/tabStore";
 import { editorDirty, unsavedEditorTabs } from "../lib/editorDirty";
-import { getTerminalDimensions, paneBusy } from "./useTerminal";
+import { focusActiveTerminal, getTerminalDimensions, paneBusy } from "./useTerminal";
 
 export interface CloseConfirm {
   title: string;
@@ -43,6 +43,12 @@ export async function runningSubTerminals(tab: Tab): Promise<number> {
   return labels.slice(1).filter((l) => l !== null).length;
 }
 
+/** The confirm's message for several views closing at once, from their running labels. */
+const runningMessage = (labels: string[]) =>
+  labels.length === 1
+    ? `1 is running a program (${labels[0]}). Closing ends it.`
+    : `${labels.length} are running a program (${labels.join(", ")}). Closing ends them.`;
+
 /** The tab-close confirm for a tab with sub-terminals, when any view runs something. */
 async function closeTabCopy(tab: Tab, labels: string[]): Promise<Pick<CloseConfirm, "title" | "message" | "confirmLabel">> {
   // Imported here, on the one path that needs them. Loaded up front, they made
@@ -53,9 +59,7 @@ async function closeTabCopy(tab: Tab, labels: string[]): Promise<Pick<CloseConfi
   const subs = tab.viewOrder.length - 1;
   return {
     title: subs === 1 ? `Close “${label}” and its sub-terminal?` : `Close “${label}” and its ${subs} sub-terminals?`,
-    message: labels.length === 1
-      ? `1 is running a program (${labels[0]}). Closing ends it.`
-      : `${labels.length} are running a program (${labels.join(", ")}). Closing ends them.`,
+    message: runningMessage(labels),
     confirmLabel: "Close all",
   };
 }
@@ -65,7 +69,8 @@ async function closeTabCopy(tab: Tab, labels: string[]): Promise<Pick<CloseConfi
  * process. Every close path comes through here: the tab bar and the command
  * palette by `request-close-tab`, `request-close-pane`, `request-close-tabs`
  * and `request-close-all` events, the sub-terminal strip by
- * `request-close-view`, and the shortcuts by the returned functions. A
+ * `request-close-view`, the tab menu's Close All Focus Agents by
+ * `request-close-views`, and the shortcuts by the returned functions. A
  * restart (`request-restart-tabs`, story RT1) ends programs too, so it asks
  * here as well. A pane is live when
  * paneBusy says so, whatever the provider.
@@ -75,6 +80,7 @@ export function useGuardedClose() {
   const closeTab = useTabStore((s) => s.closeTab);
   const closePane = useTabStore((s) => s.closePane);
   const closeView = useTabStore((s) => s.closeView);
+  const closeViews = useTabStore((s) => s.closeViews);
   // The sub-terminal confirm on screen, if any: when it goes without closing
   // the view (Cancel, Escape, another dialog), `close-view-cancelled` says so.
   const viewConfirm = useRef<{ dialog: CloseConfirm; tabId: string; viewId: string } | null>(null);
@@ -144,6 +150,35 @@ export function useGuardedClose() {
       closeView(tabId, viewId);
     }
   }, [closeView]);
+
+  /**
+   * Close All Focus Agents in a terminal tab's menu (story FC1): every
+   * sub-terminal of the tab, the own view staying, shown and focused. One
+   * confirm first when any of them runs a program, never one per agent.
+   */
+  const requestCloseViews = useCallback(async (tabId: string) => {
+    const tab = useTabStore.getState().tabs.find((t) => t.id === tabId);
+    if (!tab || tab.viewOrder.length <= 1) return;
+    // The sub-terminals as they are now: one opened while the confirm is up
+    // was not counted in it, so it stays.
+    const subs = tab.viewOrder.filter((id) => id !== OWN_VIEW && tab.views[id]);
+    const closeAll = () => {
+      closeViews(tabId, subs);
+      useTabStore.getState().showView(tabId, OWN_VIEW);
+      focusActiveTerminal();
+    };
+    const running = (await Promise.all(subs.map((id) => viewRunning(tab.views[id])))).filter((l): l is string => l !== null);
+    if (running.length === 0) return closeAll();
+    setConfirmDialog({
+      title: subs.length === 1 ? "Close 1 focus agent?" : `Close ${subs.length} focus agents?`,
+      message: runningMessage(running),
+      confirmLabel: "Close all",
+      onConfirm: () => {
+        closeAll();
+        setConfirmDialog(null);
+      },
+    });
+  }, [closeViews]);
 
   const requestClosePane = useCallback(async (tabId: string, paneId: string) => {
     // A sub-terminal's last pane closes the sub-terminal, with its confirm.
@@ -215,6 +250,11 @@ export function useGuardedClose() {
       const { tabId, viewId } = (e as CustomEvent).detail;
       void requestCloseView(tabId, viewId);
     };
+    // The tab menu's Close All Focus Agents (story FC1).
+    const onCloseViews = (e: Event) => {
+      const { tabId } = (e as CustomEvent).detail ?? {};
+      void requestCloseViews(tabId);
+    };
     // Close others / to the right / all: one confirmation for all of them.
     // `first` runs just before they close: Close All's fresh tab, since the
     // last tab never closes.
@@ -262,16 +302,18 @@ export function useGuardedClose() {
     window.addEventListener("request-close-tabs", closeMany);
     window.addEventListener("request-close-all", onCloseAll);
     window.addEventListener("request-close-view", onCloseView);
+    window.addEventListener("request-close-views", onCloseViews);
     window.addEventListener("request-restart-tabs", onRestartTabs);
     return () => {
       window.removeEventListener("request-close-view", onCloseView);
+      window.removeEventListener("request-close-views", onCloseViews);
       window.removeEventListener("request-close-tab", onCloseTab);
       window.removeEventListener("request-close-pane", onClosePane);
       window.removeEventListener("request-close-tabs", closeMany);
       window.removeEventListener("request-close-all", onCloseAll);
       window.removeEventListener("request-restart-tabs", onRestartTabs);
     };
-  }, [requestCloseTab, requestClosePane, requestCloseView, requestRestartTabs, closeTab]);
+  }, [requestCloseTab, requestClosePane, requestCloseView, requestCloseViews, requestRestartTabs, closeTab]);
 
   return { confirmDialog, setConfirmDialog, requestCloseTab, requestClosePane, requestCloseView };
 }

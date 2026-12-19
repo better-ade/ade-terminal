@@ -292,6 +292,13 @@ interface TabStore {
    * the entry on its left is shown. The own view never closes this way.
    */
   closeView: (tabId: string, viewId: string) => void;
+  /**
+   * Closes these sub-terminals of tab `tabId` at once (story FC1): kills each
+   * of their panes as closeView does, then removes them in one update. When
+   * the one in sight closes, the own view is shown. The own view and unknown
+   * ids are skipped.
+   */
+  closeViews: (tabId: string, viewIds: string[]) => void;
 }
 
 export interface NewView {
@@ -727,6 +734,25 @@ export const useTabStore = create<TabStore>((set, get) => {
           const { [viewId]: _closed, ...views } = t.views;
           const shown = t.shownView === viewId ? t.viewOrder[idx - 1] ?? OWN_VIEW : t.shownView;
           return { ...t, views, viewOrder, shownView: shown };
+        }),
+      }));
+    },
+
+    closeViews: (tabId, viewIds) => {
+      const tab = get().tabs.find((t) => t.id === tabId);
+      const gone = new Set(viewIds.filter((id) => id !== OWN_VIEW && tab?.views[id]));
+      if (!tab || gone.size === 0) return;
+      const panes = [...gone].flatMap((id) => findAllPanes(tab.views[id].root));
+      // One import for every pane, as closeTab does.
+      import("../hooks/useTerminal").then(({ destroyInstance }) => {
+        for (const pane of panes) destroyInstance(pane.id, pane.ptyId);
+      });
+      set((s) => ({
+        tabs: s.tabs.map((t) => {
+          if (t.id !== tabId) return t;
+          const views = Object.fromEntries(Object.entries(t.views).filter(([id]) => !gone.has(id)));
+          const viewOrder = t.viewOrder.filter((id) => !gone.has(id));
+          return { ...t, views, viewOrder, shownView: gone.has(t.shownView) ? OWN_VIEW : t.shownView };
         }),
       }));
     },
