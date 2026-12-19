@@ -12,7 +12,7 @@ hitl: false
 
 # FC1: close all focus agents from the tab menu
 
-Status: **Approved** (2026-12-19, the owner: "on the ade-terminal, main orchestrator tab, let's have a right click
+Status: **Done** (2026-12-19, the owner: "on the ade-terminal, main orchestrator tab, let's have a right click
 context menu that says close all focus agents").
 
 Risk: **medium**. A front-end menu item over the existing guarded close. It ends programs (the agents), so it always
@@ -72,4 +72,27 @@ A palette command, a keyboard shortcut, telling sub-terminals apart by who opene
 hub `bin/work` or the strip's own menu.
 
 ## Verification
-(the reviewer's record goes here)
+Run by ade-reviewer on 5d89c26 (on origin/main 10065c1, as expected), 2026-12-19. Cargo used the shared target.
+
+| # | Command | Result |
+|---|---|---|
+| 1 | `npx tsc --noEmit` | exit 0, clean |
+| 2 | `npm test` | exit 0; 202 files, 1783 tests passed; no unhandled error or rejection in the output (only the expected `auto-save failed Error: disk full` log from persistence.test.ts) |
+| 3 | `cd src-tauri && cargo test` | exit 0; 597 passed, 3 ignored |
+| 4 | `cd relay && cargo test` | exit 0; 13+2, 153, 14, 32, 5, 11, 72, 38+9 passed |
+| 5 | `cd mobile && npx tsc --noEmit && npx jest` | exit 0; 6 passed |
+| 6 | `cd src-tauri && cargo check -p ade-hook` | exit 0 |
+| 7 | `cd src-tauri && cargo test -p ade-hook` | exit 0; 102 + 9 passed (the slow-ade flake did not fire) |
+| 8 | `npm run perf:check` | exit 0; startup JS 884965 of 942581 bytes |
+
+Test check: all 5 ACs map to named tests that assert the outcome. fc1_menu_item (TabBar.subTerminal.test.tsx:104);
+fc1_closes_all_sub_terminals asserts viewOrder is only own, own shown and focused, and destroyInstance called for every
+pane (4, including a split's second pane) and not the own pane; fc1_confirms_once_when_running; fc1_cancel_keeps_all
+asserts the tab object is unchanged and destroyInstance never called; fc1_other_tabs_untouched asserts the other tabs are
+the same object and unchanged, also after a confirmed close. Each fails without the change (no event handler, no store action).
+
+Review (quick, medium): no high or medium finding.
+- closeViews (tabStore.ts:740) is within the story: the confirm and the close need one atomic removal, and it kills each pane via destroyInstance as closeTab does, drops only the named non-own views in one update and falls back to own when the shown view goes. It skips own and unknown ids.
+- useGuardedClose.ts: the count and labels come from `subs` (own excluded), so the orchestrator's own terminal is never counted or closed. The tab-close wording is unchanged: `runningMessage` is the same two strings moved verbatim. A view opened while the confirm is up is not in `subs`, so it stays.
+- Cancel closes nothing; other tabs are untouched (tests above).
+- Low, no action: the new confirm does not dispatch `close-view-cancelled` on Cancel; that event is only for the strip's single-view confirm, so no effect.
