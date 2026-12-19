@@ -120,4 +120,21 @@ the vault button only opens the existing Integrations panel on its Secrets tab.
 - **Not in this story:** changing the scratch pad's first-run state, the vault's contents, or any shortcut.
 
 ## Verification record
-(Filled by the reviewer: the real output of the verification command.)
+2026-12-19, the reviewer, on 38042ce (branch tb1-tab-bar-opens-scratch-pad-and-vault, vs origin/main). Each line run from the repo root; each exit 0:
+1. `npx tsc --noEmit`: exit 0, no output.
+2. `npm test`: exit 0. Test Files 205 passed (205); Tests 1800 passed (1800); no unhandled error (the known `destroyInstance` flake did not appear).
+3. `cd src-tauri && cargo test`: exit 0. 597 passed in the lib, 3 ignored; the other suites all ok.
+4. `cd relay && cargo test`: exit 0. all suites ok.
+5. `cd mobile && npx tsc --noEmit && npx jest`: exit 0. tsc clean; Test Suites 1 passed; Tests 6 passed.
+6. `cd src-tauri && cargo check -p ade-hook`: exit 0.
+7. `cd src-tauri && cargo test -p ade-hook`: exit 0. 102 passed + 9 passed.
+8. `npm run perf:check`: exit 0. startup JS 886245 bytes (budget 942581).
+
+Criteria, each with a test that ran and asserts it:
+1. scratch_pad_button_dispatches: TabBar.panelButtons.test.tsx (counts one `toggle-scratchpad` on click).
+2. vault_button_dispatches: TabBar.panelButtons.test.tsx (one `open-secrets`).
+3. titles_name_the_shortcut: TabBar.panelButtons.test.tsx (exact titles built from shortcutLabel).
+4. order_in_the_bar: TabBar.panelButtons.test.tsx (the five buttons adjacent and in order).
+5. app_listens_for_toggle_scratchpad: App.scratchpadEvent.test.tsx (App mounted; the event reopens a closed pad; every added listener is removed on unmount).
+
+Diff vs origin/main stays in the story: App.tsx (one effect), TabBar.tsx (two buttons), two test files, the story file, and a two-line contract note in `.ade/context/thoughts-pad.md`. No finding. Done.
