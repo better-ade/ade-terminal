@@ -192,6 +192,8 @@ type TrailFile = { text: string; marks: Marks; truncated: boolean };
 
 - `CodeView` takes optional `marks` and `foldTo` (line ranges to keep; `null` keeps all). It reaches the editor
   through `MonacoWrapper`'s `onEditor` prop.
+- `CodeView` takes an optional `language` (story DH1), handed to `MonacoWrapper`'s `language`, which the editor uses
+  in place of `detectLanguage(path, text)`. Absent, nothing changes. Only the two diff pop-ups set it (Language, below).
 - `marksToDecorations(marks, lineCount)`: gutter classes `ct-mark-added` (green), `ct-mark-changed` (yellow),
   `ct-mark-removed` / `ct-mark-removed-above` (red tick); a deleted file is one `ct-mark-removed-line` range.
 - `keepRanges(marks, lineCount)`: "Changes only", each change plus `CONTEXT_LINES` (1) around it, merged; `null`
@@ -237,10 +239,18 @@ type TrailFile = { text: string; marks: Marks; truncated: boolean };
   sheet. Not a zip, or no presentation or workbook in it: "Can't read this file". A cell shows its stored value (a
   formula's cached one; a boolean as 1/0), never computed. The file tab shows them through `BinaryView` the same way.
 - **Language (story CT16):** every Monaco view (`MonacoWrapper`: the trail's views and the editor tab; `ChangesDiff`)
-  picks it with `detectLanguage(path, text?)` (`src/components/editor/MonacoWrapper.tsx`): the extension (a name with no
-  dot has none; `toml` is `ini`), else a known name (`Dockerfile*`, `Makefile`/`GNUmakefile` as shell, shell dotfiles,
-  `Gemfile`/`Rakefile`), else the first line's `#!` (through `/usr/bin/env [-S]`), else `plaintext`. A known extension
-  wins over a `#!`. `ChangesDiff` gives it the working copy's text, a deleted file's HEAD text.
+  picks it with `detectLanguage(path, text?)` (`src/components/editor/detectLanguage.ts`, which imports nothing;
+  `MonacoWrapper.tsx` re-exports it): the extension (a name with no dot has none; `toml` is `ini`), else a known name
+  (`Dockerfile*`, `Makefile`/`GNUmakefile` as shell, shell dotfiles, `Gemfile`/`Rakefile`), else the first line's `#!`
+  (through `/usr/bin/env [-S]`), else `plaintext`. A known extension wins over a `#!`. `ChangesDiff` gives it the
+  working copy's text, a deleted file's HEAD text.
+- **The diff pop-ups (story DH1):** `TaskReview` gives `CodeView` `language={detectLanguage(file.path)}`,
+  `PullRequestDialog` `detectLanguage(selected)`: the real file's language by its path only, never the diff text, so a
+  `#!` in a diff is not read. They import it from `detectLanguage.ts`, so Monaco stays out of their chunks. The model
+  stays the pop-up's own (`<root>/.task-<sha>/<path>.diff`, `<root>/.pr-<n>/<path>.diff`). Diff text is not valid
+  code, so no validation marks: every read-only `MonacoWrapper` already sets `renderValidationDecorations: "off"`, and
+  `CodeView` is always read-only. The `+`/`-` text, gutter labels, `diffMarks`, links and the PR comment overlay are
+  unchanged.
 
 ## The explorer (story CT5b, `src/components/codetrail/RepoSections.tsx`)
 

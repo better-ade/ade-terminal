@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import PopupDialog from "../ui/PopupDialog";
+import { detectLanguage } from "../editor/detectLanguage";
 import { diffMarks, parseDiff, type FileDiff } from "../../lib/pullRequests";
 import { readJson } from "../../lib/storage";
 import {
@@ -216,8 +217,10 @@ export default function TaskReview({ tabId, task, onClose }: { tabId: string; ta
               <Suspense fallback={null}>
                 <CodeView
                   key={reviewKey(file)}
-                  // Its own model: never the file's (an open tab's), and no language checks on diff text.
+                  // Its own model: never the file's (an open tab's). Story DH1: coloured as the
+                  // file's language, by its path only (never a `#!` in the diff text).
                   path={`${file.root}/.task-${newest}/${file.path}.diff`}
+                  language={detectLanguage(file.path)}
                   head={{ text: shown.text, size: shown.text.length, truncated: false, binary: false, lossy: false }}
                   focusOnMount={false}
                   marks={marks}
