@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 /**
  * Story PR1: a read-only pull request viewer beside the session. `gh` is the
@@ -243,5 +245,81 @@ describe("pr1_read_only", () => {
     // The dialog's own actions read or close, nothing else.
     expect(within(dialog).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)
       .filter((n) => !/src\/|^Comment$/.test(n ?? ""))).toEqual(["Open on GitHub", expect.stringMatching(/Maximize/), expect.stringMatching(/Close/)]);
+  });
+});
+
+// Story DH1: the pull request pop-up colours each file's diff by that file's language.
+const DH1_DIFF = [
+  ...DIFF.split("\n").slice(0, 8),
+  "diff --git a/scripts/build.py b/scripts/build.py",
+  "--- a/scripts/build.py",
+  "+++ b/scripts/build.py",
+  "@@ -1,1 +1,1 @@",
+  "-print(0)",
+  "+print(1)",
+  "diff --git a/notes.txt b/notes.txt",
+  "--- a/notes.txt",
+  "+++ b/notes.txt",
+  "@@ -0,0 +1,1 @@",
+  "+#!/usr/bin/env python3",
+  "",
+].join("\n");
+const DH1_VIEW: PrView = {
+  ...VIEW,
+  files: [
+    { path: "src/a.ts", additions: 2, deletions: 0 },
+    { path: "scripts/build.py", additions: 1, deletions: 1 },
+    { path: "notes.txt", additions: 1, deletions: 0 },
+  ],
+};
+/** PR 97 open in its dialog, with a TypeScript, a Python and a text file. */
+const openDh1Pr = async () => {
+  h.handlers.pr_view = async () => DH1_VIEW;
+  h.handlers.pr_diff = async () => DH1_DIFF;
+  render(<PullRequests tabId="t1" repos={[ARENA]} />);
+  fireEvent.click(within(await group("ardata-tech/stats-arena")).getByRole("button", { name: /Schedule card/ }));
+  const dialog = await screen.findByRole("dialog", { name: /Schedule card/ });
+  await findMountedEditor();
+  await waitFor(() => expect(lastEditor().getValue()).toBe("@@ -40,3 +40,4 @@\n keep 40\n+new 41\n+new 42\n keep 42"));
+  return dialog;
+};
+const lastRender = () => stub.renders[stub.renders.length - 1];
+const lastOptions = () => lastRender().options as Record<string, unknown>;
+const pick = async (dialog: HTMLElement, path: RegExp, text: string) => {
+  fireEvent.click(within(within(dialog).getByRole("list", { name: "Changed files" })).getByRole("button", { name: path }));
+  await waitFor(() => expect(lastEditor().getValue()).toBe(text));
+};
+
+describe("dh1_pr_language", () => {
+  it("dh1_pr_language: each file's diff takes that file's language; the model stays the pop-up's own .diff", async () => {
+    const dialog = await openDh1Pr();
+    expect(lastRender().language).toBe("typescript");
+    expect(lastOptions().ariaLabel).toBe("a.ts.diff, read-only");
+    await pick(dialog, /scripts\/build\.py/, "@@ -1,1 +1,1 @@\n-print(0)\n+print(1)");
+    expect(lastRender().language).toBe("python");
+    expect(lastOptions().ariaLabel).toBe("build.py.diff, read-only");
+  });
+
+  it("dh1_pr_language: detectLanguage comes from a module without Monaco, so the PR list's chunk stays light", () => {
+    const src = readFileSync(resolve(__dirname, "../PullRequestDialog.tsx"), "utf8");
+    expect(src).toMatch(/import \{ detectLanguage \} from "\.\.\/editor\/detectLanguage";/);
+    expect(src).not.toMatch(/from "[^"]*(MonacoWrapper|monaco-editor|@monaco-editor\/react)"/);
+  });
+});
+
+describe("dh1_no_error_marks", () => {
+  it("dh1_no_error_marks: the PR pop-up's editor shows no validation marks on diff text", async () => {
+    await openDh1Pr();
+    expect(lastRender().language).toBe("typescript");
+    expect(lastOptions().renderValidationDecorations).toBe("off");
+  });
+});
+
+describe("dh1_diff_text_not_read", () => {
+  it("dh1_diff_text_not_read: a `#!/usr/bin/env python3` line in notes.txt's diff leaves it plain text", async () => {
+    const dialog = await openDh1Pr();
+    await pick(dialog, /notes\.txt/, "@@ -0,0 +1,1 @@\n+#!/usr/bin/env python3");
+    expect(lastRender().language).toBe("plaintext");
+    expect(lastOptions().ariaLabel).toBe("notes.txt.diff, read-only");
   });
 });

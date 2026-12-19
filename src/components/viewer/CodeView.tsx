@@ -41,6 +41,7 @@ export default function CodeView({
   links,
   overlay,
   onEditor,
+  language,
 }: {
   path: string;
   head: TextHead;
@@ -68,6 +69,8 @@ export default function CodeView({
   overlay?: (editor: monacoEditor.IStandaloneCodeEditor) => ReactNode;
   /** Story PO1: the editor once mounted, so the Preview can carry its line to Dock or Pop out. */
   onEditor?: (editor: monacoEditor.IStandaloneCodeEditor) => void;
+  /** Story DH1: the editor's language, in place of the one `path` and the text give. */
+  language?: string;
 }) {
   const name = path.split("/").pop() || path;
   const mine = reveal && reveal.path === path ? reveal : undefined;
@@ -161,6 +164,7 @@ export default function CodeView({
           onRevealed={onRevealed}
           ariaLabel={`${name}, read-only`}
           onTrace={onTrace}
+          language={language}
           onEditor={needsEditor || onEditor ? (e) => { if (needsEditor) setEditor(e); onEditor?.(e); } : undefined}
         />
         {editor && overlay?.(editor)}

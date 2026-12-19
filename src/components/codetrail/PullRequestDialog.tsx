@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import PopupDialog from "../ui/PopupDialog";
+import { detectLanguage } from "../editor/detectLanguage";
 import LineComments from "./LineComments";
 import PromptTray from "./PromptTray";
 import GhNote from "./GhNote";
@@ -140,8 +141,10 @@ export default function PullRequestDialog({
                 <Suspense fallback={null}>
                   <CodeView
                     key={selected}
-                    // Its own model: never the file's (an open tab's), and no language checks on diff text.
+                    // Its own model: never the file's (an open tab's). Story DH1: coloured as the
+                    // file's language, by its path only (never a `#!` in the diff text).
                     path={`${root}/.pr-${pr.number}/${selected}.diff`}
+                    language={detectLanguage(selected)}
                     head={{ text: diff.text, size: diff.text.length, truncated: false, binary: false, lossy: false }}
                     focusOnMount={false}
                     marks={marks}

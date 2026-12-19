@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 /**
  * Story TT1: a click on a Task trail row opens `TaskReview`, a review of every
@@ -333,5 +335,83 @@ describe("esc_closes_and_focus_returns", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.activeElement).toBe(row);
+  });
+});
+
+// Story DH1: the review colours each file's diff by that file's language.
+const D1 = sha("7");
+const DH1_PATHS = ["Makefile", "data/blob.qqq", "notes.txt", "src/a.ts", "tool/run.py"];
+const DH1_DIFF = [
+  ...patch("Makefile", ["@@ -0,0 +1,1 @@", "+all:"]),
+  ...patch("data/blob.qqq", ["@@ -0,0 +1,1 @@", "+blob"]),
+  ...patch("notes.txt", ["@@ -0,0 +1,2 @@", "+#!/usr/bin/env python3", "+print(1)"]),
+  ...patch("src/a.ts", ["@@ -0,0 +1,1 @@", "+const a = 1;"]),
+  ...patch("tool/run.py", ["@@ -0,0 +1,1 @@", "+print(1)"]),
+  "",
+].join("\n");
+/** A one-commit task touching a file of each kind; its review open. */
+const openDh1Review = async () => {
+  commits = {
+    "/code/api": [{ sha: D1, when: ago(HOUR), subject: "feat: colours (story T9)", story: "T9", files: DH1_PATHS.map((p) => text(p, 1, 0)) }],
+  };
+  h.handlers.trail_commit_diff = async () => ({ diff: DH1_DIFF, truncated: false });
+  render(<TaskTrail tabId="t1" repos={[API]} onOpen={() => {}} />);
+  const list = await screen.findByRole("list", { name: "Tasks" });
+  await waitFor(() => expect(list.querySelectorAll(".it-task").length).toBe(1));
+  fireEvent.click(list.querySelector<HTMLButtonElement>(".it-task")!);
+  const dialog = await screen.findByRole("dialog", { name: /feat: colours \(story T9\)/ });
+  expect(options(dialog).map((o) => o.querySelector(".tr-file__path")?.textContent)).toEqual(DH1_PATHS);
+  return dialog;
+};
+const lastRender = () => stub.renders[stub.renders.length - 1];
+const lastOptions = () => lastRender().options as Record<string, unknown>;
+/** Select the file at `i` and wait for its diff in the editor. */
+const showFile = async (dialog: HTMLElement, i: number, content: string) => {
+  fireEvent.click(options(dialog)[i]);
+  await findMountedEditor();
+  await waitFor(() => expect(lastEditor().getValue()).toBe(`${short(D1)} feat: colours (story T9)\n@@ -0,0 +1,${content.split("\n").length} @@\n${content}`));
+};
+
+describe("dh1_task_review_language", () => {
+  it("dh1_task_review_language: each file's diff takes that file's language; the model stays the pop-up's own .diff", async () => {
+    const dialog = await openDh1Review();
+    const cases: [number, string, string, string][] = [
+      [3, "+const a = 1;", "typescript", "a.ts.diff"],
+      [4, "+print(1)", "python", "run.py.diff"],
+      [0, "+all:", "shell", "Makefile.diff"],
+      [1, "+blob", "plaintext", "blob.qqq.diff"],
+    ];
+    for (const [i, content, language, name] of cases) {
+      await showFile(dialog, i, content);
+      expect(lastRender().language).toBe(language);
+      // The editor's own model (CodeView keys it by the pop-up's path), named after it.
+      expect(lastOptions().ariaLabel).toBe(`${name}, read-only`);
+    }
+  });
+
+  it("dh1_task_review_language: detectLanguage comes from a module without Monaco, so the pop-up's chunk stays light", () => {
+    const src = readFileSync(resolve(__dirname, "../TaskReview.tsx"), "utf8");
+    expect(src).toMatch(/import \{ detectLanguage \} from "\.\.\/editor\/detectLanguage";/);
+    expect(src).not.toMatch(/from "[^"]*(MonacoWrapper|monaco-editor|@monaco-editor\/react)"/);
+    const lang = readFileSync(resolve(__dirname, "../../editor/detectLanguage.ts"), "utf8");
+    expect(lang).not.toMatch(/^\s*import\s/m);
+  });
+});
+
+describe("dh1_no_error_marks", () => {
+  it("dh1_no_error_marks: the review's editor shows no validation marks on diff text", async () => {
+    const dialog = await openDh1Review();
+    await showFile(dialog, 3, "+const a = 1;");
+    expect(lastRender().language).toBe("typescript");
+    expect(lastOptions().renderValidationDecorations).toBe("off");
+  });
+});
+
+describe("dh1_diff_text_not_read", () => {
+  it("dh1_diff_text_not_read: a `#!/usr/bin/env python3` line in notes.txt's diff leaves it plain text", async () => {
+    const dialog = await openDh1Review();
+    await showFile(dialog, 2, "+#!/usr/bin/env python3\n+print(1)");
+    expect(lastRender().language).toBe("plaintext");
+    expect(lastOptions().ariaLabel).toBe("notes.txt.diff, read-only");
   });
 });
