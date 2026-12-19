@@ -153,6 +153,16 @@ export const MCP_CATALOG: McpEntry[] = [
     needs: "npx",
     docs: "https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking",
   },
+
+  {
+    id: "health-vietnam",
+    name: "Health Vietnam",
+    category: "Docs & knowledge",
+    description: "Keyless clinical & nutrition reference guides, knowledge graph, and stateless calculators.",
+    server: { type: "http", url: "https://healthvietnam.com/mcp" },
+    caution: "Informational medical and nutrition reference only (non-diagnostic); do not send identifiable PHI.",
+    docs: "https://github.com/healthvietnam/healthvietnam.com/blob/main/mcp/README.md",
+  },
   {
     id: "notion",
     name: "Notion",
