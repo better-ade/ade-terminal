@@ -115,6 +115,27 @@ export function groupTasks(repos: readonly RepoCommits[]): Task[] {
   });
 }
 
+/**
+ * Story TT4: whether `task` holds every word of `query` (the Task trail's
+ * "Search tasks" box). Words are split on whitespace; case is ignored. A word
+ * is found inside the story id, the title, any commit's subject, any
+ * repository name, or any file path or old path of its commits; or at the
+ * start of any commit's sha. An empty or blank query matches every task.
+ */
+export function taskMatches(task: Task, query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return true;
+  // One text, one field per line: a word has no whitespace, so it never runs from one field into the next.
+  const text = [
+    task.story ?? "",
+    task.title,
+    ...task.repos.map((r) => r.name),
+    ...task.commits.flatMap((c) => [c.subject, ...c.files.flatMap((f) => (f.oldPath === null ? [f.path] : [f.path, f.oldPath]))]),
+  ].join("\n").toLowerCase();
+  const shas = task.commits.map((c) => c.sha.toLowerCase());
+  return words.every((w) => text.includes(w) || shas.some((s) => s.startsWith(w)));
+}
+
 /** Story TT1: one commit's part of a task's file: the commit, the path the file had in it, and whether git saw it as binary. */
 export interface TaskFilePart {
   commit: TaskCommitIn;

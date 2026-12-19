@@ -3,7 +3,7 @@ import type { RecentRepo } from "./RecentFiles";
 import type { TrailPick } from "./RepoSections";
 import { relativeTime } from "../../lib/changes";
 import {
-  COMMITS_MAX, groupTasks, listTasks, TASK_DAYS, TASKS_REFRESH_MS,
+  COMMITS_MAX, groupTasks, listTasks, TASK_DAYS, taskMatches, TASKS_REFRESH_MS,
   type RepoCommits, type Task, type TaskList,
 } from "../../lib/taskTrail";
 
@@ -33,7 +33,8 @@ const counts = (added: number, removed: number) => `+${added} −${removed}`;
  * trail reports a new status for it, at most once every `TASKS_REFRESH_MS`.
  * It lists only the tasks (story TT3): a click or Enter on one opens
  * `TaskReview` on all its files (story TT1). Uncommitted files are in the
- * Code trail and Recent. Reads only.
+ * Code trail and Recent. A "Search tasks" box above the list narrows it
+ * (story TT4, `taskMatches`). Reads only.
  */
 export default function TaskTrail({
   tabId, repos,
@@ -45,6 +46,8 @@ export default function TaskTrail({
 }) {
   const [results, setResults] = useState<Record<string, Result>>({});
   const [review, setReview] = useState<Task | null>(null);
+  // Story TT4: the "Search tasks" box. Not kept: the view starts empty each time it shows.
+  const [query, setQuery] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const asked = useRef(new Map<string, Asked>());
   const alive = useRef(true);
@@ -127,6 +130,9 @@ export default function TaskTrail({
     });
     return groupTasks(lists);
   }, [repos, results]);
+  // Story TT4: the tasks the search finds, still newest first; again only on new tasks or a new query.
+  const found = useMemo(() => tasks.filter((t) => taskMatches(t, query)), [tasks, query]);
+  const sought = query.trim();
 
   const failed = repos.flatMap((r) => {
     const got = results[r.root];
@@ -144,6 +150,17 @@ export default function TaskTrail({
 
   return (
     <div className="it-trail">
+      <div className="it-search">
+        <input className="ct-filter" type="search" aria-label="Search tasks" placeholder="Search tasks" spellCheck={false}
+          value={query} onChange={(e) => setQuery(e.target.value)}
+          // Esc clears the box and stays in it; the app's own Esc (back to the terminal) only on an empty box.
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || !query) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setQuery("");
+          }} />
+      </div>
       {failed.map((f) => (
         <p key={f.root} className="ct-panel__note it-note" role="alert">{`Can't list ${f.name}'s commits: ${f.error}`}</p>
       ))}
@@ -151,7 +168,7 @@ export default function TaskTrail({
         <p key={r.root} className="ct-panel__note it-note">{`Showing the last ${COMMITS_MAX} commits of ${r.name}`}</p>
       ))}
       <ul className="it-list" aria-label="Tasks">
-        {tasks.map((t) => (
+        {found.map((t) => (
           <li key={t.key}>
             <button
               type="button"
@@ -181,6 +198,9 @@ export default function TaskTrail({
       </ul>
       {answered && failed.length === 0 && tasks.length === 0 && (
         <p className="ct-panel__note">{`No commits in the last ${TASK_DAYS} days`}</p>
+      )}
+      {tasks.length > 0 && found.length === 0 && (
+        <p className="ct-panel__note" role="status">{`No tasks match "${sought}"`}</p>
       )}
       {review && (
         <Suspense fallback={null}>

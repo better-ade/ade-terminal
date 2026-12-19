@@ -61,10 +61,10 @@ terminal tab, as `CodeTrailTab` keyed by that tab's id (so `trail_*` roots are r
   `ade-trail-panel-width` (in `PERSISTED_KEYS`), first use 40% of the window, min 280 px, clamped so the terminal keeps
   320 px (`useDragWidth` options `storageKey`, `initialFraction`, `keep`). Under 700 px the trail stacks (a container
   query on `.ct-panel`).
-- **Four views (story PR1; Recent, story RC1; Task trail, stories IT1, TT1 and TT3):** `TrailPanel` shows Code trail |
-  Task trail | Pull requests | Recent (`role="tab"`, Code trail first). `CodeTrailTab` stays mounted, hidden, under
-  the other three, so its roots stay registered and its watches run. Pull requests: `.ade/context/pull-requests.md`.
-  Task trail: "Task trail (stories IT1, TT1 and TT3)" below.
+- **Four views (story PR1; Recent, story RC1; Task trail, stories IT1, TT1, TT3 and TT4):** `TrailPanel` shows
+  Code trail | Task trail | Pull requests | Recent (`role="tab"`, Code trail first). `CodeTrailTab` stays mounted,
+  hidden, under the other three, so its roots stay registered and its watches run. Pull requests:
+  `.ade/context/pull-requests.md`. Task trail: "Task trail (stories IT1, TT1, TT3 and TT4)" below.
 - **Recent (story RC1, `src/components/codetrail/RecentFiles.tsx`):** one flat list (`role="listbox"` "Recent files")
   of the trail's changed files. It reads no files and watches nothing of its own: `CodeTrailTab`'s `onChanges` reports
   `{ repos: { root, name, files: ChangedFile[] }[], open }`, the latest `changes_status` of each repository the
@@ -407,14 +407,15 @@ type TrailHistory = { steps: TrailStep[]; at: number };   // at = -1 when empty;
   (or alone on an empty draft) and opens. The same is `ScratchpadHandle.append(text)`.
 - A send clears the comments; Clear drops them. `src/lib/linePrompt.ts` is in `docs/perf-budget.json` `mustBeLazy`.
 
-## Task trail (stories IT1, TT1 and TT3)
+## Task trail (stories IT1, TT1, TT3 and TT4)
 
 `_bmad-output/backlog/story-it1-the-implementation-view-shows-changes-per-task.md`,
-`_bmad-output/backlog/story-tt1-the-task-trail-opens-a-review-of-a-tasks-files.md` and
-`_bmad-output/backlog/story-tt3-the-task-trail-lists-only-tasks.md`. The panel's Task trail view (IT1 called it
+`_bmad-output/backlog/story-tt1-the-task-trail-opens-a-review-of-a-tasks-files.md`,
+`_bmad-output/backlog/story-tt3-the-task-trail-lists-only-tasks.md` and
+`_bmad-output/backlog/story-tt4-search-the-task-trail.md`. The panel's Task trail view (IT1 called it
 Implementation; TT1 renamed it) (`src/components/codetrail/TaskTrail.tsx`, `TaskReview.tsx`; `src/lib/taskTrail.ts`,
 in `mustBeLazy`): the code changes per task, from the commits of the trail's repositories. Backend:
-`src-tauri/src/task_trail.rs`. Reads only; TT1 and TT3 add no command.
+`src-tauri/src/task_trail.rs`. Reads only; TT1, TT3 and TT4 add no command.
 
 | Command | Args (JS) | Returns |
 |---|---|---|
@@ -449,9 +450,19 @@ in `mustBeLazy`): the code changes per task, from the commits of the trail's rep
   - Tasks (`role="list"` "Tasks"): a row (`.it-task`, a button) shows the story as a badge, the title, the
     repositories, "N commits", `+added −removed` and its newest commit's relative time. A click or Enter on it opens
     `TaskReview` (TT1, below).
+  - **Search (story TT4):** a box above the notes and the list, `<input className="ct-filter" type="search"
+    aria-label="Search tasks" placeholder="Search tasks">` (the Explorer's filter look, kept in sight while the list
+    scrolls), filters the list as you type; the order stays newest first. `taskMatches(task, query)` (pure): the
+    query is split on whitespace, case is ignored, and every word must be found; an empty or blank query matches every
+    task. A word is found inside the story id, the title, any commit's subject, any repository name, or any file path
+    or old path of its commits, or at the start of any commit's sha (prefix only). The diff text is not searched; only
+    the loaded tasks are (the window above). Esc in the box, when it holds text, clears it and keeps focus there (the
+    key goes no further, so the app's Esc does not move focus to the terminal). A found task opens `TaskReview` as any
+    task does; focus returns to its row. The query is not kept: the view starts with an empty box each time it shows.
   - Notes: "Can't list <repo>'s commits: <error>" (the others still list); "Showing the last 200 commits of <repo>"
     when capped; "No commits in the last 14 days" when every repository answered, none failed, and there are no
-    tasks, whether or not files are uncommitted.
+    tasks, whether or not files are uncommitted (with or without a query); `No tasks match "<query>"` (`role="status"`,
+    the query trimmed) when there are tasks and the search finds none. The other notes stay while searching.
 - **The review (story TT1, `TaskReview`, lazy; `PopupDialog`, `PullRequestDialog`'s layout; reads only).**
   - `taskFiles(task)` (pure): each file the task touched, once per repository and path, as `TaskFileIn` `{ root, repo,
     path, oldPath, added, removed, binary, commits: { commit, path, binary }[] }`. Lines are summed; `binary` if any

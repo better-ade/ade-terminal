@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupTasks, taskFiles, type TaskCommit, type TaskFile } from "../taskTrail";
+import { groupTasks, taskFiles, taskMatches, type TaskCommit, type TaskFile } from "../taskTrail";
 
 /** Story IT1: the pure grouping of the trail's commits into tasks. */
 
@@ -138,5 +138,61 @@ describe("task_files_once", () => {
       commit("t1", 1, "mv (story T3)", "T3", [moved("a.ts", "b.ts", 0, 0)]),
     ] }]);
     expect(taskFiles(twice).map((f) => [f.path, f.oldPath, f.commits.length])).toEqual([["c.ts", "a.ts", 2]]);
+  });
+});
+
+/** Story TT4: what the Task trail's "Search tasks" box finds in a task. */
+describe("tt4_task_matches", () => {
+  const moved = (oldPath: string, path: string): TaskFile => ({ path, oldPath, added: 0, removed: 0, binary: false });
+  // Each word below is in one place only: the story id is not in any subject, the repositories' roots are not searched.
+  const [task] = groupTasks([
+    { root: "/code/hub", name: "Hubapi", commits: [
+      commit("deadbeef00112233445566778899aabbccddeeff", 3000, "feat: Search box", "TT4", [moved("src/lib/Seeker.ts", "src/lib/Finder.ts")]),
+    ] },
+    { root: "/code/site", name: "Portal", commits: [
+      commit("c0ffee9988776655443322110000111122223333", 2000, "fix: escape key", "TT4", [file("docs/Guide.md", 1, 0)]),
+    ] },
+  ]);
+  const [loose] = groupTasks([{ root: "/r", name: "r", commits: [commit("0123456789abcdef0123456789abcdef01234567", 1, "chore: tidy", null, [])] }]);
+
+  it("tt4_task_matches: a word is found in the story id, the title, any commit's subject, any repository name, any file path and old path, ignoring case", () => {
+    expect(task.story).toBe("TT4");
+    expect(task.title).toBe("feat: Search box");
+    for (const word of [
+      "tt4", // the story id
+      "SEARCH", // the title (the newest commit's subject)
+      "Escape", // an older commit's subject
+      "hubapi", "PORTAL", // the repository names
+      "finder.TS", "guide", // the file paths
+      "seeker", // a rename's old path
+    ]) {
+      expect(taskMatches(task, word), word).toBe(true);
+    }
+    expect(taskMatches(task, "zebra")).toBe(false);
+    // A task with no story: nothing reads "null".
+    expect(taskMatches(loose, "null")).toBe(false);
+    expect(taskMatches(loose, "tidy")).toBe(true);
+  });
+
+  it("tt4_task_matches: a sha matches by prefix only, ignoring case", () => {
+    expect(taskMatches(task, "deadbeef")).toBe(true);
+    expect(taskMatches(task, "DEADBE")).toBe(true);
+    expect(taskMatches(task, "c0ffee99")).toBe(true); // an older commit's sha
+    expect(taskMatches(task, "deadbeef00112233445566778899aabbccddeeff")).toBe(true);
+    // Inside a sha, not at its start.
+    expect(taskMatches(task, "beef0011")).toBe(false);
+    expect(taskMatches(task, "ee99887766")).toBe(false);
+  });
+
+  it("tt4_task_matches: every word must match, wherever each is; an empty or blank query matches everything", () => {
+    expect(taskMatches(task, "search escape portal")).toBe(true);
+    expect(taskMatches(task, "  tt4\tdeadbeef\n guide ")).toBe(true);
+    expect(taskMatches(task, "search zebra")).toBe(false);
+    expect(taskMatches(task, "search beef0011")).toBe(false);
+    // Words are not phrases: "box escape" is in no one field, but each word is in one.
+    expect(taskMatches(task, "box escape")).toBe(true);
+    expect(taskMatches(task, "")).toBe(true);
+    expect(taskMatches(task, "   \t ")).toBe(true);
+    expect(taskMatches(loose, "")).toBe(true);
   });
 });

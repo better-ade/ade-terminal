@@ -228,6 +228,8 @@
 .it-trail { flex: 1; min-height: 0; overflow: auto; padding-bottom: 4px; }
 .it-list { list-style: none; margin: 0; padding: 0; }
 .it-note { padding: 6px 12px; }
+/* Story TT4: the "Search tasks" box (the Explorer's .ct-filter), kept in sight above the scrolling list. */
+.it-search { position: sticky; top: 0; z-index: 1; padding: 6px 12px; background: var(--bg-secondary); }
 .it-task { display: flex; width: 100%; padding: 4px 12px; background: none; border: none; text-align: left; cursor: pointer; color: var(--text-primary); }
 .it-task:hover { background: var(--bg-hover, rgba(255, 255, 255, 0.04)); }
 .it-task:focus-visible { outline: 1px solid var(--accent, #7c8fff); outline-offset: -1px; }

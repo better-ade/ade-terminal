@@ -285,3 +285,133 @@ describe("it1_errors_and_empty", () => {
     expect(screen.queryByText("Showing the last 200 commits of web")).toBeNull();
   });
 });
+
+/** Story TT4: the "Search tasks" box at the top of the Task trail. */
+describe("tt4_search_filters", () => {
+  // A third task, in web only, between FS4 (2 h) and the loose "chore: tidy" (5 h).
+  const TT4_COMMIT: TaskCommit = {
+    sha: "5566778899aabbccddeeff001122334455667788", when: ago(4 * HOUR), subject: "docs: search notes (story TT4)", story: "TT4",
+    files: [{ path: "docs/search.md", oldPath: null, added: 9, removed: 0, binary: false }],
+  };
+  const withTt4 = () => {
+    h.handlers.trail_tasks = async ({ root }) => ({
+      commits: root === "/code/web" ? [...commits["/code/web"], TT4_COMMIT] : commits[String(root)] ?? [],
+      capped: false,
+    });
+  };
+  const box = () => screen.getByRole("searchbox", { name: "Search tasks" }) as HTMLInputElement;
+  const titles = async () => (await taskRows()).map((r) => r.querySelector(".it-task__title")?.textContent);
+  const type = (value: string) => fireEvent.change(box(), { target: { value } });
+  const ALL = ["feat: the api side (story FS4)", "docs: search notes (story TT4)", "chore: tidy"];
+
+  it("tt4_search_filters: typing in \"Search tasks\" leaves only the matching rows, newest first; clearing the box shows them all again", async () => {
+    withTt4();
+    render(<TaskTrail tabId="t1" repos={[API, WEB]} />);
+    await waitFor(async () => expect(await titles()).toEqual(ALL));
+    // The Explorer's filter look, above the list.
+    const input = box();
+    expect(input.className).toBe("ct-filter");
+    expect(input.type).toBe("search");
+    expect(input.placeholder).toBe("Search tasks");
+    expect(input.getAttribute("spellcheck")).toBe("false");
+    expect(input.compareDocumentPosition(screen.getByRole("list", { name: "Tasks" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // "api": FS4 (its title and repository) and the loose commit (its repository), newest first; not TT4 (web only).
+    type("api");
+    expect(await titles()).toEqual(["feat: the api side (story FS4)", "chore: tidy"]);
+    // A file path.
+    type("README");
+    expect(await titles()).toEqual(["chore: tidy"]);
+    // Two words: each must match.
+    type("fs4 web");
+    expect(await titles()).toEqual(["feat: the api side (story FS4)"]);
+    // A sha prefix.
+    type("5566778");
+    expect(await titles()).toEqual(["docs: search notes (story TT4)"]);
+    type("");
+    expect(await titles()).toEqual(ALL);
+  });
+
+  it("tt4_search_filters: the notes stay while searching", async () => {
+    h.handlers.trail_tasks = async ({ root }) => {
+      if (root === "/code/api") throw "git log failed in /code/api";
+      return { commits: commits[String(root)], capped: true };
+    };
+    render(<TaskTrail tabId="t1" repos={[API, WEB]} />);
+    await waitFor(async () => expect(await taskRows()).toHaveLength(1));
+    type("zebra");
+    expect(screen.getByText("Can't list api's commits: git log failed in /code/api")).toBeTruthy();
+    expect(screen.getByText("Showing the last 200 commits of web")).toBeTruthy();
+  });
+});
+
+describe("tt4_search_no_match", () => {
+  const box = () => screen.getByRole("searchbox", { name: "Search tasks" }) as HTMLInputElement;
+
+  it("tt4_search_no_match: with a query and no matching task, the view says No tasks match \"<query>\", not \"No commits in the last 14 days\"", async () => {
+    render(<TaskTrail tabId="t1" repos={[API, WEB]} />);
+    await waitFor(async () => expect(await taskRows()).toHaveLength(2));
+    fireEvent.change(box(), { target: { value: "zebra" } });
+    expect(await screen.findByText('No tasks match "zebra"')).toBeTruthy();
+    expect(await taskRows()).toEqual([]);
+    expect(screen.queryByText("No commits in the last 14 days")).toBeNull();
+    // A match again: the note goes.
+    fireEvent.change(box(), { target: { value: "tidy" } });
+    await waitFor(async () => expect(await taskRows()).toHaveLength(1));
+    expect(screen.queryByText(/No tasks match/)).toBeNull();
+  });
+
+  it("tt4_search_no_match: with no tasks at all, a query still says \"No commits in the last 14 days\"", async () => {
+    h.handlers.trail_tasks = async () => ({ commits: [], capped: false });
+    render(<TaskTrail tabId="t1" repos={[API, WEB]} />);
+    expect(await screen.findByText("No commits in the last 14 days")).toBeTruthy();
+    fireEvent.change(box(), { target: { value: "zebra" } });
+    expect(screen.getByText("No commits in the last 14 days")).toBeTruthy();
+    expect(screen.queryByText(/No tasks match/)).toBeNull();
+  });
+});
+
+describe("tt4_search_escape", () => {
+  it("tt4_search_escape: Esc in the box clears it, shows every task again, and focus stays in the box", async () => {
+    render(<TaskTrail tabId="t1" repos={[API, WEB]} />);
+    await waitFor(async () => expect(await taskRows()).toHaveLength(2));
+    const input = screen.getByRole("searchbox", { name: "Search tasks" }) as HTMLInputElement;
+    input.focus();
+    fireEvent.change(input, { target: { value: "readme" } });
+    await waitFor(async () => expect(await taskRows()).toHaveLength(1));
+    // The app's own Esc (useKeybindings, on window) would move focus to the terminal: it must not see this one.
+    const app = vi.fn();
+    window.addEventListener("keydown", app);
+    try {
+      fireEvent.keyDown(input, { key: "Escape" });
+    } finally {
+      window.removeEventListener("keydown", app);
+    }
+    expect(input.value).toBe("");
+    expect(document.activeElement).toBe(input);
+    expect(app).not.toHaveBeenCalled();
+    await waitFor(async () => expect(await taskRows()).toHaveLength(2));
+  });
+});
+
+describe("tt4_search_opens_review", () => {
+  it("tt4_search_opens_review: a click on a found task opens TaskReview on that task; closing it returns focus to the row", async () => {
+    render(<TaskTrail tabId="t1" repos={[API, WEB]} />);
+    await waitFor(async () => expect(await taskRows()).toHaveLength(2));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search tasks" }), { target: { value: "readme" } });
+    await waitFor(async () => expect(await taskRows()).toHaveLength(1));
+    const [tidy] = await taskRows();
+    expect(tidy.querySelector(".it-task__title")?.textContent).toBe("chore: tidy");
+
+    fireEvent.click(tidy);
+    const review = await screen.findByRole("dialog", { name: /chore: tidy/ });
+    expect(within(screen.getByRole("listbox", { name: "Task files" })).getAllByRole("option").map((o) => o.querySelector(".tr-file__path")?.textContent))
+      .toEqual(["README.md"]);
+    fireEvent.keyDown(review, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(tidy);
+    // The search is still in place.
+    expect((screen.getByRole("searchbox", { name: "Search tasks" }) as HTMLInputElement).value).toBe("readme");
+    expect(await taskRows()).toEqual([tidy]);
+  });
+});
