@@ -576,7 +576,8 @@ mod tests {
     fn vc_every_os_write_is_protected() {
         assert!(SECRET.concealed && SECRET.local_only && SECRET.no_history && SECRET.no_cloud && SECRET.no_monitor);
         // The Windows and Linux writers only compile there: each is read alone.
-        let src = include_str!("secret_clipboard.rs");
+        // A Windows checkout has CRLF line ends.
+        let src = include_str!("secret_clipboard.rs").replace("\r\n", "\n");
         let section = |from: &str| {
             let at = src.find(from).unwrap();
             &src[at..at + src[at..].find("set.text(value)").unwrap()]
