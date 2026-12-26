@@ -8,7 +8,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useTabStore } from "../stores/tabStore";
 import { focusActiveTerminal, isPaneActive } from "../hooks/useTerminal";
 import { PtyStartingError, writePty } from "../lib/terminalCommands";
-import { SCRATCHPAD_APPEND_EVENT } from "../lib/scratchpadAppend";
+import { SCRATCHPAD_APPEND_EVENT, SCRATCHPAD_SKILL_EVENT, withSkillCommand } from "../lib/scratchpadAppend";
 import { compactText, estimateTokens, type CompactResult } from "../lib/compactText";
 import { fmtInt } from "../lib/tokenUsage";
 import { lintPrompt } from "../lib/promptLint";
@@ -866,6 +866,22 @@ const Scratchpad = forwardRef<ScratchpadHandle>((_props, ref) => {
     window.addEventListener(SCRATCHPAD_APPEND_EVENT, onAppend);
     return () => window.removeEventListener(SCRATCHPAD_APPEND_EVENT, onAppend);
   }, [append]);
+
+  // A skill picked in the command palette: `/name ` starts the draft.
+  useEffect(() => {
+    const onSkill = (e: Event) => {
+      const { name } = (e as CustomEvent<{ name: string }>).detail;
+      setText((t) => withSkillCommand(t, name));
+      setIsOpen(true);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        el?.focus();
+        el?.setSelectionRange(el.value.length, el.value.length);
+      });
+    };
+    window.addEventListener(SCRATCHPAD_SKILL_EVENT, onSkill);
+    return () => window.removeEventListener(SCRATCHPAD_SKILL_EVENT, onSkill);
+  }, []);
 
   useImperativeHandle(ref, () => ({
     toggle,

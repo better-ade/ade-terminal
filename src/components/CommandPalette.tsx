@@ -14,6 +14,8 @@ import { revealLabel, revealPath, tabRevealPath } from "../lib/reveal";
 import { requestCloseAll, requestRestartTabs } from "../lib/restartTerminals";
 import { invoke } from "@tauri-apps/api/core";
 import { ADE_COMMANDS } from "../lib/adeCommands";
+import { listSkills, type Skill } from "../lib/skills";
+import { setSkillCommand } from "../lib/scratchpadAppend";
 import { runInNewTab, sendToActiveTerminal } from "../lib/terminalCommands";
 
 interface PaletteItem {
@@ -21,6 +23,8 @@ interface PaletteItem {
   label: string;
   shortcut?: string;
   category: string;
+  /** Shown after the label, as plain text: a skill's description. */
+  detail?: string;
   /** More text the search matches: an ADE entry's command ("ade doctor"). */
   keywords?: string;
   action: () => void;
@@ -34,6 +38,7 @@ const CATEGORY_COLORS: Record<string, string> = {
   Recording: "#ff7b72",
   Contracts: "#f0883e",
   ADE: "#39c5cf",
+  Skills: "#f778ba",
 };
 
 // One import for every caller: two imports of the terminal module in flight
@@ -66,6 +71,21 @@ export default function CommandPalette({ onClose, onToggleScratchpad, onOpenAgen
   useEffect(() => {
     let live = true;
     invoke("check_command_exists", { command: "ade" }).then(() => { if (live) setAdeFound(true); }, () => {});
+    return () => { live = false; };
+  }, []);
+  // Read on each open, from the folder the active pane is in then.
+  const [skills, setSkills] = useState<Skill[]>([]);
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const { tabs, activeTabId } = useTabStore.getState();
+      const tab = tabs.find((t) => t.id === activeTabId);
+      const paneId = tab ? shownView(tab).activePaneId : null;
+      // No folder still lists the personal skills.
+      const cwd = paneId ? await terminalModule().then((m) => m.getPtyCwd(paneId)).catch(() => null) : null;
+      const found = await listSkills(cwd);
+      if (live) setSkills(found);
+    })().catch((e) => console.error("skills list failed", e));
     return () => { live = false; };
   }, []);
 
@@ -226,8 +246,19 @@ export default function CommandPalette({ onClose, onToggleScratchpad, onOpenAgen
       }
     }
 
+    for (const { name, description } of skills) {
+      actions.push({
+        id: `skill-${name}`,
+        label: `Skill: ${name}`,
+        detail: description,
+        category: "Skills",
+        keywords: `/${name} ${description ?? ""}`,
+        action: () => { onClose(); setSkillCommand(name); },
+      });
+    }
+
     return actions;
-  }, [tabs, activeTabId, addTab, setActiveTab, onClose, onToggleScratchpad, onOpenAgentPicker, onTogglePreview, onToggleFileBrowser, onOpenRecordings, adeFound]);
+  }, [tabs, activeTabId, addTab, setActiveTab, onClose, onToggleScratchpad, onOpenAgentPicker, onTogglePreview, onToggleFileBrowser, onOpenRecordings, adeFound, skills]);
 
   const filtered = useMemo(() => {
     if (!query) return items;
@@ -342,7 +373,7 @@ export default function CommandPalette({ onClose, onToggleScratchpad, onOpenAgen
                 onMouseEnter={() => setSelectedIndex(i)}
                 onClick={() => item.action()}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
                   <span
                     style={{
                       fontSize: "9px",
@@ -361,6 +392,11 @@ export default function CommandPalette({ onClose, onToggleScratchpad, onOpenAgen
                   <span style={{ fontSize: "13px", color: i === selectedIndex ? "var(--text-primary)" : "var(--text-secondary)" }}>
                     {item.label}
                   </span>
+                  {item.detail && (
+                    <span style={{ fontSize: "11px", color: "var(--text-muted)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {item.detail}
+                    </span>
+                  )}
                 </div>
                 {item.shortcut && (
                   <kbd
