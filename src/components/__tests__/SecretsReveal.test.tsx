@@ -279,6 +279,71 @@ describe("Secrets: copy", () => {
   });
 });
 
+describe("Secrets: copies pressed close together", () => {
+  /** A clipboard whose writes land only when the test lets them, in any order. */
+  function slowClipboard() {
+    const board = { holds: "", waiting: new Map<string, (fail?: string) => void>() };
+    tauri.copy = (name) =>
+      new Promise((resolve, reject) => {
+        board.waiting.set(name, (fail) => {
+          if (fail) return reject(fail);
+          board.holds = name;
+          resolve(null);
+        });
+      });
+    return board;
+  }
+
+  /** Lets one write land, if its command has been sent. */
+  async function land(board: ReturnType<typeof slowClipboard>, name: string, fail?: string) {
+    const release = board.waiting.get(name);
+    board.waiting.delete(name);
+    release?.(fail);
+    await settle();
+  }
+
+  it("sv_copy_last_press_wins: the clipboard and the notice name the last one pressed", async () => {
+    const board = slowClipboard();
+    await renderPanel();
+    await press("TOKEN_B", "Copy");
+    await press("TOKEN_A", "Copy");
+    // The second press would be quicker in the backend: its write lands first if it was sent.
+    await land(board, "TOKEN_A");
+    await land(board, "TOKEN_B");
+    await land(board, "TOKEN_A");
+    expect(board.holds).toBe("TOKEN_A");
+    expect(screen.getByRole("status").textContent).toBe("Copied TOKEN_A. Clears in 30 s.");
+  });
+
+  it("sv_copy_one_at_a_time: still so after the tab was left and reopened", async () => {
+    const board = slowClipboard();
+    await renderPanel();
+    await press("TOKEN_B", "Copy");
+    await act(async () => void fireEvent.click(screen.getByRole("tab", { name: /MCP/ })));
+    await settle();
+    await act(async () => void fireEvent.click(screen.getByRole("tab", { name: /Secrets/ })));
+    await settle();
+    await press("TOKEN_A", "Copy");
+    expect(called("vault_copy").map((c) => c.args)).toEqual([{ name: "TOKEN_B" }]);
+    await land(board, "TOKEN_B");
+    await land(board, "TOKEN_A");
+    expect(board.holds).toBe("TOKEN_A");
+    expect(screen.getByRole("status").textContent).toBe("Copied TOKEN_A. Clears in 30 s.");
+  });
+
+  it("sv_copy_failure_does_not_stall: the next copy still runs", async () => {
+    const board = slowClipboard();
+    await renderPanel();
+    await press("TOKEN_B", "Copy");
+    await press("TOKEN_A", "Copy");
+    await land(board, "TOKEN_B", "TOKEN_B couldn't be copied: the clipboard isn't available.");
+    await land(board, "TOKEN_A");
+    expect(board.holds).toBe("TOKEN_A");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Copied TOKEN_A. Clears in 30 s.");
+  });
+});
+
 describe("Secrets: where a value may go", () => {
   it("sv_no_value_in_logs_toasts_storage", async () => {
     const said: unknown[] = [];

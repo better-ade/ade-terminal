@@ -29,6 +29,13 @@ interface Revealed {
 const block = (e: { preventDefault: () => void }) => e.preventDefault();
 
 /**
+ * One copy at a time, in press order. `vault_copy` writes the clipboard in Rust,
+ * so dropping a late reply (as Reveal does) can't undo its write: the next one
+ * is not sent until it is back. Outside the component, so it outlives the tab.
+ */
+let lastCopy: Promise<unknown> = Promise.resolve();
+
+/**
  * The saved secrets, masked. The only place in the webview that reads a value
  * (`.ade/context/vault-read.md`): one at a time, on a press, held in this
  * component's state and nowhere else, and shown as a text node only.
@@ -88,8 +95,10 @@ export default function SecretRows({ secrets, usedBy, onReplace, onDelete, onNot
 
   const copy = async (name: string) => {
     onError(null);
+    const run = lastCopy.then(() => invoke("vault_copy", { name }));
+    lastCopy = run.catch(() => {});
     try {
-      await invoke("vault_copy", { name });
+      await run;
       onNotice(`Copied ${name}. Clears in 30 s.`);
     } catch (err) {
       onError(String(err));
