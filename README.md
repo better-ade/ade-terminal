@@ -42,6 +42,7 @@ ADE is a fast desktop terminal for macOS and Linux, built around **Claude Code**
 ## Also in ADE
 
 - **Clickable files, live preview and an editor**: any file clicked in the terminal opens beside it: Markdown with Mermaid, PDF, Word, images, HTML, and source code read-only in Monaco. *Open in tab* opens code in a Monaco editor tab that saves back to disk, with a live diagram pane for `.mmd` files.
+- **Code trail**: a panel docked beside each terminal tab with the folder's repositories and their changed files, each file shown whole with its changes against `HEAD` marked; its Task trail lists the code changes per task, from the repositories' commits.
 - **Voice dictation**: talk into the scratchpad instead of typing a long prompt.
 - **Auto-save and sync**: sessions restore after a crash; settings, notes and Claude memory sync through your own private git repo.
 - **Precision**, the default theme, with eight more presets (GitHub Dark, Dracula, Monokai Pro, Nord, Catppuccin Mocha, Solarized Dark, Tokyo Night, One Dark), per-colour overrides and a terminal palette that stays legible against the UI. The saved theme paints before the first frame, so a cold start never flashes.
@@ -52,7 +53,7 @@ ADE is a fast desktop terminal for macOS and Linux, built around **Claude Code**
 curl -fsSL https://ade.ardata.tech/install.sh | bash
 ```
 
-Works on macOS (Apple Silicon and Intel) and Linux x86_64. It picks the right
+Works on macOS (Apple Silicon and Intel) and Linux x86_64 and arm64. It picks the right
 build, checks it against the release's `SHA256SUMS`, and installs without sudo.
 Pass `--dry-run` to see what it would do, or `--help` for the options.
 
