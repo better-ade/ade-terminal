@@ -260,14 +260,26 @@ pub fn post(port: u16, pty: &str, token: &str, body: &str, deadline: Instant) ->
     );
     stream.write_all(request.as_bytes())?;
     let mut buf = [0u8; 512];
+    drain(
+        || {
+            stream.set_read_timeout(Some(left()))?;
+            stream.read(&mut buf)
+        },
+        deadline,
+    )
+}
+
+/// Read ADE's answer until it ends or `deadline` passes.
+fn drain(mut read: impl FnMut() -> std::io::Result<usize>, deadline: Instant) -> std::io::Result<()> {
     loop {
         if Instant::now() >= deadline {
             return Ok(());
         }
-        stream.set_read_timeout(Some(left()))?;
-        match stream.read(&mut buf) {
+        match read() {
             Ok(0) => return Ok(()),
             Ok(_) => continue,
+            // A signal (Linux returns this for any read with a timeout).
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e),
         }
     }
@@ -334,6 +346,7 @@ pub fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::ErrorKind;
     use std::net::TcpListener;
     use std::path::PathBuf;
 
@@ -536,6 +549,56 @@ mod tests {
         assert_eq!((code, out.as_str()), (0, "{}"));
         assert!(took >= Duration::from_millis(1900) && took < Duration::from_millis(2600), "{took:?}");
         let _ = held.join();
+    }
+
+    /// Reads the answers in turn, as `drain` would get them from ADE.
+    fn answers(list: Vec<std::io::Result<usize>>) -> (std::io::Result<()>, usize) {
+        let mut list = list.into_iter();
+        let mut calls = 0;
+        let result = drain(
+            || {
+                calls += 1;
+                list.next().expect("read after the last answer")
+            },
+            Instant::now() + DEADLINE,
+        );
+        (result, calls)
+    }
+
+    #[test]
+    fn a_signal_during_the_read_does_not_end_the_wait() {
+        // Linux never restarts a read with a timeout, whatever the handler asks.
+        let (result, calls) = answers(vec![Err(ErrorKind::Interrupted.into()), Ok(5), Ok(0)]);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn any_other_read_error_ends_the_wait() {
+        let (result, calls) = answers(vec![Err(ErrorKind::ConnectionReset.into())]);
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::ConnectionReset);
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn repeated_signals_still_stop_at_the_deadline() {
+        let started = Instant::now();
+        let result = drain(|| Err(ErrorKind::Interrupted.into()), started + Duration::from_millis(50));
+        assert!(result.is_ok(), "{result:?}");
+        assert!(started.elapsed() >= Duration::from_millis(50));
+    }
+
+    /// The same wait as above, keeping the error `run` swallows, so a failure
+    /// on CI says why the read ended.
+    #[test]
+    fn a_silent_ade_ends_the_read_only_at_the_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let started = Instant::now();
+        let result = post(port, "7", "tok", "{}", started + DEADLINE);
+        let took = started.elapsed();
+        assert!(took >= Duration::from_millis(1900), "{took:?} {result:?}");
+        drop(listener);
     }
 
     #[test]
