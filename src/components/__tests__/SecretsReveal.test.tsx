@@ -99,6 +99,7 @@ describe("Secrets: reveal", () => {
   it("sv_masked_and_unread_by_default", async () => {
     await renderPanel();
     expect(called("vault_reveal")).toHaveLength(0);
+    expect(called("vault_copy")).toHaveLength(0);
     for (const name of ["TOKEN_A", "TOKEN_B"]) {
       expect(row(name).getByText("••••••••")).toBeTruthy();
       expect(row(name).getByRole("button", { name: "Reveal" })).toBeTruthy();
@@ -210,6 +211,14 @@ describe("Secrets: reveal", () => {
       fireEvent.click(screen.getByRole("tab", { name: /^Secrets/ }));
     }],
     ["Replace", () => press("TOKEN_A", "Replace")],
+    ["Delete", () => {
+      vi.spyOn(window, "confirm").mockReturnValue(false);
+      return press("TOKEN_A", "Delete");
+    }],
+    ["a changed list", () => {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      return press("TOKEN_B", "Delete");
+    }],
   ];
 
   it.each(interrupted)("sv_stale_read_is_not_shown after %s", async (_label, interrupt) => {
