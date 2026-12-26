@@ -540,7 +540,7 @@ mod tests {
         let clip = include_str!("secret_clipboard.rs");
         let clip = &clip[..clip.find("pub(crate) mod fake").unwrap()];
         for src in [vault, clip] {
-            for bad in ["{:?}", ".unwrap()", ".expect(", "panic!", "println!", "eprintln!", "dbg!"] {
+            for bad in ["{:?}", "{:#?}", "{e}", "{error}", "{value", "log::", ".unwrap()", ".expect(", "panic!", "println!", "eprintln!", "dbg!"] {
                 assert!(!src.contains(bad), "{bad}");
             }
         }

@@ -29,6 +29,10 @@ The vault's index holds names; values are only in the OS keychain.
 | Revealed value re-masked | 30 s wall clock, window blur, page hidden, Hide, Replace, Delete, another reveal, tab change, panel close |
 | Copied value cleared | 30 s wall clock or a normal quit, only if the clipboard still holds it |
 
+A clipboard that can't be read or cleared, or shows no text, is looked at again
+for about a minute, and once more on quit. A write that fails part way is taken
+back. Delete and Replace do not clear a value already copied.
+
 ## What this is not
 Not a barrier against script running in an ADE window: it can call
 `vault_list` and `vault_reveal`, or open a terminal. Screenshots, other apps

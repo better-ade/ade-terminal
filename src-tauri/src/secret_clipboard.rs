@@ -12,8 +12,11 @@ use tauri::{AppHandle, Manager, RunEvent, Runtime};
 pub const TTL: Duration = Duration::from_secs(30);
 /// How often the wall clock is looked at, so a sleep past `TTL` clears at once.
 const POLL: Duration = Duration::from_millis(500);
-/// How many times a clipboard that can't be read is tried before giving up.
-const READ_TRIES: u32 = 5;
+/// How many looks the watcher gives a clipboard that can't be read or cleared:
+/// about a minute at `POLL`.
+const READ_TRIES: u32 = 120;
+/// How many tries quitting waits for.
+const QUIT_TRIES: u32 = 5;
 
 /// What a write asks of the system clipboard.
 #[derive(Clone, Copy, PartialEq)]
@@ -38,7 +41,7 @@ pub const SECRET: Protection =
 /// logged.
 pub trait Board: Send {
     fn write(&mut self, value: &str, protection: Protection) -> Result<(), ()>;
-    /// `Ok(None)`: it holds no text, so it does not hold ours.
+    /// `Ok(None)`: it shows no text.
     fn read(&mut self) -> Result<Option<String>, ()>;
     fn clear(&mut self) -> Result<(), ()>;
 }
@@ -59,6 +62,8 @@ struct State {
     board: Option<Box<dyn Board>>,
     held: Option<Held>,
     generation: u64,
+    /// The app is quitting: nothing more is written.
+    quit: bool,
 }
 
 struct Inner {
@@ -76,7 +81,7 @@ pub struct SecretClipboard(Arc<Inner>);
 enum Outcome {
     /// Ours is gone: cleared here, or replaced by something else.
     Done,
-    /// It couldn't be read or cleared.
+    /// It couldn't be read or cleared, or showed no text.
     Failed,
 }
 
@@ -91,8 +96,9 @@ fn clear_if_ours(board: &mut dyn Board, ours: &[u8; 32]) -> Outcome {
             Ok(()) => Outcome::Done,
             Err(()) => Outcome::Failed,
         },
-        Ok(_) => Outcome::Done,
-        Err(()) => Outcome::Failed,
+        Ok(Some(_)) => Outcome::Done,
+        // No text: Windows also answers this when it could not read, so look again.
+        Ok(None) | Err(()) => Outcome::Failed,
     }
 }
 
@@ -111,28 +117,50 @@ impl SecretClipboard {
 
     /// Writes `value` and starts its `TTL`; an earlier copy's timer is over.
     pub fn copy(&self, value: &str) -> Result<(), ()> {
-        let generation = {
-            let mut state = self.state();
-            let state = &mut *state;
-            let board = match state.board.as_mut() {
-                Some(board) => board,
-                None => state.board.insert((self.0.factory)()?),
-            };
-            if board.write(value, SECRET).is_err() {
+        let mut state = self.state();
+        let state = &mut *state;
+        if state.quit {
+            return Err(());
+        }
+        let board = match state.board.as_mut() {
+            Some(board) => board,
+            None => state.board.insert((self.0.factory)()?),
+        };
+        if board.write(value, SECRET).is_ok() {
+            self.hold(state, value);
+            return Ok(());
+        }
+        // A failed write can still have placed the value (Windows adds the
+        // exclusions after the text): take it back, or watch it.
+        match board.read() {
+            Ok(Some(text)) if hash(&text) == hash(value) => {
+                if board.clear().is_ok() {
+                    state.held = None;
+                    state.board = None;
+                } else {
+                    self.hold(state, value);
+                }
+            }
+            Err(()) if state.held.is_none() => self.hold(state, value),
+            _ => {
                 if state.held.is_none() {
                     state.board = None;
                 }
-                return Err(());
             }
-            state.generation += 1;
-            state.held = Some(Held {
-                hash: hash(value),
-                copied_at: (self.0.clock)(),
-                generation: state.generation,
-                failed: 0,
-            });
-            state.generation
-        };
+        }
+        Err(())
+    }
+
+    /// Records what was written and starts the watcher that clears it.
+    fn hold(&self, state: &mut State, value: &str) {
+        state.generation += 1;
+        let generation = state.generation;
+        state.held = Some(Held {
+            hash: hash(value),
+            copied_at: (self.0.clock)(),
+            generation,
+            failed: 0,
+        });
         let watcher = self.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(watcher.0.poll);
@@ -140,7 +168,6 @@ impl SecretClipboard {
                 break;
             }
         });
-        Ok(())
     }
 
     /// Clears ours if it is still there, and forgets it once it is gone.
@@ -185,7 +212,8 @@ impl SecretClipboard {
     /// On quit: clears our value without waiting for `TTL`.
     pub fn clear_now(&self) {
         let mut state = self.state();
-        for _ in 0..READ_TRIES {
+        state.quit = true;
+        for _ in 0..QUIT_TRIES {
             match Self::look(&mut state) {
                 Outcome::Done => return,
                 Outcome::Failed => std::thread::sleep(Duration::from_millis(20)),
@@ -262,6 +290,17 @@ mod system {
         }
     }
 
+    /// `CurrentHostOnly` keeps the item off the user's other devices.
+    #[cfg(target_os = "macos")]
+    pub fn contents_options(protection: Protection) -> objc2_app_kit::NSPasteboardContentsOptions {
+        use objc2_app_kit::NSPasteboardContentsOptions;
+        if protection.local_only {
+            NSPasteboardContentsOptions::CurrentHostOnly
+        } else {
+            NSPasteboardContentsOptions::empty()
+        }
+    }
+
     /// arboard cannot keep an item off the user's other devices, so macOS is
     /// written here: this Mac only, and marked as a password.
     #[cfg(target_os = "macos")]
@@ -270,15 +309,10 @@ mod system {
         value: &str,
         protection: Protection,
     ) -> Result<(), ()> {
-        use objc2_app_kit::{NSPasteboardContentsOptions, NSPasteboardTypeString};
+        use objc2_app_kit::NSPasteboardTypeString;
         use objc2_foundation::NSString;
 
-        let options = if protection.local_only {
-            NSPasteboardContentsOptions::CurrentHostOnly
-        } else {
-            NSPasteboardContentsOptions::empty()
-        };
-        pasteboard.prepareForNewContentsWithOptions(options);
+        pasteboard.prepareForNewContentsWithOptions(contents_options(protection));
         // The marker goes first: the value is never on the pasteboard unmarked.
         if protection.concealed {
             let marker = NSString::from_str("org.nspasteboard.ConcealedType");
@@ -311,6 +345,9 @@ pub(crate) mod fake {
         pub reads: usize,
         pub fail_write: bool,
         pub fail_read: bool,
+        /// Windows: the text lands, then adding a protection fails.
+        pub half_write: bool,
+        pub fail_clear: bool,
     }
 
     #[derive(Clone)]
@@ -336,6 +373,9 @@ pub(crate) mod fake {
             }
             pad.writes.push((value.to_string(), protection));
             pad.text = Some(value.to_string());
+            if pad.half_write {
+                return Err(());
+            }
             Ok(())
         }
         fn read(&mut self) -> Result<Option<String>, ()> {
@@ -349,6 +389,9 @@ pub(crate) mod fake {
         fn clear(&mut self) -> Result<(), ()> {
             let mut pad = self.0.pad.lock().unwrap();
             pad.clears += 1;
+            if pad.fail_clear {
+                return Err(());
+            }
             pad.text = None;
             Ok(())
         }
@@ -475,6 +518,7 @@ mod tests {
             assert!(clip.tick(g));
         }
         assert!(!clip.tick(g), "gives up");
+        assert!(READ_TRIES >= 60, "about 30 s at the watcher's pace");
         assert_eq!(fake.pad.lock().unwrap().reads, READ_TRIES as usize);
         assert_eq!(fake.pad.lock().unwrap().clears, 0, "never clears what it couldn't check");
 
@@ -531,12 +575,79 @@ mod tests {
     #[test]
     fn vc_every_os_write_is_protected() {
         assert!(SECRET.concealed && SECRET.local_only && SECRET.no_history && SECRET.no_cloud && SECRET.no_monitor);
-        // The Windows and Linux writers only compile there.
+        // The Windows and Linux writers only compile there: each is read alone.
         let src = include_str!("secret_clipboard.rs");
-        let real = &src[..src.find("pub(crate) mod fake").unwrap()];
-        for call in [".exclude_from_history()", ".exclude_from_cloud()", ".exclude_from_monitoring()", "CurrentHostOnly"] {
-            assert!(real.contains(call), "{call}");
+        let section = |from: &str| {
+            let at = src.find(from).unwrap();
+            &src[at..at + src[at..].find("set.text(value)").unwrap()]
+        };
+        let windows = section("#[cfg(windows)]\n        fn write");
+        for call in ["exclude_from_cloud", "exclude_from_history", "exclude_from_monitoring"] {
+            assert!(windows.contains(&format!("set = set.{call}();")), "{call}");
         }
+        let linux = section("#[cfg(all(unix, not(target_os = \"macos\")))]\n        fn write");
+        assert!(linux.contains("set = set.exclude_from_history();"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn vc_mac_secret_stays_on_this_mac() {
+        use objc2_app_kit::NSPasteboardContentsOptions;
+        assert!(system::contents_options(SECRET) == NSPasteboardContentsOptions::CurrentHostOnly);
+        let shared = Protection { local_only: false, ..SECRET };
+        assert!(system::contents_options(shared) == NSPasteboardContentsOptions::empty());
+    }
+
+    #[test]
+    fn vc_a_half_written_value_is_not_left_behind() {
+        let fake = Fake::new();
+        let clip = fake.clipboard(HOUR);
+        fake.pad.lock().unwrap().half_write = true;
+        assert!(clip.copy(VALUE).is_err());
+        assert_eq!(fake.text(), None, "cleared at once");
+
+        // Can't be cleared yet: watched like any copy.
+        fake.pad.lock().unwrap().fail_clear = true;
+        assert!(clip.copy(VALUE).is_err());
+        assert_eq!(fake.text().as_deref(), Some(VALUE));
+        fake.pad.lock().unwrap().fail_clear = false;
+        fake.pass(30);
+        clip.tick(generation(&clip));
+        assert_eq!(fake.text(), None);
+    }
+
+    #[test]
+    fn vc_a_clipboard_busy_for_a_while_is_still_cleared() {
+        let (fake, clip) = copied();
+        fake.pad.lock().unwrap().fail_clear = true;
+        fake.pass(30);
+        // 20 s of looks at the watcher's pace.
+        for _ in 0..40 {
+            assert!(clip.tick(generation(&clip)));
+        }
+        fake.pad.lock().unwrap().fail_clear = false;
+        assert!(!clip.tick(generation(&clip)));
+        assert_eq!(fake.text(), None);
+    }
+
+    /// Windows reports a clipboard it couldn't read as holding no text.
+    #[test]
+    fn vc_no_text_is_checked_again() {
+        let (fake, clip) = copied();
+        fake.pad.lock().unwrap().text = None;
+        fake.pass(30);
+        assert!(clip.tick(generation(&clip)));
+        fake.pad.lock().unwrap().text = Some(VALUE.into());
+        assert!(!clip.tick(generation(&clip)));
+        assert_eq!(fake.text(), None);
+    }
+
+    #[test]
+    fn vc_nothing_is_written_after_quit() {
+        let (fake, clip) = copied();
+        clip.clear_now();
+        assert!(clip.copy(VALUE).is_err(), "a copy still in flight");
+        assert_eq!(fake.text(), None);
     }
 
     /// The real macOS writer, on a private pasteboard: never the user's.
