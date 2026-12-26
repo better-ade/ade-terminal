@@ -697,6 +697,7 @@ select.bench-input option { background: var(--bg-secondary); color: var(--text-p
 .vault-list li { display: flex; align-items: center; gap: 12px; padding: 8px 4px; border-bottom: 1px solid var(--border); font-size: 12px; }
 .vault-list li small { flex: 1; min-width: 0; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vault-dots { color: var(--text-muted); letter-spacing: .1em; }
+.vault-value { font-family: var(--font-mono); min-width: 0; max-width: 40%; overflow-wrap: anywhere; user-select: none; -webkit-user-select: none; }
 @media (max-width: 720px) { .vault-form { grid-template-columns: 1fr; } }
 
 /* New tab: terminal or project */
