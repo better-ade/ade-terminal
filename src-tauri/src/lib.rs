@@ -31,6 +31,7 @@ mod trace;
 #[cfg(all(test, unix))]
 mod terminal_open_e2e;
 mod usage;
+mod secret_clipboard;
 mod vault;
 // Story DT1: saved SSH sessions, opened in a tab.
 mod devtools;
@@ -588,6 +589,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(pty::PtyManager::new())
+        .manage(secret_clipboard::SecretClipboard::system())
         .manage(watcher::WatcherManager::new())
         .manage(code_trail::TrailRegistry::default())
         .manage(subagent::SubagentWatcherManager::new())
@@ -690,7 +692,8 @@ pub fn run() {
             sync::sync_now,
             sync::claude_mem_status,
             vault::vault_list,
-            vault::vault_get,
+            vault::vault_reveal,
+            vault::vault_copy,
             vault::vault_set,
             vault::vault_delete,
             devtools::devtools_list,
@@ -718,8 +721,10 @@ pub fn run() {
             artifact::artifact_close,
             artifact::artifact_sign_out,
         ]))
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        // Secrets Copy: a normal quit clears the copied value.
+        .run(|app, event| secret_clipboard::on_run_event(app, &event));
 }
 
 #[cfg(test)]

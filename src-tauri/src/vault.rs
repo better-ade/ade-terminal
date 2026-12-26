@@ -129,23 +129,75 @@ pub fn vault_list(app: AppHandle) -> Result<Vec<SecretMeta>, String> {
     Ok(read_index(&index_path(&app)?))
 }
 
-/// Read one secret's value for in-app use.
-///
-/// Terminals receive every secret as an environment variable, so the CLI
-/// providers never need a value here. A frontend feature that calls a provider's
-/// API itself is different: it needs the key in the webview. This read lets such
-/// a browser-side provider (DeepSeek) reuse the same `DEEPSEEK_API_KEY` a
-/// terminal agent already uses, instead of asking the user to enter the same
-/// secret twice.
-///
-/// It takes a specific name rather than listing the vault, so there is no
-/// list-then-read path that hands the whole vault to the webview. Nothing here
-/// persists a value to disk or to synced state — the keychain stays the only
-/// store, exactly as it is for the environment path.
-#[tauri::command(async)]
-pub fn vault_get(name: String) -> Result<String, String> {
-    entry(&name)?.get_password().map_err(keychain_error)
+// ---- Reveal and copy ------------------------------------------------------
+
+/// A test's own keychain: a test never reads the real one.
+#[cfg(test)]
+pub(crate) struct ReaderForTest(pub Box<dyn Fn(&str) -> Result<String, keyring::Error> + Send + Sync>);
+
+const NOT_SAVED: &str = "No saved secret has that name.";
+
+/// Names whose value only ADE's Rust side uses: never shown, though the user
+/// may still copy their own.
+// TODO(Orgo step 2): add "ORGO_API_KEY" with the Rust caller that holds it.
+const HOST_ONLY: &[&str] = &[];
+
+fn read_keychain<R: tauri::Runtime>(app: &AppHandle<R>, name: &str) -> Result<String, keyring::Error> {
+    #[cfg(test)]
+    return (app.state::<ReaderForTest>().0)(name);
+    #[cfg(not(test))]
+    {
+        let _ = app;
+        keyring::Entry::new(SERVICE, name)?.get_password()
+    }
 }
+
+/// Fixed text naming only the secret. The error itself is never formatted:
+/// `BadEncoding` carries the value's bytes.
+fn read_error(name: &str, error: &keyring::Error) -> String {
+    match error {
+        keyring::Error::NoEntry => format!("{name} isn't in the system keychain."),
+        keyring::Error::BadEncoding(_) => format!("{name} isn't readable text."),
+        keyring::Error::PlatformFailure(_) | keyring::Error::NoStorageAccess(_) => {
+            format!("The system keychain isn't available, so {name} can't be read.")
+        }
+        _ => format!("{name} couldn't be read from the system keychain."),
+    }
+}
+
+/// A saved secret's value. A name that is invalid or not in the index is
+/// refused before the keychain is asked.
+fn saved_value<R: tauri::Runtime>(app: &AppHandle<R>, name: &str) -> Result<String, String> {
+    if !valid_name(name) || !read_index(&index_path(app)?).iter().any(|e| e.name == name) {
+        return Err(NOT_SAVED.to_string());
+    }
+    read_keychain(app, name).map_err(|error| read_error(name, &error))
+}
+
+/// Read one named value so the Secrets row can show it briefly, on a user press.
+///
+/// Who may read a value, and for how long: `.ade/context/vault-read.md`. This
+/// is NOT a barrier against script running in an ADE window: it can call
+/// `vault_list` and then this, or open a terminal and print the variables. The
+/// Artifact viewer's webviews are refused by `gate_ipc`.
+#[tauri::command(async)]
+pub fn vault_reveal<R: tauri::Runtime>(app: AppHandle<R>, name: String) -> Result<String, String> {
+    if HOST_ONLY.contains(&name.as_str()) {
+        return Err(format!("{name} is used by ADE and isn't shown."));
+    }
+    saved_value(&app, &name)
+}
+
+/// Copy one value to the clipboard from Rust: it never enters the webview.
+#[tauri::command(async)]
+pub fn vault_copy<R: tauri::Runtime>(app: AppHandle<R>, name: String) -> Result<(), String> {
+    let value = saved_value(&app, &name)?;
+    app.state::<crate::secret_clipboard::SecretClipboard>()
+        .copy(&value)
+        .map_err(|()| format!("{name} couldn't be copied: the clipboard isn't available."))
+}
+
+// ---- Writing --------------------------------------------------------------
 
 #[tauri::command(async)]
 pub fn vault_set(app: AppHandle, name: String, value: String, note: Option<String>) -> Result<(), String> {
@@ -265,5 +317,243 @@ mod tests {
         // Values never reach the index file.
         assert!(!std::fs::read_to_string(&path).unwrap().contains("value"));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    // ---- Reveal and copy ----------------------------------------------------
+
+    use crate::artifact::gate_ipc;
+    use crate::secret_clipboard::{fake::Fake, SECRET};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime};
+
+    const VALUE: &str = "sentinel-not-a-real-key-7f3a";
+
+    type Answer = Box<dyn Fn() -> Result<String, keyring::Error> + Send + Sync>;
+
+    struct Rig {
+        app: tauri::App<MockRuntime>,
+        clip: Fake,
+        reads: Arc<AtomicUsize>,
+        index: PathBuf,
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(self.index.parent().unwrap()).ok();
+        }
+    }
+
+    /// An app with `saved` names in its index, a fake keychain and clipboard.
+    fn rig_with(saved: &[&str], answer: Answer) -> Rig {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ade-sec-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let index = dir.join("vault-index.json");
+        let mut list = Vec::new();
+        for name in saved {
+            upsert(&mut list, name, "", 1);
+        }
+        write_index(&index, &list).unwrap();
+
+        let app = mock_builder()
+            .invoke_handler(gate_ipc(tauri::generate_handler![vault_reveal, vault_copy]))
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let clip = Fake::new();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let counted = reads.clone();
+        app.manage(IndexForTest(index.clone()));
+        app.manage(ReaderForTest(Box::new(move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            answer()
+        })));
+        app.manage(clip.clipboard(std::time::Duration::from_secs(3600)));
+        Rig { app, clip, reads, index }
+    }
+
+    fn rig(saved: &[&str]) -> Rig {
+        rig_with(saved, Box::new(|| Ok(VALUE.to_string())))
+    }
+
+    impl Rig {
+        fn reveal(&self, name: &str) -> Result<String, String> {
+            vault_reveal(self.app.handle().clone(), name.to_string())
+        }
+        fn copy(&self, name: &str) -> Result<(), String> {
+            vault_copy(self.app.handle().clone(), name.to_string())
+        }
+        fn reads(&self) -> usize {
+            self.reads.load(Ordering::SeqCst)
+        }
+    }
+
+    fn request(cmd: &str) -> tauri::webview::InvokeRequest {
+        tauri::webview::InvokeRequest {
+            cmd: cmd.into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: "tauri://localhost".parse().unwrap(),
+            body: tauri::ipc::InvokeBody::Json(serde_json::json!({ "name": "TOKEN_A" })),
+            headers: Default::default(),
+            invoke_key: tauri::test::INVOKE_KEY.to_string(),
+        }
+    }
+
+    /// C1, C3: registered inside the gated handler list, and `vault_get` is gone.
+    #[test]
+    fn vc_handlers_are_gated_and_vault_get_is_gone() {
+        let src = include_str!("lib.rs");
+        let start = src.find("gate_ipc(tauri::generate_handler![").expect("the gated list");
+        let list = &src[start..start + src[start..].find("])").expect("its end")];
+        assert!(list.contains("vault::vault_reveal,") && list.contains("vault::vault_copy,"));
+        assert!(!src.contains("vault::vault_get"));
+        assert!(!include_str!("vault.rs").contains(concat!("fn vault_", "get(")));
+    }
+
+    #[test]
+    fn vc_refuses_unknown_or_invalid_names_without_reading() {
+        // "PATH" and "bad name" are in a tampered index: still refused.
+        let rig = rig(&["TOKEN_A", "PATH", "bad name"]);
+        for name in ["", "token_a", "PATH", "bad name", "NOT_SAVED", "LD_PRELOAD"] {
+            for err in [rig.reveal(name).unwrap_err(), rig.copy(name).unwrap_err()] {
+                assert_eq!(err, "No saved secret has that name.", "{name}");
+            }
+        }
+        assert_eq!(rig.reads(), 0);
+        assert!(rig.clip.pad.lock().unwrap().writes.is_empty());
+    }
+
+    #[test]
+    fn vc_viewer_labels_are_refused() {
+        let rig = rig(&["TOKEN_A"]);
+        let main = tauri::WebviewWindowBuilder::new(&rig.app, "main", Default::default()).build().unwrap();
+        struct Child(tauri::Webview<MockRuntime>);
+        impl AsRef<tauri::Webview<MockRuntime>> for Child {
+            fn as_ref(&self) -> &tauri::Webview<MockRuntime> {
+                &self.0
+            }
+        }
+        for label in ["artifact-viewer", "artifact-viewer-2"] {
+            let viewer = Child(
+                main.as_ref()
+                    .window()
+                    .add_child(
+                        tauri::webview::WebviewBuilder::new(label, tauri::WebviewUrl::default()),
+                        tauri::LogicalPosition::new(0.0, 0.0),
+                        tauri::LogicalSize::new(10.0, 10.0),
+                    )
+                    .unwrap(),
+            );
+            for cmd in ["vault_reveal", "vault_copy"] {
+                let err = get_ipc_response(&viewer, request(cmd)).unwrap_err();
+                assert_eq!(err, serde_json::json!("not allowed from the Artifact viewer"), "{label} {cmd}");
+            }
+        }
+        assert_eq!(rig.reads(), 0);
+        assert!(rig.clip.pad.lock().unwrap().writes.is_empty());
+    }
+
+    #[test]
+    fn vc_writes_only_the_value_concealed() {
+        let rig = rig(&["TOKEN_A"]);
+        rig.copy("TOKEN_A").unwrap();
+        let pad = rig.clip.pad.lock().unwrap();
+        assert_eq!(pad.writes.len(), 1);
+        assert_eq!(pad.writes[0].0, VALUE);
+        assert!(pad.writes[0].1 == SECRET);
+        assert!(pad.writes[0].1.local_only);
+    }
+
+    #[test]
+    fn vc_copy_answers_nothing_over_ipc() {
+        let rig = rig(&["TOKEN_A"]);
+        let main = tauri::WebviewWindowBuilder::new(&rig.app, "main", Default::default()).build().unwrap();
+        let answer = get_ipc_response(&main, request("vault_copy")).unwrap();
+        assert_eq!(answer.deserialize::<serde_json::Value>().unwrap(), serde_json::Value::Null);
+        assert_eq!(rig.clip.text().as_deref(), Some(VALUE));
+    }
+
+    #[test]
+    fn sv_reveal_returns_the_saved_value() {
+        let rig = rig(&["TOKEN_A"]);
+        assert_eq!(rig.reveal("TOKEN_A").unwrap(), VALUE);
+        assert_eq!(rig.reads(), 1);
+        assert!(rig.clip.pad.lock().unwrap().writes.is_empty());
+    }
+
+    /// C10, C11, AC9: every failure is a fixed string naming only the secret,
+    /// the clipboard is untouched and the index never holds a value.
+    #[test]
+    fn vc_no_value_on_disk_or_in_errors() {
+        // Not UTF-8: `BadEncoding` carries the bytes, which `Debug` would print.
+        let mut bytes = VALUE.as_bytes().to_vec();
+        bytes.push(0xff);
+        let debugged = format!("{:?}", VALUE.as_bytes());
+        let debugged = debugged.trim_matches(|c| c == '[' || c == ']');
+        let platform = || Box::new(std::io::Error::other(VALUE));
+        let cases: [(Box<dyn Fn() -> keyring::Error + Send + Sync>, &str); 5] = [
+            (Box::new(move || keyring::Error::BadEncoding(bytes.clone())), "TOKEN_A isn't readable text."),
+            (Box::new(|| keyring::Error::NoEntry), "TOKEN_A isn't in the system keychain."),
+            (
+                Box::new(move || keyring::Error::PlatformFailure(platform())),
+                "The system keychain isn't available, so TOKEN_A can't be read.",
+            ),
+            (
+                Box::new(move || keyring::Error::NoStorageAccess(platform())),
+                "The system keychain isn't available, so TOKEN_A can't be read.",
+            ),
+            (
+                Box::new(|| keyring::Error::Invalid(VALUE.into(), VALUE.into())),
+                "TOKEN_A couldn't be read from the system keychain.",
+            ),
+        ];
+        for (error, expected) in cases {
+            let rig = rig_with(&["TOKEN_A"], Box::new(move || Err(error())));
+            rig.clip.pad.lock().unwrap().text = Some("what was there".into());
+            for err in [rig.reveal("TOKEN_A").unwrap_err(), rig.copy("TOKEN_A").unwrap_err()] {
+                assert_eq!(err, expected);
+                assert!(!err.contains(VALUE) && !err.contains(debugged));
+            }
+            assert_eq!(rig.clip.text().as_deref(), Some("what was there"), "vc_failure_leaves_clipboard");
+            assert!(rig.clip.pad.lock().unwrap().writes.is_empty());
+        }
+
+        let rig = rig(&["TOKEN_A"]);
+        rig.clip.pad.lock().unwrap().fail_write = true;
+        assert_eq!(rig.copy("TOKEN_A").unwrap_err(), "TOKEN_A couldn't be copied: the clipboard isn't available.");
+        rig.clip.pad.lock().unwrap().fail_write = false;
+        rig.copy("TOKEN_A").unwrap();
+        rig.reveal("TOKEN_A").unwrap();
+        assert!(!std::fs::read_to_string(&rig.index).unwrap().contains(VALUE));
+    }
+
+    /// C11: nothing in the reveal and copy code can print a result's bytes.
+    #[test]
+    fn vc_secret_results_are_never_debugged_or_unwrapped() {
+        let vault = include_str!("vault.rs");
+        let from = vault.find("// ---- Reveal and copy").unwrap();
+        let vault = &vault[from..from + vault[from..].find("// ---- Writing").unwrap()];
+        let clip = include_str!("secret_clipboard.rs");
+        let clip = &clip[..clip.find("pub(crate) mod fake").unwrap()];
+        for src in [vault, clip] {
+            for bad in ["{:?}", "{:#?}", "{e}", "{error}", "{value", "log::", ".unwrap()", ".expect(", "panic!", "println!", "eprintln!", "dbg!"] {
+                assert!(!src.contains(bad), "{bad}");
+            }
+        }
+    }
+
+    /// C5: the rule is written as it is.
+    #[test]
+    fn vc_the_reading_rule_is_stated() {
+        let src = include_str!("vault.rs");
+        let at = src.find("pub fn vault_reveal").unwrap();
+        let doc = &src[src.find("// ---- Reveal and copy").unwrap()..at];
+        assert!(doc.contains("on a user press"));
+        assert!(doc.contains("NOT a barrier"));
+        assert!(!src.contains(concat!("list-then-", "read")));
     }
 }

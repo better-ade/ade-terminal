@@ -3,17 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { MCP_CATALOG, MCP_CATEGORIES, envRefs, matchCatalog, type McpCategory, type McpEntry } from "../data/mcpCatalog";
 import { useEscapeToClose } from "./useEscapeToClose";
 import AntiSlopTab from "./AntiSlopTab";
+import SecretRows, { type SecretMeta } from "./SecretRows";
 
 interface Props {
   cwd: string | null;
   initialTab?: "mcp" | "secrets" | "antislop";
   onClose: () => void;
-}
-
-interface SecretMeta {
-  name: string;
-  note: string;
-  updatedAt: number;
 }
 
 type Servers = Record<string, Record<string, unknown>>;
@@ -284,25 +279,14 @@ export default function IntegrationsPanel({ cwd, initialTab = "mcp", onClose }: 
                 <button className="ig-btn" data-primary type="submit" disabled={!draft.name || !draft.value}>Save</button>
               </form>
 
-              <ul className="vault-list">
-                {secrets.map((s) => {
-                  const users = usedBy(s.name);
-                  return (
-                    <li key={s.name}>
-                      <code>{s.name}</code>
-                      <span className="vault-dots" aria-hidden="true">••••••••</span>
-                      <small>
-                        {s.note ? `${s.note} · ` : ""}
-                        {users.length ? `used by ${users.join(", ")} · ` : ""}
-                        saved {new Date(s.updatedAt).toLocaleDateString()}
-                      </small>
-                      <button className="ig-link" onClick={() => setDraft({ name: s.name, value: "", note: s.note })}>Replace</button>
-                      <button className="ig-link" data-danger onClick={() => deleteSecret(s.name)}>Delete</button>
-                    </li>
-                  );
-                })}
-                {secrets.length === 0 && <li className="contracts-empty">No secrets yet. Save API keys and tokens here instead of in .env files or shell profiles.</li>}
-              </ul>
+              <SecretRows
+                secrets={secrets}
+                usedBy={usedBy}
+                onReplace={(s) => setDraft({ name: s.name, value: "", note: s.note })}
+                onDelete={deleteSecret}
+                onNotice={(t) => { setError(null); setNotice(t); }}
+                onError={(t) => { setNotice(null); setError(t); }}
+              />
               <p className="integrations-foot">
                 Values live in your system keychain and are never written to disk or synced. Each one is set as an environment variable in terminals opened after it's saved, which is how MCP servers and agents get them. Wallet private keys don't belong here: ADE never handles them.
               </p>
