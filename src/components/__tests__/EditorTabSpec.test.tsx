@@ -15,6 +15,7 @@ import { findMountedEditor, stub } from "../editor/__tests__/monacoStub";
 import { useTabStore } from "../../stores/tabStore";
 import { dropDraft, getDraft } from "../../lib/editorDrafts";
 import { editorDirty } from "../../lib/editorDirty";
+import { markdownToHtml } from "../../lib/markdown";
 
 const FLOW = 'flowchart LR\n  a(["Start"]) --> b["Submit form"] --> c(["End"])\n';
 const addEditorTab = vi.fn(() => "new-tab");
@@ -91,6 +92,19 @@ it("sd1_bad_diagram: the message and line show, nothing is written, and an edit 
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
 
+it.each(["![x](https://e.test/p.png)", "[x](https://e.test/p)", "[x](e.test/p)"])(
+  "sd1_label_is_no_link: the label %s is no image, and no link that hides its address, in the rendered draft",
+  async (label) => {
+    await open("/r/leave.mmd", FLOW.replace("Submit form", label));
+    press();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].content).toContain("e.test/p");
+    const draft = new DOMParser().parseFromString(markdownToHtml(writes[0].content), "text/html");
+    expect(draft.querySelectorAll("img")).toHaveLength(0);
+    // Markdown links a bare address by itself; that one shows where it goes.
+    for (const a of draft.querySelectorAll("a")) expect(a.textContent).toBe(a.getAttribute("href"));
+  },
+);
 it("sd1_empty_diagram: an empty file keeps its editor and says why", async () => {
   await open("/r/new.mmd", "");
   press();
