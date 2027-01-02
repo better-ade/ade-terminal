@@ -4,6 +4,7 @@ import { useTabStore } from "../stores/tabStore";
 import MonacoWrapper from "./editor/MonacoWrapper";
 import MermaidPreview from "./editor/MermaidPreview";
 import DiagramChat from "./editor/DiagramChat";
+import SpecDiagramBar from "./editor/SpecDiagramBar";
 import BinaryView from "./viewer/BinaryView";
 import MarkdownView from "./viewer/MarkdownView";
 import HtmlView from "./viewer/HtmlView";
@@ -257,6 +258,7 @@ export default function EditorTab({ tabId, filePath }: EditorTabProps) {
           position: "relative",
         }}
       >
+        <SpecDiagramBar filePath={filePath} content={content} />
         <div style={{ flex: 1, minHeight: 0, height: `${100 - chatHeight}%` }}>
           <MonacoWrapper
             filePath={filePath}

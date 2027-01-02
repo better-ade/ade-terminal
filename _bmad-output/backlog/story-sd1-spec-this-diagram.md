@@ -1,0 +1,51 @@
+---
+type: story
+title: "SD1: Spec this diagram"
+parent: ""
+covers: []
+after: []
+assignee: ""
+specialist: fullstack
+risk: medium
+hitl: false
+---
+
+# SD1: Spec this diagram
+
+Status: **Built, not reviewed** (plan approved by the owner, 2027-01-02).
+
+Risk: **medium**. It adds one IPC command that creates a file, and one dependency (`ade-diagram` 0.2.0, MIT, no
+dependencies of its own) from its GitHub release, pinned by the lockfile's integrity hash.
+- Verification: the command in `docs/architecture.md`.
+
+## Today (origin/main a005855, release 0.48.0)
+`EditorTab` opens `.mmd` and `.mermaid` files with the text, a diagram chat and a preview. Nothing turns a diagram into
+the start of a spec. `write_text_file` replaces whatever is at the path.
+
+## Change
+1. **A "Spec this diagram" button** above the text of a diagram file (`src/components/editor/SpecDiagramBar.tsx`).
+2. It converts the editor's text, unsaved edits included, with `ade-diagram`'s `convert`. The diagram is not saved.
+3. It writes `<name>.spec-prompt.md` beside the diagram and opens it in a tab. A taken name goes to `-2`, `-3`, up to
+   100; a file already there is never replaced.
+4. **`write_new_text_file(path, content) -> bool`** (`src-tauri/src/lib.rs`) creates the file in one step, and returns
+   `false` when the path is taken, by a link too.
+5. When the diagram can't be converted or the file can't be written, the bar says why, with the line when there is one.
+   The next edit clears it.
+
+## Decisions
+- ADE has no converter of its own: the mapping belongs to `better-ade/ade-diagram` (`docs/surfaces.md` there).
+- The converter loads on the first click, not at startup (`.ade/context/perf-budget.md`).
+
+## Acceptance criteria
+| AC | Criterion | Test |
+|---|---|---|
+| 1 | The prompt is written beside the diagram and opened | `sd1_writes_beside_and_opens` (`src/components/__tests__/EditorTabSpec.test.tsx`) |
+| 2 | A taken name goes to `-2`, then `-3` | `sd1_never_replaces` |
+| 3 | The command creates a new file and never replaces a file or writes through a link | `write_new_text_file_creates_and_never_replaces` (`src-tauri/src/lib.rs`) |
+| 4 | Unsaved edits are converted, and the diagram is not saved | `sd1_unsaved_edits` |
+| 5 | A diagram that can't be converted shows the message and line, and writes nothing | `sd1_bad_diagram`, `sd1_empty_diagram` |
+| 6 | A failed write shows the reason and opens nothing | `sd1_write_fails` |
+| 7 | Other files have no button | `sd1_only_diagrams` |
+
+## Verification
+Not run yet.

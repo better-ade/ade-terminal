@@ -294,6 +294,25 @@ fn write_text_file(path: String, content: String) -> Result<(), String> {
     std::fs::write(&expanded, content).map_err(|e| format!("Failed to write file: {}", e))
 }
 
+/// Write a file that must not exist yet. `false` when the path is taken, by a file, a folder or any
+/// link, which is left as it was (story SD1). The check and the create are one step, so nothing can slip in between.
+#[tauri::command(async)]
+fn write_new_text_file(path: String, content: String) -> Result<bool, String> {
+    use std::io::Write;
+    let expanded = expand_home(&path);
+    let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&expanded) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) => return Err(format!("Failed to write file: {}", e)),
+    };
+    if let Err(e) = file.write_all(content.as_bytes()) {
+        drop(file);
+        let _ = std::fs::remove_file(&expanded); // ours: this call created it
+        return Err(format!("Failed to write file: {}", e));
+    }
+    Ok(true)
+}
+
 #[tauri::command(async)]
 fn create_directory(path: String) -> Result<String, String> {
     let expanded = expand_home(&path);
@@ -639,6 +658,7 @@ pub fn run() {
             check_claude_plugin,
             create_directory,
             write_text_file,
+            write_new_text_file,
             save_temp_image,
             attach_file,
             read_file,
@@ -1028,6 +1048,26 @@ mod tests {
         }
         assert!(!std::path::Path::new("/tmp/ade-pwned").exists());
         assert!(find_command("sh").is_ok());
+    }
+
+    #[test]
+    fn write_new_text_file_creates_and_never_replaces() {
+        use super::write_new_text_file;
+        let d = std::env::temp_dir().join(format!("ade_write_new_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let at = |n: &str| d.join(n).to_string_lossy().into_owned();
+        assert_eq!(write_new_text_file(at("a.md"), "one".into()), Ok(true));
+        assert_eq!(write_new_text_file(at("a.md"), "two".into()), Ok(false));
+        assert_eq!(std::fs::read_to_string(d.join("a.md")).unwrap(), "one");
+        assert!(write_new_text_file(at("missing/a.md"), "x".into()).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(d.join("elsewhere.md"), d.join("link.md")).unwrap();
+            assert_eq!(write_new_text_file(at("link.md"), "x".into()), Ok(false));
+            assert!(!d.join("elsewhere.md").exists());
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
