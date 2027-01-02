@@ -4,11 +4,14 @@ import { useTabStore } from "../stores/tabStore";
 import MonacoWrapper from "./editor/MonacoWrapper";
 import MermaidPreview from "./editor/MermaidPreview";
 import DiagramChat from "./editor/DiagramChat";
+import SpecDiagramBar from "./editor/SpecDiagramBar";
+import { isSpecPrompt } from "../lib/specPrompt";
 import BinaryView from "./viewer/BinaryView";
 import MarkdownView from "./viewer/MarkdownView";
 import HtmlView from "./viewer/HtmlView";
 import AbiView from "./viewer/AbiView";
 import { parseAbi, parseIdl } from "../lib/contracts";
+import { dropDraft, getDraft, isSaving, keepDraft, saveDraft, saveSettled } from "../lib/editorDrafts";
 import { toolbarButton, toolbarStyle } from "./viewer/shared";
 import { viewerKind, isBinaryKind, hasRenderedView } from "../lib/viewerKind";
 
@@ -22,7 +25,12 @@ function isMermaidFile(filePath: string): boolean {
   return ext === "mmd" || ext === "mermaid";
 }
 
-export default function EditorTab({ tabId, filePath }: EditorTabProps) {
+/** One editor per tab: switching between two editor tabs must not carry one file's state into the other. */
+export default function EditorTab(props: EditorTabProps) {
+  return <TabEditor key={props.tabId} {...props} />;
+}
+
+function TabEditor({ tabId, filePath }: EditorTabProps) {
   const [content, setContent] = useState("");
   const [savedContent, setSavedContent] = useState("");
   const [loading, setLoading] = useState(true);
@@ -30,8 +38,9 @@ export default function EditorTab({ tabId, filePath }: EditorTabProps) {
   const isDiagram = isMermaidFile(filePath);
   const kind = viewerKind(filePath);
   const binary = isBinaryKind(kind);
-  // Markdown and HTML open rendered; Source switches to the editable text.
-  const [showSource, setShowSource] = useState(false);
+  // Markdown and HTML open rendered; Source switches to the editable text. A spec prompt opens as source: it is a
+  // draft to edit, and its quoted diagram labels may hold links or images that rendering would bring to life.
+  const [showSource, setShowSource] = useState(() => isSpecPrompt(filePath));
   const [reloadKey, setReloadKey] = useState(0);
   const renameTab = useTabStore((s) => s.renameTab);
 
@@ -39,7 +48,11 @@ export default function EditorTab({ tabId, filePath }: EditorTabProps) {
   const [chatHeight, setChatHeight] = useState(35);
   const dragRef = useRef<"horizontal" | "vertical" | null>(null);
 
-  const isDirty = content !== savedContent;
+  // The file is no longer what the unsaved edits started from: its text now, or why it can't be read.
+  const [changed, setChanged] = useState<{ disk: string } | { problem: string } | null>(null);
+
+  // While loading, a kept draft answers, so the unsaved dot doesn't go out.
+  const isDirty = loading ? getDraft(tabId) !== undefined : content !== savedContent;
 
   // Compiled contract artifacts (Foundry/Hardhat ABIs, Anchor IDLs) are JSON:
   // show their interface, with Source for the raw file.
@@ -70,30 +83,49 @@ export default function EditorTab({ tabId, filePath }: EditorTabProps) {
     }
     setLoading(true);
 
-    invoke<string>("read_file", { path: filePath })
+    saveSettled(tabId)
+      .then(() => invoke<string>("read_file", { path: filePath }))
       .then((text) => {
         if (cancelled) return;
-        setContent(text);
-        setSavedContent(text);
+        const draft = getDraft(tabId);
+        const conflict = !!draft && draft.base !== text && draft.text !== text;
+        setContent(draft ? draft.text : text);
+        setSavedContent(conflict ? draft.base : text);
+        setChanged(conflict ? { disk: text } : null);
         setLoading(false);
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(String(err));
+        const draft = getDraft(tabId);
+        if (draft) {
+          setContent(draft.text);
+          setSavedContent(draft.base);
+          setChanged({ problem: String(err) });
+        } else {
+          setError(String(err));
+        }
         setLoading(false);
       });
 
     return () => { cancelled = true; };
-  }, [filePath, binary]);
+  }, [tabId, filePath, binary]);
+
+  // Keep unsaved text for when this tab comes back to the front.
+  useEffect(() => {
+    if (loading) return;
+    if (isDirty || isSaving(tabId)) keepDraft(tabId, { text: content, base: savedContent });
+    else dropDraft(tabId);
+  }, [tabId, loading, isDirty, content, savedContent]);
 
   const save = useCallback(async () => {
+    if (changed) return; // the notice asks first: saving would replace a version the user hasn't seen
     try {
-      await invoke("write_text_file", { path: filePath, content });
+      await saveDraft(tabId, content, () => invoke("write_text_file", { path: filePath, content }));
       setSavedContent(content);
     } catch (err) {
       setError(`Save failed: ${err}`);
     }
-  }, [filePath, content]);
+  }, [tabId, filePath, content, changed]);
 
   // Answers the close-confirmation dirty check.
   useEffect(() => {
@@ -190,6 +222,32 @@ export default function EditorTab({ tabId, filePath }: EditorTabProps) {
     );
   }
 
+  const changedNotice = changed && (
+    <div role="alert" style={{ ...toolbarStyle, color: "#f87171", fontSize: "11px" }}>
+      <span style={{ flex: 1 }}>
+        {"disk" in changed
+          ? "This file changed on disk after you started editing. Choose a version before saving."
+          : `This file can't be read any more (${changed.problem}). Your unsaved text is still here.`}
+      </span>
+      {"disk" in changed && (
+        <button
+          style={toolbarButton}
+          onClick={() => { setContent(changed.disk); setSavedContent(changed.disk); setChanged(null); }}
+          title="Drop your unsaved edits and show the file as it is on disk"
+        >
+          Use the disk version
+        </button>
+      )}
+      <button
+        style={toolbarButton}
+        onClick={() => { if ("disk" in changed) setSavedContent(changed.disk); setChanged(null); }}
+        title="Keep your text; saving it replaces the file"
+      >
+        Keep mine
+      </button>
+    </div>
+  );
+
   if (!isDiagram) {
     const hasView = hasRenderedView(kind) || !!contractInterface;
     const rendered = hasView && !showSource;
@@ -216,6 +274,7 @@ export default function EditorTab({ tabId, filePath }: EditorTabProps) {
             {isDirty && <span style={{ fontSize: "11px", color: "var(--text-muted)" }}>● unsaved</span>}
           </div>
         )}
+        {changedNotice}
         {error && (
           <div style={{
             padding: "4px 12px", backgroundColor: "rgba(239,68,68,0.1)",
@@ -257,6 +316,8 @@ export default function EditorTab({ tabId, filePath }: EditorTabProps) {
           position: "relative",
         }}
       >
+        {changedNotice}
+        <SpecDiagramBar filePath={filePath} content={content} />
         <div style={{ flex: 1, minHeight: 0, height: `${100 - chatHeight}%` }}>
           <MonacoWrapper
             filePath={filePath}

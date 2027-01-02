@@ -1,12 +1,16 @@
+import { getDraft } from "./editorDrafts";
+
 /**
  * Whether an editor tab has unsaved changes.
  *
- * EditorTab owns the answer, so this is an event round-trip: ask, and take the
+ * A kept draft is the answer for a tab in the background, which is not mounted to reply.
+ * Otherwise EditorTab owns the answer, so this is an event round-trip: ask, and take the
  * first reply for that tab. A tab that never answers — it was closed, or it is
  * not an editor — resolves `false` after a short wait, because blocking a close
  * on a tab that cannot reply would be worse than closing one extra file.
  */
 export function editorDirty(tabId: string, timeoutMs = 100): Promise<boolean> {
+  if (getDraft(tabId) !== undefined) return Promise.resolve(true);
   return new Promise((resolve) => {
     let timer: number;
     const done = (value: boolean) => {
