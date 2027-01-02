@@ -11,8 +11,6 @@ vi.mock("../editor/DiagramChat", () => ({ default: () => null }));
 import { invoke } from "@tauri-apps/api/core";
 import { convert } from "ade-diagram";
 import EditorTab from "../EditorTab";
-// Loaded up front: closing two tabs at once would otherwise race to load the mock.
-import "../../hooks/useTerminal";
 import { findMountedEditor, stub } from "../editor/__tests__/monacoStub";
 import { useTabStore } from "../../stores/tabStore";
 import { dropDraft, getDraft } from "../../lib/editorDrafts";
@@ -20,7 +18,7 @@ import { editorDirty } from "../../lib/editorDirty";
 
 const FLOW = 'flowchart LR\n  a(["Start"]) --> b["Submit form"] --> c(["End"])\n';
 const addEditorTab = vi.fn(() => "new-tab");
-const realAdd = useTabStore.getState().addEditorTab;
+const { addEditorTab: realAdd, tabs: realTabs } = useTabStore.getState();
 let taken: Set<string>;
 let writes: { path: string; content: string }[];
 let failWrite: string | null;
@@ -35,7 +33,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   dropDraft("t1");
-  for (const t of useTabStore.getState().tabs) if (t.type === "editor") useTabStore.getState().closeTab(t.id);
+  // Not with closeTab: two at once race on its lazy import, and the second gets the real module, not the mock.
+  useTabStore.getState().tabs.forEach((t) => dropDraft(t.id));
+  useTabStore.setState({ tabs: realTabs, activeTabId: realTabs[0].id });
   useTabStore.setState({ addEditorTab: realAdd });
 });
 
