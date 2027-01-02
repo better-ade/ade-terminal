@@ -66,6 +66,9 @@ the start of a spec. `write_text_file` replaces whatever is at the path.
 - "Move to New Window" loses an editor tab's unsaved edits without asking (`detachTab`).
 - A file changed on disk while its tab is in front is not noticed.
 - A prompt switched to Rendered shows its diagram labels' Markdown. The converter should escape it (`ade-diagram`).
+- `CodeTrailLinks.test.tsx` ("path:line text in a file opens that line in another root") failed in 2 full runs of this
+  branch and 0 of 13 of a005855: the line is never revealed within 5 s. It runs none of this story's code
+  (`editorDrafts.ts` loads through `tabStore`, and no function in it is called), so it looks like a race in Code trail.
 
 ## Verification
 Each commit's run is reported with its review; the gate is the reviewer's.

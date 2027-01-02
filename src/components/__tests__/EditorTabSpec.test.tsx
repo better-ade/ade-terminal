@@ -4,12 +4,15 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@monaco-editor/react", () => import("../editor/__tests__/monacoStub"));
 vi.mock("../editor/monacoSetup", () => ({}));
+vi.mock("../../hooks/useTerminal", () => ({ destroyInstance: vi.fn(), detachInstance: vi.fn() }));
 vi.mock("../editor/MermaidPreview", () => ({ default: () => null }));
 vi.mock("../editor/DiagramChat", () => ({ default: () => null }));
 
 import { invoke } from "@tauri-apps/api/core";
 import { convert } from "ade-diagram";
 import EditorTab from "../EditorTab";
+// Loaded up front: closing two tabs at once would otherwise race to load the mock.
+import "../../hooks/useTerminal";
 import { findMountedEditor, stub } from "../editor/__tests__/monacoStub";
 import { useTabStore } from "../../stores/tabStore";
 import { dropDraft, getDraft } from "../../lib/editorDrafts";
