@@ -354,3 +354,18 @@ it("sd1_undone_save_fails: text undone during a save that fails leaves no false 
   await act(async () => fail());
   expect(await editorDirty(id)).toBe(false);
 });
+
+it("sd1_save_after_failure: a save waiting behind one that fails is still written", async () => {
+  const { id, files } = await openInApp();
+  const answer = vi.mocked(invoke).getMockImplementation()!;
+  let fail: (() => void) | undefined;
+  vi.mocked(invoke).mockImplementation((cmd: string, args?: unknown) =>
+    cmd === "write_text_file" && !fail ? new Promise((_, no) => { fail = () => no("disk full"); }) : answer(cmd, args as never));
+  type(EDITED);
+  await saveKey();
+  type(LATEST);
+  await saveKey();
+  await act(async () => fail!());
+  await waitFor(() => expect(files["/r/app.mmd"]).toBe(LATEST));
+  await waitFor(async () => expect(await editorDirty(id)).toBe(false));
+});
