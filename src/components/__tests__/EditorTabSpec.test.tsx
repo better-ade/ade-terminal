@@ -32,6 +32,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   dropDraft("t1");
+  for (const t of useTabStore.getState().tabs) if (t.type === "editor") useTabStore.getState().closeTab(t.id);
   useTabStore.setState({ addEditorTab: realAdd });
 });
 
@@ -181,16 +182,105 @@ it("sd1_edits_outlive_the_file: a diagram deleted meanwhile still shows its unsa
   delete files["/r/app.mmd"];
   go(id);
   await waitFor(() => expect(shown()).toBe(EDITED));
+  expect(screen.getByRole("alert").textContent).toContain("No such file");
 });
 
 it("sd1_draft_dropped: undoing the edits, or closing the tab, leaves no draft", async () => {
   const { id } = await openInApp();
   type(EDITED);
-  expect(getDraft(id)).toBe(EDITED);
+  expect(getDraft(id)).toEqual({ text: EDITED, base: FLOW });
   type(FLOW);
   expect(getDraft(id)).toBeUndefined();
   expect(await editorDirty(id)).toBe(false);
   type(EDITED);
   act(() => useTabStore.getState().closeTab(id));
   expect(getDraft(id)).toBeUndefined();
+});
+
+/** What Cmd+S runs in the editor now showing. It doesn't wait for the write. */
+const saveKey = () => act(async () => {
+  const actions = stub.editors[stub.editors.length - 1].actions as { label: string; run: () => unknown }[];
+  void actions.find((a) => a.label === "Save File")!.run();
+});
+const button = (name: string) => screen.queryByRole("button", { name });
+
+/** Edit the diagram, go to the prompt, have someone else change the diagram, and come back. */
+async function changedBehind() {
+  const app = await openInApp();
+  type(EDITED);
+  press();
+  await waitFor(() => expect(useTabStore.getState().activeTabId).not.toBe(app.id));
+  app.files["/r/app.mmd"] = "flowchart LR\n  theirs --> text\n";
+  go(app.id);
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("changed on disk"));
+  expect(shown()).toBe(EDITED);
+  return app;
+}
+
+it("sd1_changed_on_disk: saving waits for a choice, and Keep mine then saves", async () => {
+  const { id, files } = await changedBehind();
+  const theirs = files["/r/app.mmd"];
+  await saveKey();
+  expect(files["/r/app.mmd"]).toBe(theirs);
+  // Still unresolved after another trip away.
+  go(useTabStore.getState().tabs.find((t) => t.id !== id)!.id);
+  go(id);
+  await waitFor(() => expect(button("Keep mine")).toBeTruthy());
+  fireEvent.click(button("Keep mine")!);
+  expect(screen.queryByRole("alert")).toBeNull();
+  await saveKey();
+  expect(files["/r/app.mmd"]).toBe(EDITED);
+  expect(getDraft(id)).toBeUndefined();
+});
+
+it("sd1_use_disk: taking the disk version drops the edits and writes nothing", async () => {
+  const { id, files } = await changedBehind();
+  const theirs = files["/r/app.mmd"];
+  fireEvent.click(button("Use the disk version")!);
+  await waitFor(() => expect(shown()).toBe(theirs));
+  expect(getDraft(id)).toBeUndefined();
+  expect(diskCalls()).toEqual([]);
+});
+
+const LATER = EDITED.replace("End", "Finish");
+it.each([
+  ["comes back saved", EDITED],
+  ["keeps later edits, with no false warning", LATER],
+])("sd1_save_in_flight: leaving during a save %s", async (_, after) => {
+  const { id, files } = await openInApp();
+  const answer = vi.mocked(invoke).getMockImplementation()!;
+  let finish!: () => void;
+  vi.mocked(invoke).mockImplementation((cmd: string, args?: unknown) =>
+    cmd === "write_text_file"
+      ? new Promise((done) => { finish = () => { files["/r/app.mmd"] = (args as { content: string }).content; done(true); }; })
+      : answer(cmd, args as never));
+  type(EDITED);
+  await saveKey();
+  if (after !== EDITED) type(after);
+  act(() => void useTabStore.getState().addEditorTab("/r/other.txt"));
+  go(id);
+  // The close warning holds while the tab waits for the save.
+  expect(await editorDirty(id)).toBe(true);
+  await act(async () => finish());
+  await waitFor(() => expect(shown()).toBe(after));
+  await waitFor(async () => expect(await editorDirty(id)).toBe(after !== EDITED));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("sd1_dot_stays: the unsaved dot never goes out while the tab comes back", async () => {
+  const { id } = await openInApp();
+  type(EDITED);
+  press();
+  await waitFor(() => expect(useTabStore.getState().activeTabId).not.toBe(id));
+  const dots: boolean[] = [];
+  const onDot = (e: Event) => {
+    const d = (e as CustomEvent).detail;
+    if (d.tabId === id) dots.push(d.isDirty);
+  };
+  window.addEventListener("editor-dirty-change", onDot);
+  go(id);
+  await waitFor(() => expect(shown()).toBe(EDITED));
+  window.removeEventListener("editor-dirty-change", onDot);
+  expect(dots.length).toBeGreaterThan(0);
+  expect(dots).not.toContain(false);
 });

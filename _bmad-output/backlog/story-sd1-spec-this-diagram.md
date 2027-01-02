@@ -12,7 +12,7 @@ hitl: false
 
 # SD1: Spec this diagram
 
-Status: **In review** (plan approved by the owner, 2027-01-02). Review 1 blocked 8527daa: unsaved edits were lost; fixed since.
+Status: **In review** (plan approved by the owner, 2027-01-02). Review 1 blocked 8527daa: unsaved edits were lost; fixed since. Review 2 blocked f0c30c9: a kept draft could overwrite a file changed on disk meanwhile; fixed since.
 
 Risk: **medium**. It adds one IPC command that creates a file, and one dependency (`ade-diagram` 0.2.0, MIT, no
 dependencies of its own) from its GitHub release, pinned by the lockfile's integrity hash.
@@ -34,6 +34,8 @@ the start of a spec. `write_text_file` replaces whatever is at the path.
 6. **Unsaved edits outlive a tab switch, for every editor tab** (`src/lib/editorDrafts.ts`). The button brings the prompt
    to the front, and only the active tab is mounted, so the diagram's unsaved edits were lost. They are now kept in
    memory until the tab is saved or closed, and closing such a tab from the background asks first.
+   When the file changed on disk meanwhile, a notice says so and saving waits for "Use the disk version" or "Keep mine".
+   A tab left during a save waits for it on return.
 7. **Each editor tab has its own state** (`EditorTab` is keyed by tab), and a `.spec-prompt.md` file opens as source.
 
 ## Decisions
@@ -55,7 +57,15 @@ the start of a spec. `write_text_file` replaces whatever is at the path.
 | 8 | The diagram's unsaved edits are there on return, the file is untouched, and closing it from the background asks | `sd1_edits_survive`, `sd1_edits_outlive_the_file` |
 | 9 | A saved, undone or closed tab keeps no draft | `sd1_draft_dropped` |
 | 10 | The prompt opens as source | `sd1_edits_survive` |
+| 12 | A file changed on disk while its tab was away is not overwritten until the user chooses | `sd1_changed_on_disk`, `sd1_use_disk` |
+| 13 | Leaving during a save comes back right, and the unsaved dot stays on while a dirty tab loads | `sd1_save_in_flight`, `sd1_dot_stays` |
 | 11 | After 100 taken names it says so | `sd1_name_limit` |
 
+## Known limits (already so on a005855, not changed here)
+- Closing the window does not ask about unsaved editor tabs (`src/App.tsx`).
+- "Move to New Window" loses an editor tab's unsaved edits without asking (`detachTab`).
+- A file changed on disk while its tab is in front is not noticed.
+- A prompt switched to Rendered shows its diagram labels' Markdown. The converter should escape it (`ade-diagram`).
+
 ## Verification
-Not run yet.
+Each commit's run is reported with its review; the gate is the reviewer's.
