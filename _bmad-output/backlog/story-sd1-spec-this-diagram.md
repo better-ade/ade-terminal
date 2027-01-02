@@ -59,6 +59,7 @@ the start of a spec. `write_text_file` replaces whatever is at the path.
 | 10 | The prompt opens as source | `sd1_edits_survive` |
 | 12 | A file changed on disk while its tab was away is not overwritten until the user chooses | `sd1_changed_on_disk`, `sd1_use_disk` |
 | 13 | Leaving during a save comes back right, and the unsaved dot stays on while a dirty tab loads | `sd1_save_in_flight`, `sd1_saved_in_background`, `sd1_dot_stays` |
+| 14 | Saves of one tab run one at a time, and text that differs from the last save stays, marked unsaved | `sd1_overlapping_saves`, `sd1_undone_save_fails` |
 | 11 | After 100 taken names it says so | `sd1_name_limit` |
 
 ## Known limits (already so on a005855, not changed here)

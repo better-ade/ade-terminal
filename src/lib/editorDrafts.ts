@@ -15,24 +15,36 @@ export const getDraft = (tabId: string): Draft | undefined => drafts.get(tabId);
 export const keepDraft = (tabId: string, draft: Draft): void => void drafts.set(tabId, draft);
 export const dropDraft = (tabId: string): void => void drafts.delete(tabId);
 
-/** Run a tab's save. Its draft is then based on what was written, even if the tab has left the front meanwhile. */
+/** Whether a tab's save is still running. Until it ends, text equal to the old file is unsaved too. */
+export const isSaving = (tabId: string): boolean => saves.has(tabId);
+
+/**
+ * Run a tab's save, after any earlier one, so the last save is the one on disk. Its draft is then based on what was
+ * written, even if the tab has left the front meanwhile.
+ */
 export async function saveDraft(tabId: string, text: string, write: () => Promise<unknown>): Promise<void> {
-  const saving = write().then(() => {
+  const earlier = saves.get(tabId);
+  const settle = (written: boolean) => {
+    const last = saves.get(tabId) === saving;
+    if (last) saves.delete(tabId);
     const draft = drafts.get(tabId);
-    if (draft && draft.text !== text) {
-      drafts.set(tabId, { ...draft, base: text });
-    } else if (draft) {
-      drafts.delete(tabId);
-      // The tab may be in the background, with no editor mounted to put its unsaved dot out.
-      window.dispatchEvent(new CustomEvent("editor-dirty-change", { detail: { tabId, isDirty: false } }));
-    }
-  });
+    if (!draft) return;
+    const base = written ? text : draft.base;
+    const isDirty = draft.text !== base;
+    if (isDirty || !last) drafts.set(tabId, { ...draft, base });
+    else drafts.delete(tabId);
+    // The tab may be in the background, with no editor mounted to set its unsaved dot.
+    if (last) window.dispatchEvent(new CustomEvent("editor-dirty-change", { detail: { tabId, isDirty } }));
+  };
+  const saving: Promise<void> = (earlier ? earlier.catch(() => {}).then(write) : write()).then(
+    () => settle(true),
+    (err) => {
+      settle(false);
+      throw err;
+    },
+  );
   saves.set(tabId, saving);
-  try {
-    await saving;
-  } finally {
-    if (saves.get(tabId) === saving) saves.delete(tabId);
-  }
+  await saving;
 }
 
 /** Wait for a tab's running save, whether it works or not, so that a read after it sees the saved file. */

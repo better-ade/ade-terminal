@@ -11,7 +11,7 @@ import MarkdownView from "./viewer/MarkdownView";
 import HtmlView from "./viewer/HtmlView";
 import AbiView from "./viewer/AbiView";
 import { parseAbi, parseIdl } from "../lib/contracts";
-import { dropDraft, getDraft, keepDraft, saveDraft, saveSettled } from "../lib/editorDrafts";
+import { dropDraft, getDraft, isSaving, keepDraft, saveDraft, saveSettled } from "../lib/editorDrafts";
 import { toolbarButton, toolbarStyle } from "./viewer/shared";
 import { viewerKind, isBinaryKind, hasRenderedView } from "../lib/viewerKind";
 
@@ -113,7 +113,7 @@ function TabEditor({ tabId, filePath }: EditorTabProps) {
   // Keep unsaved text for when this tab comes back to the front.
   useEffect(() => {
     if (loading) return;
-    if (isDirty) keepDraft(tabId, { text: content, base: savedContent });
+    if (isDirty || isSaving(tabId)) keepDraft(tabId, { text: content, base: savedContent });
     else dropDraft(tabId);
   }, [tabId, loading, isDirty, content, savedContent]);
 

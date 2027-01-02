@@ -306,3 +306,51 @@ it("sd1_saved_in_background: a save that finishes after the tab is left puts its
   expect(dots).toContainEqual({ tabId: id, isDirty: false });
   expect(await editorDirty(id)).toBe(false);
 });
+
+const LATEST = EDITED.replace("End", "Finish");
+it.each([
+  ["typed back to the text of an earlier save", [EDITED, LATEST], EDITED],
+  ["undone to the text before the save", [EDITED], FLOW],
+])("sd1_overlapping_saves: text %s is kept and marked unsaved", async (_, saved, after) => {
+  const { id, files } = await openInApp();
+  const answer = vi.mocked(invoke).getMockImplementation()!;
+  const pending: (() => void)[] = [];
+  vi.mocked(invoke).mockImplementation((cmd: string, args?: unknown) =>
+    cmd === "write_text_file"
+      ? new Promise((done) => pending.push(() => { files["/r/app.mmd"] = (args as { content: string }).content; done(true); }))
+      : answer(cmd, args as never));
+  for (const text of saved) {
+    type(text);
+    await saveKey();
+  }
+  type(after);
+  act(() => void useTabStore.getState().addEditorTab("/r/other.txt"));
+  const dots: unknown[] = [];
+  const onDot = (e: Event) => dots.push((e as CustomEvent).detail);
+  window.addEventListener("editor-dirty-change", onDot);
+  for (let i = 0; i < saved.length; i++) {
+    expect(pending).toHaveLength(i + 1); // one write at a time, so the last save is the one on disk
+    await act(async () => pending[i]());
+  }
+  window.removeEventListener("editor-dirty-change", onDot);
+  expect(files["/r/app.mmd"]).toBe(saved[saved.length - 1]);
+  expect(dots[dots.length - 1]).toEqual({ tabId: id, isDirty: true });
+  expect(await editorDirty(id)).toBe(true);
+  go(id);
+  await waitFor(() => expect(shown()).toBe(after));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("sd1_undone_save_fails: text undone during a save that fails leaves no false warning", async () => {
+  const { id } = await openInApp();
+  const answer = vi.mocked(invoke).getMockImplementation()!;
+  let fail!: () => void;
+  vi.mocked(invoke).mockImplementation((cmd: string, args?: unknown) =>
+    cmd === "write_text_file" ? new Promise((_, no) => { fail = () => no("disk full"); }) : answer(cmd, args as never));
+  type(EDITED);
+  await saveKey();
+  type(FLOW);
+  act(() => void useTabStore.getState().addEditorTab("/r/other.txt"));
+  await act(async () => fail());
+  expect(await editorDirty(id)).toBe(false);
+});
