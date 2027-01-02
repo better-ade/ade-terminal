@@ -12,7 +12,7 @@ hitl: false
 
 # SD1: Spec this diagram
 
-Status: **In review** (plan approved by the owner, 2027-01-02). Review 1 blocked 8527daa: unsaved edits were lost; fixed since. Review 2 blocked f0c30c9: a kept draft could overwrite a file changed on disk meanwhile; fixed since.
+Status: **In review** (plan approved by the owner, 2027-01-02). Review 1 blocked 8527daa: unsaved edits were lost; fixed since. Review 2 blocked f0c30c9: a kept draft could overwrite a file changed on disk meanwhile; fixed since. Review 3 passed d73e99a with nits.
 
 Risk: **medium**. It adds one IPC command that creates a file, and one dependency (`ade-diagram` 0.2.0, MIT, no
 dependencies of its own) from its GitHub release, pinned by the lockfile's integrity hash.
@@ -58,17 +58,22 @@ the start of a spec. `write_text_file` replaces whatever is at the path.
 | 9 | A saved, undone or closed tab keeps no draft | `sd1_draft_dropped` |
 | 10 | The prompt opens as source | `sd1_edits_survive` |
 | 12 | A file changed on disk while its tab was away is not overwritten until the user chooses | `sd1_changed_on_disk`, `sd1_use_disk` |
-| 13 | Leaving during a save comes back right, and the unsaved dot stays on while a dirty tab loads | `sd1_save_in_flight`, `sd1_dot_stays` |
+| 13 | Leaving during a save comes back right, and the unsaved dot stays on while a dirty tab loads | `sd1_save_in_flight`, `sd1_saved_in_background`, `sd1_dot_stays` |
 | 11 | After 100 taken names it says so | `sd1_name_limit` |
 
 ## Known limits (already so on a005855, not changed here)
 - Closing the window does not ask about unsaved editor tabs (`src/App.tsx`).
 - "Move to New Window" loses an editor tab's unsaved edits without asking (`detachTab`).
 - A file changed on disk while its tab is in front is not noticed.
+
+## Known limits (new with this story)
 - A prompt switched to Rendered shows its diagram labels' Markdown. The converter should escape it (`ade-diagram`).
-- `CodeTrailLinks.test.tsx` ("path:line text in a file opens that line in another root") failed in 2 full runs of this
-  branch and 0 of 13 of a005855: the line is never revealed within 5 s. It runs none of this story's code
-  (`editorDrafts.ts` loads through `tabStore`, and no function in it is called), so it looks like a race in Code trail.
+- Split sizes and the Source toggle start afresh when switching between editor tabs.
+- A save that never finishes leaves its tab on "Loading" on return; one that fails while the tab is away shows no error,
+  but the text is kept and still counts as unsaved.
+- "Use the disk version" takes the text as it was when the tab came back.
+- `CodeTrailLinks.test.tsx` ("path:line text in a file opens that line in another root") is intermittent, cause unknown:
+  it failed in 2 full runs of this branch and 0 of 13 of a005855. It calls none of this story's code.
 
 ## Verification
 Each commit's run is reported with its review; the gate is the reviewer's.

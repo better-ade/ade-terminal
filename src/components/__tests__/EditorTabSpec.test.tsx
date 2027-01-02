@@ -287,3 +287,22 @@ it("sd1_dot_stays: the unsaved dot never goes out while the tab comes back", asy
   expect(dots.length).toBeGreaterThan(0);
   expect(dots).not.toContain(false);
 });
+
+it("sd1_saved_in_background: a save that finishes after the tab is left puts its unsaved dot out", async () => {
+  const { id } = await openInApp();
+  const answer = vi.mocked(invoke).getMockImplementation()!;
+  let finish!: () => void;
+  vi.mocked(invoke).mockImplementation((cmd: string, args?: unknown) =>
+    cmd === "write_text_file" ? new Promise((done) => { finish = () => done(true); }) : answer(cmd, args as never));
+  type(EDITED);
+  await saveKey();
+  act(() => void useTabStore.getState().addEditorTab("/r/other.txt"));
+  expect(await editorDirty(id)).toBe(true);
+  const dots: unknown[] = [];
+  const onDot = (e: Event) => dots.push((e as CustomEvent).detail);
+  window.addEventListener("editor-dirty-change", onDot);
+  await act(async () => finish());
+  window.removeEventListener("editor-dirty-change", onDot);
+  expect(dots).toContainEqual({ tabId: id, isDirty: false });
+  expect(await editorDirty(id)).toBe(false);
+});

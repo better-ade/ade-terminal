@@ -19,7 +19,13 @@ export const dropDraft = (tabId: string): void => void drafts.delete(tabId);
 export async function saveDraft(tabId: string, text: string, write: () => Promise<unknown>): Promise<void> {
   const saving = write().then(() => {
     const draft = drafts.get(tabId);
-    if (draft) drafts.set(tabId, { ...draft, base: text });
+    if (draft && draft.text !== text) {
+      drafts.set(tabId, { ...draft, base: text });
+    } else if (draft) {
+      drafts.delete(tabId);
+      // The tab may be in the background, with no editor mounted to put its unsaved dot out.
+      window.dispatchEvent(new CustomEvent("editor-dirty-change", { detail: { tabId, isDirty: false } }));
+    }
   });
   saves.set(tabId, saving);
   try {
