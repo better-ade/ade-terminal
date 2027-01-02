@@ -517,11 +517,13 @@ describe("ct7_restore", () => {
     expect(re).toMatchObject({ trailPanel: "open", trailFolder: "/p/a", trailAdded: ["/p/lib"] });
   });
 
-  it("ct7_restore: closing a terminal tab (and an old codetrail tab) calls trail_close with its id", () => {
+  it("ct7_restore: closing a terminal tab (and an old codetrail tab) calls trail_close with its id", async () => {
     terminal("/p/keep", 9);
     const a = terminal("/p/a", 1);
     const t = store().addCodeTrailTab("/p/a");
     store().closeTab(a);
+    // closeTab imports useTerminal lazily; a second import while that one loads skips the mock (Vitest 2.1.9).
+    await vi.dynamicImportSettled();
     store().closeTab(t);
     const closes = vi.mocked(invoke).mock.calls.filter(([c]) => c === "trail_close");
     expect(closes).toEqual([["trail_close", { tabId: a }], ["trail_close", { tabId: t }]]);
