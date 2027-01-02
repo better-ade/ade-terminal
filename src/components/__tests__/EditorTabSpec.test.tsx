@@ -12,6 +12,8 @@ import { convert } from "ade-diagram";
 import EditorTab from "../EditorTab";
 import { findMountedEditor, stub } from "../editor/__tests__/monacoStub";
 import { useTabStore } from "../../stores/tabStore";
+import { dropDraft, getDraft } from "../../lib/editorDrafts";
+import { editorDirty } from "../../lib/editorDirty";
 
 const FLOW = 'flowchart LR\n  a(["Start"]) --> b["Submit form"] --> c(["End"])\n';
 const addEditorTab = vi.fn(() => "new-tab");
@@ -29,6 +31,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  dropDraft("t1");
   useTabStore.setState({ addEditorTab: realAdd });
 });
 
@@ -103,4 +106,91 @@ it("sd1_write_fails: the reason shows and no tab opens", async () => {
 it("sd1_only_diagrams: other files have no button", async () => {
   await open("/r/notes.txt", "hello");
   expect(screen.queryByRole("button", { name: "Spec this diagram" })).toBeNull();
+});
+
+it("sd1_late_error: an error about text that has since changed never shows", async () => {
+  await open("/r/leave.mmd", FLOW);
+  let fail!: (reason: string) => void;
+  vi.mocked(invoke).mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
+  press();
+  await waitFor(() => expect(fail).toBeTruthy());
+  type(FLOW.replace("Submit form", "Ask for leave"));
+  await act(async () => fail("Permission denied"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect((screen.getByRole("button", { name: "Spec this diagram" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it("sd1_name_limit: after 100 taken names it says so and writes nothing", async () => {
+  await open("/r/leave.mmd", FLOW);
+  taken = { has: () => true } as unknown as Set<string>;
+  press();
+  expect((await screen.findByRole("alert")).textContent).toContain("100 spec prompts");
+  expect(writes).toEqual([]);
+});
+
+/** Like App: the store's active tab is the only one mounted. */
+function ActiveTab() {
+  const tab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
+  return tab?.editorFilePath ? <EditorTab tabId={tab.id} filePath={tab.editorFilePath} /> : null;
+}
+const EDITED = FLOW.replace("Submit form", "Ask for leave");
+const shown = () => stub.renders[stub.renders.length - 1].value;
+const diskCalls = () => vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "write_text_file");
+
+async function openInApp() {
+  useTabStore.setState({ addEditorTab: realAdd });
+  const files: Record<string, string> = { "/r/app.mmd": FLOW };
+  vi.mocked(invoke).mockReset();
+  vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+    const a = args as { path: string; content: string };
+    if (cmd === "read_file") {
+      if (a.path in files) return files[a.path];
+      throw "No such file";
+    }
+    if (cmd === "write_new_text_file" || cmd === "write_text_file") files[a.path] = a.content;
+    return true;
+  });
+  const id = useTabStore.getState().addEditorTab("/r/app.mmd");
+  render(<ActiveTab />);
+  await findMountedEditor();
+  return { id, files };
+}
+const go = (id: string) => act(() => useTabStore.getState().setActiveTab(id));
+
+it("sd1_edits_survive: the prompt opens as source, and the diagram's unsaved edits are there on return", async () => {
+  const { id, files } = await openInApp();
+  type(EDITED);
+  press();
+  await waitFor(() => expect(useTabStore.getState().activeTabId).not.toBe(id));
+  // As source, in the editor: not rendered.
+  await waitFor(() => expect(shown()).toBe(files["/r/app.spec-prompt.md"]));
+  expect(files["/r/app.spec-prompt.md"]).toContain('"Ask for leave"');
+  // In the background it still counts as unsaved, so closing it asks first.
+  expect(await editorDirty(id)).toBe(true);
+  go(id);
+  await waitFor(() => expect(shown()).toBe(EDITED));
+  expect(files["/r/app.mmd"]).toBe(FLOW);
+  expect(diskCalls()).toEqual([]);
+});
+
+it("sd1_edits_outlive_the_file: a diagram deleted meanwhile still shows its unsaved edits", async () => {
+  const { id, files } = await openInApp();
+  type(EDITED);
+  press();
+  await waitFor(() => expect(useTabStore.getState().activeTabId).not.toBe(id));
+  delete files["/r/app.mmd"];
+  go(id);
+  await waitFor(() => expect(shown()).toBe(EDITED));
+});
+
+it("sd1_draft_dropped: undoing the edits, or closing the tab, leaves no draft", async () => {
+  const { id } = await openInApp();
+  type(EDITED);
+  expect(getDraft(id)).toBe(EDITED);
+  type(FLOW);
+  expect(getDraft(id)).toBeUndefined();
+  expect(await editorDirty(id)).toBe(false);
+  type(EDITED);
+  act(() => useTabStore.getState().closeTab(id));
+  expect(getDraft(id)).toBeUndefined();
 });

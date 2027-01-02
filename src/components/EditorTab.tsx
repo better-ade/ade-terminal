@@ -5,11 +5,13 @@ import MonacoWrapper from "./editor/MonacoWrapper";
 import MermaidPreview from "./editor/MermaidPreview";
 import DiagramChat from "./editor/DiagramChat";
 import SpecDiagramBar from "./editor/SpecDiagramBar";
+import { isSpecPrompt } from "../lib/specPrompt";
 import BinaryView from "./viewer/BinaryView";
 import MarkdownView from "./viewer/MarkdownView";
 import HtmlView from "./viewer/HtmlView";
 import AbiView from "./viewer/AbiView";
 import { parseAbi, parseIdl } from "../lib/contracts";
+import { dropDraft, getDraft, keepDraft } from "../lib/editorDrafts";
 import { toolbarButton, toolbarStyle } from "./viewer/shared";
 import { viewerKind, isBinaryKind, hasRenderedView } from "../lib/viewerKind";
 
@@ -23,7 +25,12 @@ function isMermaidFile(filePath: string): boolean {
   return ext === "mmd" || ext === "mermaid";
 }
 
-export default function EditorTab({ tabId, filePath }: EditorTabProps) {
+/** One editor per tab: switching between two editor tabs must not carry one file's state into the other. */
+export default function EditorTab(props: EditorTabProps) {
+  return <TabEditor key={props.tabId} {...props} />;
+}
+
+function TabEditor({ tabId, filePath }: EditorTabProps) {
   const [content, setContent] = useState("");
   const [savedContent, setSavedContent] = useState("");
   const [loading, setLoading] = useState(true);
@@ -31,8 +38,9 @@ export default function EditorTab({ tabId, filePath }: EditorTabProps) {
   const isDiagram = isMermaidFile(filePath);
   const kind = viewerKind(filePath);
   const binary = isBinaryKind(kind);
-  // Markdown and HTML open rendered; Source switches to the editable text.
-  const [showSource, setShowSource] = useState(false);
+  // Markdown and HTML open rendered; Source switches to the editable text. A spec prompt opens as source: it is a
+  // draft to edit, and its quoted diagram labels may hold links or images that rendering would bring to life.
+  const [showSource, setShowSource] = useState(() => isSpecPrompt(filePath));
   const [reloadKey, setReloadKey] = useState(0);
   const renameTab = useTabStore((s) => s.renameTab);
 
@@ -74,18 +82,26 @@ export default function EditorTab({ tabId, filePath }: EditorTabProps) {
     invoke<string>("read_file", { path: filePath })
       .then((text) => {
         if (cancelled) return;
-        setContent(text);
+        setContent(getDraft(tabId) ?? text);
         setSavedContent(text);
         setLoading(false);
       })
       .catch((err) => {
         if (cancelled) return;
+        setContent(getDraft(tabId) ?? "");
         setError(String(err));
         setLoading(false);
       });
 
     return () => { cancelled = true; };
-  }, [filePath, binary]);
+  }, [tabId, filePath, binary]);
+
+  // Keep unsaved text for when this tab comes back to the front.
+  useEffect(() => {
+    if (loading) return;
+    if (isDirty) keepDraft(tabId, content);
+    else dropDraft(tabId);
+  }, [tabId, loading, isDirty, content]);
 
   const save = useCallback(async () => {
     try {

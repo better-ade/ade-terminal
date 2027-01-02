@@ -1,3 +1,4 @@
+import { dropDraft } from "../lib/editorDrafts";
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneCwd } from "./paneMetaStore";
@@ -543,6 +544,7 @@ export const useTabStore = create<TabStore>((set, get) => {
       const idx = state.tabs.findIndex((t) => t.id === id);
       const newTabs = state.tabs.filter((t) => t.id !== id);
       const newActive = state.activeTabId === id ? neighbourTabId(newTabs, idx) : state.activeTabId;
+      dropDraft(id);
       set({ tabs: newTabs, activeTabId: newActive });
     },
 
@@ -674,6 +676,7 @@ export const useTabStore = create<TabStore>((set, get) => {
       if (newTabs.length === 0) return null;
 
       const newActive = state.activeTabId === id ? neighbourTabId(newTabs, idx) : state.activeTabId;
+      dropDraft(id);
       set({ tabs: newTabs, activeTabId: newActive });
       return tab;
     },

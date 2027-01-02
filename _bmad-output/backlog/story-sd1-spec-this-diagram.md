@@ -12,7 +12,7 @@ hitl: false
 
 # SD1: Spec this diagram
 
-Status: **Built, not reviewed** (plan approved by the owner, 2027-01-02).
+Status: **In review** (plan approved by the owner, 2027-01-02). Review 1 blocked 8527daa: unsaved edits were lost; fixed since.
 
 Risk: **medium**. It adds one IPC command that creates a file, and one dependency (`ade-diagram` 0.2.0, MIT, no
 dependencies of its own) from its GitHub release, pinned by the lockfile's integrity hash.
@@ -30,11 +30,17 @@ the start of a spec. `write_text_file` replaces whatever is at the path.
 4. **`write_new_text_file(path, content) -> bool`** (`src-tauri/src/lib.rs`) creates the file in one step, and returns
    `false` when the path is taken, by a link too.
 5. When the diagram can't be converted or the file can't be written, the bar says why, with the line when there is one.
-   The next edit clears it.
+   The error belongs to the text it was about, so it is gone after an edit.
+6. **Unsaved edits outlive a tab switch, for every editor tab** (`src/lib/editorDrafts.ts`). The button brings the prompt
+   to the front, and only the active tab is mounted, so the diagram's unsaved edits were lost. They are now kept in
+   memory until the tab is saved or closed, and closing such a tab from the background asks first.
+7. **Each editor tab has its own state** (`EditorTab` is keyed by tab), and a `.spec-prompt.md` file opens as source.
 
 ## Decisions
 - ADE has no converter of its own: the mapping belongs to `better-ade/ade-diagram` (`docs/surfaces.md` there).
 - The converter loads on the first click, not at startup (`.ade/context/perf-budget.md`).
+
+- A prompt opens as source: it quotes the diagram's labels, which may hold Markdown links or images.
 
 ## Acceptance criteria
 | AC | Criterion | Test |
@@ -43,9 +49,13 @@ the start of a spec. `write_text_file` replaces whatever is at the path.
 | 2 | A taken name goes to `-2`, then `-3` | `sd1_never_replaces` |
 | 3 | The command creates a new file and never replaces a file or writes through a link | `write_new_text_file_creates_and_never_replaces` (`src-tauri/src/lib.rs`) |
 | 4 | Unsaved edits are converted, and the diagram is not saved | `sd1_unsaved_edits` |
-| 5 | A diagram that can't be converted shows the message and line, and writes nothing | `sd1_bad_diagram`, `sd1_empty_diagram` |
+| 5 | A diagram that can't be converted shows the message and line, and writes nothing | `sd1_bad_diagram`, `sd1_empty_diagram`, `sd1_late_error` |
 | 6 | A failed write shows the reason and opens nothing | `sd1_write_fails` |
 | 7 | Other files have no button | `sd1_only_diagrams` |
+| 8 | The diagram's unsaved edits are there on return, the file is untouched, and closing it from the background asks | `sd1_edits_survive`, `sd1_edits_outlive_the_file` |
+| 9 | A saved, undone or closed tab keeps no draft | `sd1_draft_dropped` |
+| 10 | The prompt opens as source | `sd1_edits_survive` |
+| 11 | After 100 taken names it says so | `sd1_name_limit` |
 
 ## Verification
 Not run yet.

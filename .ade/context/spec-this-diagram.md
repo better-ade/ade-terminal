@@ -5,3 +5,5 @@
 - **File:** `<name>.spec-prompt.md` beside the diagram, then `-2`, `-3`, up to 100 (`src/lib/specPrompt.ts`). Never replaced.
 - **IPC:** `write_new_text_file(path, content) -> bool` creates a file; `false` when the path is taken, by a link too.
   It does not create folders. `write_text_file` replaces; use it only for a file the user is saving.
+- **Editor drafts:** `src/lib/editorDrafts.ts` holds an editor tab's unsaved text by tab id, in memory. `EditorTab` keeps and
+  drops it, `closeTab` and `detachTab` drop it, and `editorDirty` answers from it for tabs in the background.

@@ -1,14 +1,13 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { writeSpecPrompt } from "../../lib/specPrompt";
 import { useTabStore } from "../../stores/tabStore";
 import { toolbarButton, toolbarStyle } from "../viewer/shared";
 
 /** "Spec this diagram": turn the editor's text, unsaved edits included, into a draft spec prompt and open it. */
 export default function SpecDiagramBar({ filePath, content }: { filePath: string; content: string }) {
-  const [error, setError] = useState<string | null>(null);
+  // An error belongs to the text it was about: after an edit it no longer shows, however late it arrives.
+  const [error, setError] = useState<{ content: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => setError(null), [content]);
 
   const spec = async () => {
     setBusy(true);
@@ -18,12 +17,12 @@ export default function SpecDiagramBar({ filePath, content }: { filePath: string
       const result = convert(content);
       if (result.error) {
         const { line, message } = result.error;
-        setError(line ? `Line ${line}: ${message}` : message);
+        setError({ content, message: line ? `Line ${line}: ${message}` : message });
         return;
       }
       useTabStore.getState().addEditorTab(await writeSpecPrompt(filePath, result.prompt));
     } catch (err) {
-      setError(`Could not write the spec prompt: ${err instanceof Error ? err.message : err}`);
+      setError({ content, message: err instanceof Error ? err.message : String(err) });
     } finally {
       setBusy(false);
     }
@@ -39,7 +38,7 @@ export default function SpecDiagramBar({ filePath, content }: { filePath: string
       >
         Spec this diagram
       </button>
-      {error && <span role="alert" style={{ fontSize: "11px", color: "#f87171" }}>{error}</span>}
+      {error?.content === content && <span role="alert" style={{ fontSize: "11px", color: "#f87171" }}>{error.message}</span>}
     </div>
   );
 }
